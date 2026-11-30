@@ -47,7 +47,7 @@ and the remaining desktop and platform-specific work.
 
 ## First experience: portable replay
 
-The [v0.10.1 release](releases/v0.10.1.md) provides CLI archives for
+The [v1.0.0 release](releases/v1.0.0.md) provides CLI archives for
 Linux and macOS on amd64/arm64. `agentprov demo` opens a local gallery containing
 twelve signed replays, including one synthetic example, and two optional
 evaluator guides, with the same
@@ -62,9 +62,9 @@ listed with each capture entry below.
 
 ## Choose a capture entry
 
-Build the current source for the v1.0 integrations in this table; they are not
-part of the v0.10.1 download. Existing `launch`, `record` and replay commands
-keep their entry points.
+The v1.0 integrations in this table are optional. Install any dependencies
+listed for the entry you choose. Existing `launch`, `record` and replay
+commands keep their entry points.
 
 | Workload | Where collection runs | Setup |
 | --- | --- | --- |

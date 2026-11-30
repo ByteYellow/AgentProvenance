@@ -65,7 +65,7 @@ func Catalog() []Entry {
 		{"browser-context", "Browser context", "docs/browser-context.md", "Integrate"},
 		{"comparisons", "Related projects", "docs/comparisons.md", "Reference"},
 		{"falco", "Falco compatibility", "docs/falco-receiver.md", "Reference"},
-		{"release-notes", "Release notes", "docs/releases/v0.10.1.md", "Reference"},
+		{"release-notes", "Release notes", "docs/releases/v1.0.0.md", "Reference"},
 		{"upgrade-v0.10.1", "Upgrade to v0.10.1", "docs/upgrading-v0.10.1.md", "Reference"},
 		{"changelog", "Release history", "CHANGELOG.md", "Reference"},
 	}
@@ -85,7 +85,7 @@ func Groups() []Group {
 func Pages() []Entry {
 	pages := Catalog()
 	pages = append(pages, Entry{"kata-qemu-acceptance", "Kata/QEMU acceptance", "docs/validation/kata-qemu.md", "Reference"})
-	for _, version := range []string{"v0.7.2", "v0.8.0", "v0.8.1", "v0.8.2-rc.1", "v0.8.2-rc.2", "v0.8.2", "v0.9.0", "v0.10.0", "v0.10.1", "v1.0.0-preview"} {
+	for _, version := range []string{"v0.7.2", "v0.8.0", "v0.8.1", "v0.8.2-rc.1", "v0.8.2-rc.2", "v0.8.2", "v0.9.0", "v0.10.0", "v0.10.1", "v1.0.0-preview", "v1.0.0"} {
 		pages = append(pages, Entry{"release-" + version, version, "docs/releases/" + version + ".md", "Reference"})
 	}
 	return pages

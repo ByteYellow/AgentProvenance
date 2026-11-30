@@ -2,7 +2,12 @@
 
 English | [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+<a id="unreleased"></a>
+
+## v1.0.0
+
+- Preserve the first CDP observer for a shared Chromium service worker when a duplicate session detaches. Concurrent tabs retain independent redirect evidence and worker requests remain visible in the HAR.
+- Update the tools bundle's OpenTelemetry trace dependency to v1.47.0 for [GO-2026-6974](https://pkg.go.dev/vuln/GO-2026-6974).
 
 - The demo library links its four featured cases to the evidence workbench. The repair case opens both file versions side by side. English and Chinese guides now show the recorded cases in that same reader.
 
@@ -86,7 +91,7 @@ English | [中文](CHANGELOG.zh-CN.md)
 - Preserve the v1.0 reader candidate, synthetic Notebook attachment sample and
   portable build instructions for the maintainer's later UI review.
 
-For a workflow-oriented summary, see the [v1.0 source preview](docs/releases/v1.0.0-preview.md).
+For a workflow-oriented summary and upgrade instructions, see the [v1.0.0 release notes](docs/releases/v1.0.0.md).
 
 - Keep native ingestion progressing when a capability-change callback arrives
   after a batch boundary. Retain original revision timestamps and clip effective

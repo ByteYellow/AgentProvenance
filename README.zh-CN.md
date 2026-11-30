@@ -72,13 +72,12 @@ AgentProvenance 把任务要求、工具返回结果和操作系统中的实际�
 [打开在线 Demo](https://ByteYellow.github.io/AgentProvenance/)，直接在浏览器里查看
 图谱、Agent 会话和文件正文，无需安装。同一站点也收录了示例图文说明和使用指南。
 
-下图是 **v1.0 源码预览**。首页有四个入口：对比报表修复、查看远端工作区、追踪 Browser／Notebook 操作，以及调查多 Agent 协作。[案例指南](docs/zh-CN/demo-library.md)列出了每个案例里值得看的记录。
+下图是 **v1.0 示例库**。首页有四个入口：对比报表修复、查看远端工作区、追踪 Browser／Notebook 操作，以及调查多 Agent 协作。[案例指南](docs/zh-CN/demo-library.md)列出了每个案例里值得看的记录。
 
-![v1.0 源码示例库中的四个精选案例](docs/img/demo-gallery-zh-CN.png)
+![v1.0 示例库中的四个精选案例](docs/img/demo-gallery-zh-CN.png)
 
 在[发行页](https://github.com/ByteYellow/AgentProvenance/releases)下载对应平台的
-压缩包和同名 `.sha256` 校验文件。下载示例使用 v0.10.1，
-包含新的证据关联实录和历史调查示例，详情见[版本进展](#版本进展)。
+压缩包和同名 `.sha256` 校验文件。以下以 v1.0.0 为例，请将包内的程序保存在同一目录。
 
 | 平台 | 压缩包后缀 |
 | --- | --- |
@@ -90,9 +89,9 @@ AgentProvenance 把任务要求、工具返回结果和操作系统中的实际�
 以 Linux x86-64 为例，下载后校验并解压：
 
 ```sh
-sha256sum -c agentprov_v0.10.1_linux_amd64.tar.gz.sha256
+sha256sum -c agentprov_v1.0.0_linux_amd64.tar.gz.sha256
 mkdir agentprov-demo
-tar -xzf agentprov_v0.10.1_linux_amd64.tar.gz -C agentprov-demo
+tar -xzf agentprov_v1.0.0_linux_amd64.tar.gz -C agentprov-demo
 cd agentprov-demo
 ./agentprov demo
 ```
@@ -161,8 +160,7 @@ AgentProvenance 因此补充了显式执行关联和页面、请求等原生上�
 把工具调用与实际执行位置、结果连接起来。
 [部署指南](docs/zh-CN/deployment-modes.md#先看-agent-和工具在哪里运行)说明三种情况分别怎样采集。
 
-**当前源码**为 v1.0 增加了以下可选入口。按上面的命令构建后使用；
-v0.10.1 发行包仍保留原版本的功能。
+v1.0 提供以下可选入口。每份接入指南都列出了相应的依赖和权限要求。
 
 | 任务 | 入口与指南 |
 | --- | --- |
@@ -536,27 +534,20 @@ CLI 和工具输出默认英文，原始证据不翻译。
 
 ## 版本进展
 
-v0.10.1 加强 daemon 访问控制，保留本地采集的交互与兼容性，
-并在原有证据详情中说明意图关联、外传归因和 TLS 采集缺口。
-原生采集补齐有界缓冲和可靠停机。新增签名实录展示这些变化，
-原有调查、对比和离线分享示例继续保留。
-
-当前源码正在准备 v1.0，包含跨沙箱执行交接、受控远端工作区、gVisor 采集、
-Browser／Notebook 上下文及可独立验证的证据交付。使用方式见 [v1.0 源码预览](docs/zh-CN/releases/v1.0.0-preview.md)，
-接入条件见[部署指南](docs/zh-CN/deployment-modes.md)，
-已实现的改动见[未发布变更](CHANGELOG.zh-CN.md#未发布)。
-v1.0 发布前，上面的发行包示例继续使用 v0.10.1。
-源码 Dashboard 与离线导出已共用确认后的工作区、Browser 和 Notebook 阅读器。
+v1.0.0 将工具调用与远端工作区、gVisor 和客户机执行、Browser／Notebook 活动关联起来，支持独立验证证据交付。
+使用方式和升级步骤见 [v1.0.0 发行说明](docs/zh-CN/releases/v1.0.0.md)；
+不同环境的采集入口见[部署指南](docs/zh-CN/deployment-modes.md)。
+Dashboard 与离线导出共用工作区、Browser 和 Notebook 阅读器。
 [示例站点构建](previews/v1.0-home/README.zh-CN.md#正式站点构建)以四张精选卡片、专题指南
 和历史记录组织入口，保留既有链接及原始证据下载。
 
 升级前请备份数据目录；升级后的数据库不支持直接用旧版程序打开。
 macOS 包尚未经过 Apple 公证；下载校验和用于检查压缩包完整性。
 
-[发行说明](docs/zh-CN/releases/v0.10.1.md) · [变更记录](CHANGELOG.zh-CN.md) ·
+[发行说明](docs/zh-CN/releases/v1.0.0.md) · [变更记录](CHANGELOG.zh-CN.md#v100) ·
 [后续方向](docs/zh-CN/capabilities.md#后续方向)
 
-升级前请阅读 [v0.10.1 升级指南](docs/zh-CN/upgrading-v0.10.1.md)，
+从早于 v0.10.1 的版本升级时，请阅读 [v0.10.1 升级指南](docs/zh-CN/upgrading-v0.10.1.md)，
 了解鉴权、HTTP 执行和签名导入的默认行为变化。
 
 ## 开发

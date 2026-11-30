@@ -76,16 +76,15 @@ unexpected behavior, and building evaluation or audit workflows.
 the graph, Agent session and saved files in your browser. The same site includes
 the illustrated demo guides and user documentation. No installation is needed.
 
-The **v1.0 source preview** below has four starting points: compare a repair,
+The **v1.0 demo library** below has four starting points: compare a repair,
 inspect a remote workspace, follow a Browser or Notebook task, or trace work
 between agents. [Choose a recording](docs/demo-library.md) to see what each contains.
 
-![Four featured investigations in the v1.0 source demo library](docs/img/demo-gallery.png)
+![Four featured investigations in the v1.0 demo library](docs/img/demo-gallery.png)
 
 Download the archive for your platform and its `.sha256` file from
 [Releases](https://github.com/ByteYellow/AgentProvenance/releases).
-The archive example below uses v0.10.1, including the new evidence-attribution
-replays and the historical investigation demos; see [release status](#release-status).
+The example below uses the v1.0.0 archive. Keep the included executables together.
 
 | Platform | Archive suffix |
 | --- | --- |
@@ -97,9 +96,9 @@ replays and the historical investigation demos; see [release status](#release-st
 On Linux x86-64, verify and extract the downloaded archive:
 
 ```sh
-sha256sum -c agentprov_v0.10.1_linux_amd64.tar.gz.sha256
+sha256sum -c agentprov_v1.0.0_linux_amd64.tar.gz.sha256
 mkdir agentprov-demo
-tar -xzf agentprov_v0.10.1_linux_amd64.tar.gz -C agentprov-demo
+tar -xzf agentprov_v1.0.0_linux_amd64.tar.gz -C agentprov-demo
 cd agentprov-demo
 ./agentprov demo
 ```
@@ -174,9 +173,8 @@ AgentProvenance connects these layers through explicit execution references and
 native application context. The [deployment guide](docs/deployment-modes.md#where-the-agent-and-its-tools-run)
 explains which collection entry fits each arrangement.
 
-The **current source checkout** adds these opt-in entries for the upcoming v1.0.
-Build it using the command above; the v0.10.1 release archives retain their
-original feature set.
+The following v1.0 integrations are opt-in. Each guide lists the additional
+dependencies and permissions required by that entry.
 
 | Task | Entry and guide |
 | --- | --- |
@@ -584,20 +582,12 @@ evidence is kept as recorded.
 
 ## Release status
 
-v0.10.1 strengthens daemon access control, preserves local recording compatibility,
-and explains intent associations, outbound attribution and TLS capture gaps in
-the existing evidence readers. Native capture gains bounded buffering and
-reliable shutdown. New signed captures demonstrate these details alongside the
-historical investigation, comparison and offline-sharing examples.
-
-The current source is preparing v1.0: cross-sandbox execution handoff, controlled
-remote workspaces, gVisor collection, Browser/Notebook context and independently
-verifiable evidence delivery.
-Read the [v1.0 source preview](docs/releases/v1.0.0-preview.md) for the workflows,
-the [deployment guide](docs/deployment-modes.md) for entry requirements, and
-the [unreleased changelog](CHANGELOG.md#unreleased) for individual changes.
-The release archive examples above remain on v0.10.1 until v1.0 is published.
-The source Dashboard and offline exports now share the approved Workspace,
+v1.0.0 connects tool calls to remote workspaces, gVisor and guest execution,
+Browser/Notebook activity and independently verifiable evidence delivery.
+Read the [v1.0.0 release notes](docs/releases/v1.0.0.md) for the workflows
+and upgrade steps, or the [deployment guide](docs/deployment-modes.md) to
+choose a collector for your environment.
+The Dashboard and offline exports share the same Workspace,
 Browser and Notebook reader. The [demo website build](previews/v1.0-home/README.md#approved-website-build)
 combines four illustrated entries, topic guides and historical recordings while
 preserving existing links and original evidence downloads.
@@ -606,10 +596,10 @@ For upgrades, back up your data directory before opening it with a newer version
 An upgraded database should not be reopened with an older binary. macOS archives
 are not Apple notarized; download checksums verify archive integrity.
 
-[Release notes](docs/releases/v0.10.1.md) · [Changelog](CHANGELOG.md) ·
+[Release notes](docs/releases/v1.0.0.md) · [Changelog](CHANGELOG.md#v100) ·
 [Future work](docs/capabilities.md#future-work)
 
-Before upgrading, read the [v0.10.1 upgrade guide](docs/upgrading-v0.10.1.md)
+When upgrading from before v0.10.1, read the [v0.10.1 upgrade guide](docs/upgrading-v0.10.1.md)
 for changed authentication, HTTP execution and signed-import defaults.
 
 ## Development
