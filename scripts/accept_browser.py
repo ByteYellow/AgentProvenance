@@ -110,8 +110,15 @@ async def run_browser(out, origin, suffix):
         raise AssertionError("service worker native requests missing")
     if not all(any(r["target_id"] == p and "/background" in r["payload"]["url"] for r in requests) for p in (a, b)):
         raise AssertionError("parallel pages lost request identity")
-    if not any(r.get("redirect_index") == 1 for r in requests):
-        raise AssertionError("redirect hop identity missing")
+    for page in (a, b):
+        redirects = [r for r in requests if r["target_id"] == page and r["payload"]["url"].endswith("/redirect")]
+        if len(redirects) != 1:
+            raise AssertionError("expected one original redirect request per page")
+        original = redirects[0]
+        if not any(r["target_id"] == page and r["cdp_session_id"] == original["cdp_session_id"] and
+                   r["request_id"] == original["request_id"] and r["redirect_index"] == 1 and
+                   "/index?" in r["payload"]["url"] for r in requests):
+            raise AssertionError("redirect did not retain its page, session and request identity")
     if not any("/iframe-background" in r["payload"]["url"] and r.get("frame_id") for r in requests):
         raise AssertionError("iframe native request missing")
     if any(r.get("operation_id") for r in requests):

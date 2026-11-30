@@ -109,6 +109,12 @@ class Capture:
         self.file.close()
 
 
+class _CDPCommandError(RuntimeError):
+    def __init__(self, method, code):
+        self.code = code if isinstance(code, int) else None
+        super().__init__(f"CDP {method} failed (code {self.code if self.code is not None else 'unknown'})")
+
+
 class _CDP:
     """Flat CDP sessions over an owned browser's loopback WebSocket."""
     def __init__(self, ws, callback):
@@ -126,7 +132,7 @@ class _CDP:
                         method, future = pending
                         if "error" in message:
                             code = message["error"].get("code")
-                            future.set_exception(RuntimeError(f"CDP {method} failed (code {code if isinstance(code, int) else 'unknown'})"))
+                            future.set_exception(_CDPCommandError(method, code))
                         else:
                             future.set_result(message.get("result", {}))
                 else:
@@ -138,7 +144,7 @@ class _CDP:
                     future.set_exception(RuntimeError("browser connection closed"))
             self.pending.clear()
 
-    async def send(self, method, params=None, session=None):
+    async def send(self, method, params=None, session=None, *, sent=None):
         if self.closed or len(self.pending) >= 256:
             raise RuntimeError("browser connection unavailable")
         self.sequence += 1
@@ -150,6 +156,8 @@ class _CDP:
             message["sessionId"] = session
         try:
             await self.ws.send(json.dumps(message))
+            if sent is not None:
+                sent.set()
             return await asyncio.wait_for(future, 15)
         finally:
             self.pending.pop(key, None)
@@ -173,6 +181,7 @@ class Browser:
         self.capture = self.cdp = self.owner = self.context = self.playwright = self.temp = None
         self.sessions, self.targets, self.frames, self.requests, self.downloads = {}, {}, {}, {}, {}
         self.pages, self.locks, self.tasks, self.ready = {}, {}, set(), {}
+        self.network_starting = {}
         self.operations = set()
         self.context_id, self.closing, self.failure = "", False, None
         self.failure_error = None
@@ -285,10 +294,27 @@ class Browser:
 
     async def _attach(self, params):
         info, sid = params["targetInfo"], params["sessionId"]
+        target = info["targetId"]
+        primary = self.targets.get(target)
+        if info.get("browserContextId") == self.context_id and primary is not None:
+            if sid == primary or not params.get("waitingForDebugger"):
+                return
+            # A shared worker can attach through the browser and several tabs.
+            # Arm the first observer before letting another session resume it.
+            starting = self.network_starting.get(primary)
+            if starting is not None:
+                await starting.wait()
+            try:
+                await self.cdp.send("Runtime.runIfWaitingForDebugger", session=sid)
+            except _CDPCommandError as exc:
+                # Chromium can revoke this extra session before it handles resume.
+                # A lost primary or any other protocol error is still a capture gap.
+                if exc.code != -32001 or self.targets.get(target) != primary:
+                    raise
+            return
         accepted, resumed = False, False
         try:
-            if (info.get("browserContextId") != self.context_id or info["type"] not in ("page", "iframe", "worker", "service_worker")
-                    or info["targetId"] in self.targets):
+            if info.get("browserContextId") != self.context_id or info["type"] not in ("page", "iframe", "worker", "service_worker"):
                 return
             if len(self.sessions) >= 256:
                 self._fail("browser_target_limit")
@@ -301,9 +327,11 @@ class Browser:
             if info["type"] in ("worker", "service_worker"):
                 # A paused worker cannot acknowledge Network.enable until it is
                 # resumed. Queue enable first, then resume without awaiting it.
+                starting = self.network_starting[sid] = asyncio.Event()
                 async with asyncio.TaskGroup() as tasks:
-                    tasks.create_task(self.cdp.send("Network.enable", network, sid))
+                    tasks.create_task(self.cdp.send("Network.enable", network, sid, sent=starting))
                     tasks.create_task(self.cdp.send("Target.setAutoAttach", attach, sid))
+                    await starting.wait()
                     tasks.create_task(self.cdp.send("Runtime.runIfWaitingForDebugger", session=sid))
                 resumed = True
             else:
@@ -313,15 +341,28 @@ class Browser:
                 await self.cdp.send("Page.enable", session=sid)
             self._emit("target", identity, payload={"url": safe_url(info.get("url", ""))})
         finally:
+            starting = self.network_starting.pop(sid, None)
+            if starting is not None:
+                starting.set()
             if not resumed:
                 await self.cdp.send("Runtime.runIfWaitingForDebugger", session=sid)
-            if accepted:
-                self.ready.setdefault(info["targetId"], asyncio.Event()).set()
+            if accepted and self.targets.get(target) == sid:
+                self.ready.setdefault(target, asyncio.Event()).set()
 
     def _event(self, message):
         method, params, sid = message.get("method"), message.get("params", {}), message.get("sessionId")
         if method == "Target.attachedToTarget":
             self._spawn(self._attach(params))
+            return
+        if method == "Target.detachedFromTarget":
+            detached = params["sessionId"]
+            identity = self.sessions.get(detached)
+            if identity and self.targets.get(identity["target_id"]) == detached:
+                target = identity["target_id"]
+                del self.targets[target]
+                ready = self.ready.get(target)
+                if ready and ready.is_set():
+                    del self.ready[target]
             return
         if method == "Browser.downloadWillBegin":
             owner = self.frames.get(params["frameId"])
@@ -432,8 +473,11 @@ class Browser:
         async with self.locks.setdefault(target, asyncio.Lock()):
             if operation_id in self.operations:
                 raise ValueError("browser operation identity already used")
+            sid = self.targets.get(target)
+            if sid is None:
+                raise RuntimeError("browser target detached")
             self.operations.add(operation_id)
-            identity = {**self.sessions[self.targets[target]], "operation_id": operation_id, "operation": name}
+            identity = {**self.sessions[sid], "operation_id": operation_id, "operation": name}
             payload = {"url": safe_url(value)} if name == "navigate" else {}
             self._emit("action_start", identity, payload=payload)
             if self.failure or self.capture.stopped:
@@ -465,7 +509,7 @@ class Browser:
                 self._emit("screenshot", identity, image=base64.b64encode(image).decode("ascii"), payload=result)
             self._emit("action_end", identity, payload=result)
             if self.failure:
-                raise RuntimeError("browser operation completed but capture is incomplete")
+                raise RuntimeError("browser operation completed but capture is incomplete") from self.failure_error
             return {"scope": dict(self.capture.scope), "operation_id": identity["operation_id"], "target_id": target, **result}
 
     async def close(self):

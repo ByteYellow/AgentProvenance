@@ -439,6 +439,9 @@ executable response or an automatic request to captured URLs.
   isolate independent executions.
 - Requests are independent of tool operations. Worker/background requests keep
   their observed scope, without time-window attribution to a click or syscall.
+  Two tabs can share a service worker. Its first CDP session starts network
+  observation before another session resumes the worker; losing a duplicate
+  session leaves that observation intact.
 - Before persistence, omit HTTP headers, cookies and POST bodies, remove URL
   userinfo/fragments and replace all query data. The importer repeats this
   projection. Retained paths and explicitly read page text can contain private

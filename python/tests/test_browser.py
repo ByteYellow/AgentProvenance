@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from agentprov.browser import Browser, Capture, _CDP, safe_url
+from agentprov.browser import Browser, Capture, _CDP, _CDPCommandError, safe_url
 from agentprov.browser_har import HARCapture
 
 
@@ -115,8 +115,10 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         calls = []
 
         class Session:
-            async def send(self, method, params=None, session=None):
+            async def send(self, method, params=None, session=None, *, sent=None):
                 calls.append(method)
+                if sent:
+                    sent.set()
                 if method == "Network.enable":
                     await resumed.wait()
                 if method == "Runtime.runIfWaitingForDebugger":
@@ -128,6 +130,70 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
             "targetId": "worker", "type": "service_worker", "browserContextId": "context"}}), .5)
         self.assertTrue(browser.ready["worker"].is_set())
         self.assertLess(calls.index("Network.enable"), calls.index("Runtime.runIfWaitingForDebugger"))
+
+    async def test_detached_duplicate_does_not_stop_shared_worker_capture(self):
+        browser = Browser("unused.jsonl", {k: k for k in ("producer_id", "namespace", "instance_id", "generation")})
+        browser.context_id = "context"
+        info = {"targetId": "shared", "type": "service_worker", "browserContextId": "context"}
+        entered, writable, duplicate_resumed = (asyncio.Event() for _ in range(3))
+        sent_methods = []
+
+        async def send(method, params=None, session=None, *, sent=None):
+            if session == "first" and method == "Network.enable":
+                entered.set()
+                await writable.wait()
+                sent_methods.append((session, method))
+                sent.set()
+                await duplicate_resumed.wait()  # A paused worker can defer its reply.
+            elif session == "second":
+                sent_methods.append((session, method))
+                duplicate_resumed.set()
+                browser._event({"method": "Target.detachedFromTarget", "params": {"sessionId": "second"}})
+                raise _CDPCommandError(method, -32001)
+
+        browser.cdp = Mock(send=send)
+        first = asyncio.create_task(browser._attach({"targetInfo": info, "sessionId": "first", "waitingForDebugger": True}))
+        await asyncio.wait_for(entered.wait(), 1)
+        duplicate = asyncio.create_task(browser._attach({"targetInfo": info, "sessionId": "second", "waitingForDebugger": True}))
+        await asyncio.sleep(0)
+        writable.set()
+        await asyncio.wait_for(asyncio.gather(first, duplicate), 1)
+        self.assertEqual(sent_methods, [("first", "Network.enable"), ("second", "Runtime.runIfWaitingForDebugger")])
+        self.assertEqual(browser.targets["shared"], "first")
+        self.assertEqual(list(browser.sessions), ["first"])
+        self.assertTrue(browser.ready["shared"].is_set())
+        self.assertEqual(browser.network_starting, {})
+
+    async def test_duplicate_errors_require_a_still_attached_primary(self):
+        browser = Browser("unused.jsonl", {k: k for k in ("producer_id", "namespace", "instance_id", "generation")})
+        browser.context_id = "context"
+        info = {"targetId": "shared", "type": "service_worker", "browserContextId": "context"}
+        event = {"targetInfo": info, "sessionId": "second", "waitingForDebugger": True}
+        browser.targets["shared"] = "first"
+        browser.sessions["first"] = {"target_id": "shared"}
+        for code, drop_primary in [(-32000, False), (-32001, True)]:
+            async def fail(method, **kwargs):
+                if drop_primary:
+                    browser._event({"method": "Target.detachedFromTarget", "params": {"sessionId": "first"}})
+                raise _CDPCommandError(method, code)
+            browser.cdp = Mock(send=fail)
+            with self.assertRaises(_CDPCommandError):
+                await browser._attach(event)
+
+    async def test_late_detach_keeps_replacement_page_session(self):
+        browser = Browser("unused.jsonl", {k: k for k in ("producer_id", "namespace", "instance_id", "generation")})
+        browser.context_id = "context"
+        browser.cdp = Mock(send=AsyncMock(return_value={}))
+        info = {"targetId": "tab", "type": "page", "browserContextId": "context"}
+        detach = {"method": "Target.detachedFromTarget", "params": {"sessionId": "old"}}
+        await browser._attach({"sessionId": "old", "targetInfo": info})
+        browser._event(detach)
+        self.assertNotIn("tab", browser.targets)
+        self.assertNotIn("tab", browser.ready)
+        await browser._attach({"sessionId": "new", "targetInfo": info})
+        browser._event(detach)
+        self.assertEqual(browser.targets["tab"], "new")
+        self.assertTrue(browser.ready["tab"].is_set())
 
     async def test_disconnection_rejects_pending_commands(self):
         class Socket:
