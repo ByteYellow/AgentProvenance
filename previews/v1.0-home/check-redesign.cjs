@@ -54,6 +54,53 @@ const wait = selector => page => page.locator(selector).waitFor({state:'visible'
         await p.waitForFunction(w=>document.querySelector('#dag svg')?.width.baseVal.value===w,fitted);
       }
     });
+    await test('graph selection, keyboard focus and risk keep distinct outlines',async(p,go)=>{
+      const paint=node=>node.evaluate(el=>{
+        const halo=getComputedStyle(el.querySelector('.halo'));
+        return {outline:getComputedStyle(el).outlineStyle, visible:halo.display!=='none',
+          opacity:Number(halo.strokeOpacity), dash:halo.strokeDasharray, ring:halo.stroke,
+          frame:getComputedStyle(el.querySelector('.frame')).stroke, focused:el.matches(':focus-visible')};
+      });
+      await go('zh-CN/replay.html?run=run-double-attempt&lens=orchestration&live=0');
+      const alice=p.locator('#dag [data-id]').filter({has:p.getByText('alice',{exact:true})}).first();
+      await alice.click();
+      const selected=await paint(alice);
+      assert.equal(await alice.getAttribute('aria-pressed'),'true');
+      assert.equal(selected.outline,'none','The native square outline covers the rounded SVG node');
+      assert.ok(selected.visible && selected.opacity>0 && selected.opacity<1);
+      assert.ok(await alice.evaluate(node=>{
+        const b=node.querySelector('.halo').getBoundingClientRect();
+        return document.elementFromPoint(b.left+b.width/2,b.top)?.closest('[data-id]')===node;
+      }));
+      await alice.press('ArrowRight');
+      const focused=p.locator('#dag [data-id]:focus');
+      const keyboard=await paint(focused);
+      assert.ok(keyboard.focused && keyboard.visible && keyboard.opacity>selected.opacity);
+      assert.equal(await focused.getAttribute('aria-pressed'),'false');
+      const find=p.locator('#wb-find');
+      await find.fill('bob');
+      const match=p.locator('#dag .graph-match').first();
+      assert.notEqual((await paint(match)).dash,'none');
+      await find.press('Enter');
+      assert.ok((await paint(focused)).focused);
+      await p.emulateMedia({forcedColors:'active'});
+      const contrast=await paint(focused);
+      assert.ok(contrast.visible && contrast.opacity===1 && contrast.ring!=='none');
+      await p.emulateMedia({forcedColors:'none'});
+      await go('zh-CN/replay.html?run=run-double-attempt&lens=security&detail=raw&live=0');
+      await p.locator('#dag [data-id]').first().waitFor();
+      await p.locator('[data-ov=risk]').click();
+      const risk=p.locator('#dag .risky[data-id^="policy_decision/"]').first();
+      const original=await paint(risk);
+      await risk.click();
+      const active=await paint(risk);
+      assert.equal(await risk.getAttribute('aria-pressed'),'true');
+      assert.equal(active.frame,original.frame);
+      assert.ok(active.visible && active.frame!==active.ring);
+      await risk.press('Enter');
+      const focusedRisk=await paint(risk);
+      assert.ok(focusedRisk.focused && focusedRisk.frame===original.frame && focusedRisk.ring!==original.frame);
+    });
     await test('workspace card agrees with owned receipt',async(p,go)=>{
       await go(home('zh-CN'));
       const row=p.locator('.ws-step').filter({hasText:'result.txt'});

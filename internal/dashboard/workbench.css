@@ -281,12 +281,20 @@ body { display: flex; flex-direction: column; }
 #dag svg text, #dag svg circle { stroke: none; }
 #dag.panning svg { cursor: grabbing; }
 #dag [data-id] { cursor: pointer; }
+/* The SVG halo follows the node's rounded frame, unlike the browser's group outline. */
+#dag [data-id]:focus { outline: none; }
+#dag [data-id]:focus-visible { opacity: 1; }
 #dag [data-id] .frame { stroke-width: 1.4; filter: drop-shadow(0 1.5px 3px rgba(0, 0, 0, 0.055)); }
 #dag [data-id]:hover .frame { filter: drop-shadow(0 3px 7px rgba(0, 0, 0, 0.1)); }
-#dag .halo { display: none; }
-#dag [aria-pressed=true] .frame, #dag .graph-match .frame { stroke-width: 2.4; }
-#dag [aria-pressed=true] .halo, #dag .graph-match .halo, #dag [data-id]:focus-visible .halo { display: block; stroke: var(--acc); stroke-width: 2.2; }
-#dag [data-id].risky .halo { display: block; stroke: var(--risk); stroke-width: 2.2; }
+#dag .halo { display: none; stroke: var(--acc); }
+#dag .graph-match .halo { display: block; stroke-width: 1.5; stroke-dasharray: 4 3; }
+#dag [aria-pressed=true] .frame { stroke-width: 1.8; }
+#dag [aria-pressed=true] .halo { display: block; stroke-width: 4; stroke-opacity: 0.26; stroke-dasharray: none; }
+#dag [data-id]:focus-visible .halo { display: block; stroke-width: 2; stroke-opacity: 1; stroke-dasharray: none; }
+#dag [data-id].risky .frame { stroke: var(--risk); stroke-width: 2; }
+@media (forced-colors: active) {
+  #dag [data-id]:is([aria-pressed=true], .graph-match, :focus-visible) .halo { stroke: Highlight; stroke-opacity: 1; forced-color-adjust: none; }
+}
 #dag .dimmed { opacity: 0.28; }
 #dag svg > g > path { stroke: #c7c7cc; stroke-width: 1.5; marker-end: url(#ah); }
 #dag svg > g > path.highlight { stroke: var(--acc); stroke-width: 2.2; marker-end: url(#ahl); }
