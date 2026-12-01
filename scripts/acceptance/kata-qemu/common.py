@@ -1,4 +1,5 @@
 """Small, bounded helpers shared by the node and guest acceptance fixtures."""
+import errno
 import hashlib
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import time
 
 
@@ -73,18 +75,37 @@ def stop_owned(process, timeout=15):
         return
     pgid = getattr(process, "_acceptance_pgid", None)
     require(pgid == process.pid and pgid != os.getpgrp(), "refuse to signal an unowned process group")
+    deadline = time.monotonic() + timeout
+
     def send(signum):
         try:
             os.killpg(pgid, signum)
             return True
         except ProcessLookupError:
             return False
+        except PermissionError as denied:
+            if sys.platform != "darwin" or denied.errno != errno.EPERM:
+                raise
+            # Darwin skips zombies in killpg. Reap our child and probe without
+            # sending another signal. Only ESRCH confirms the group disappeared.
+            while True:
+                process.poll()
+                try:
+                    os.killpg(pgid, 0)
+                except ProcessLookupError:
+                    return False
+                except PermissionError as probe:
+                    if probe.errno != errno.EPERM:
+                        raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise denied
+                    time.sleep(min(.02, remaining))
+                else:
+                    raise denied
+
     if send(signal.SIGTERM):
-        deadline = time.monotonic() + timeout
-        while True:
-            process.poll()
-            if not send(0):
-                break
+        while process.poll() is None or send(0):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 send(signal.SIGKILL)

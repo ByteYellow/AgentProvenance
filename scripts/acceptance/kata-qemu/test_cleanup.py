@@ -1,4 +1,5 @@
 """Cleanup regressions: real owned processes and a local API/CRI-free Pod contract."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import common
 import run
@@ -61,6 +62,50 @@ sys.exit(run.main())
 
 
 class OwnedGroupCleanupTests(unittest.TestCase):
+    def test_stop_reaps_an_already_exited_leader(self):
+        process = common.start_owned([sys.executable, '-c', 'pass'])
+        self.addCleanup(process.wait, timeout=5)
+        # Observe the zombie without reaping it through Popen.poll()/wait().
+        deadline = time.monotonic() + 5
+        while not subprocess.check_output(['ps', '-o', 'stat=', '-p', str(process.pid)],
+                                          text=True, timeout=2).strip().startswith('Z'):
+            self.assertLess(time.monotonic(), deadline, 'child did not exit')
+            time.sleep(.01)
+        common.stop_owned(process)
+        self.assertEqual(process.returncode, 0)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(process.pid, 0)
+
+    def test_darwin_rechecks_a_denied_group_probe_without_signalling_again(self):
+        pgid = os.getpgrp() + 1
+        process = Mock(pid=pgid, _acceptance_pgid=pgid, _acceptance_stopped=False)
+        process.poll.return_value = -signal.SIGTERM
+        denied = PermissionError(errno.EPERM, 'no eligible group member')
+        with patch.object(sys, 'platform', 'darwin'), patch.object(os, 'killpg', side_effect=[
+                None, denied, denied, ProcessLookupError()]) as send:
+            common.stop_owned(process, timeout=1)
+            common.stop_owned(process)
+        self.assertEqual(send.call_args_list, [call(pgid, signal.SIGTERM)] + [call(pgid, 0)] * 3)
+        self.assertTrue(process._acceptance_stopped)
+
+    def test_permission_errors_are_preserved_unless_group_disappearance_is_confirmed(self):
+        pgid = os.getpgrp() + 1
+        denied = PermissionError(errno.EPERM, 'cannot signal owned group')
+        for platform, responses, signals in [
+                ('darwin', [denied, None], [signal.SIGTERM, 0]),
+                ('darwin', [denied, denied], [signal.SIGTERM, 0]),
+                ('darwin', [None, denied, None], [signal.SIGTERM, 0, 0]),
+                ('linux', [denied], [signal.SIGTERM])]:
+            with self.subTest(platform=platform, responses=responses):
+                process = Mock(pid=pgid, _acceptance_pgid=pgid, _acceptance_stopped=False)
+                process.poll.return_value = 0
+                with patch.object(sys, 'platform', platform), patch.object(os, 'killpg', side_effect=responses) as send:
+                    with self.assertRaises(PermissionError) as error:
+                        common.stop_owned(process, timeout=0)
+                self.assertIs(error.exception, denied)
+                self.assertEqual(send.call_args_list, [call(pgid, sig) for sig in signals])
+                self.assertFalse(process._acceptance_stopped)
+
     def test_unregistered_group_is_never_signalled(self):
         process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'], start_new_session=True)
         try:
