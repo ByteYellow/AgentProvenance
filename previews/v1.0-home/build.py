@@ -140,7 +140,8 @@ def build_reading_downloads(target, sources):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True, help="public site from agentprov demo export")
-    parser.add_argument("--screenshots", type=Path, help="optional legacy screenshot argument (unused by single-source home)")
+    # Older preview commands pass a screenshot directory; cards now use replay data.
+    parser.add_argument("--screenshots", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, required=True, help="new output directory")
     parser.add_argument("--production", action="store_true", help="build the approved homepage and preserve published reader paths")
     args = parser.parse_args()

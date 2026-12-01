@@ -52,7 +52,6 @@ func probeControlledGate(t *testing.T, ctx context.Context, s Runsc, root, helpe
 		return birth{}, false
 	}
 	type gated struct {
-		cmd      *exec.Cmd
 		gate     *os.File
 		identity birth
 		done     chan error
@@ -98,7 +97,7 @@ func probeControlledGate(t *testing.T, ctx context.Context, s Runsc, root, helpe
 				pid, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 32)
 				if err == nil {
 					if identity, ok := lookup(int32(pid)); ok {
-						return gated{cmd, write, identity, done}
+						return gated{gate: write, identity: identity, done: done}
 					}
 				}
 			}

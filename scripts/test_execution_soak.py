@@ -10,9 +10,7 @@ The fixture executes only /bin/echo; its native health/checkpoints are synthetic
 Procfs parsing and PID reuse are tested independently with temporary proc files.
 """
 
-import contextlib
 import copy
-import io
 import json
 import os
 import pathlib

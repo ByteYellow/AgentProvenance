@@ -17,7 +17,7 @@ import urllib.request
 import judge
 import rules
 import workbench
-from localization import CATALOG, Parser, cli_language, diagnostic, request_language
+from localization import CATALOG, cli_language, diagnostic, request_language
 from test_workbench import make_fixture, review_all, approve
 
 ROOT = Path(__file__).resolve().parents[2]
