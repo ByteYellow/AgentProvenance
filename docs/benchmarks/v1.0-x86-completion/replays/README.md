@@ -31,13 +31,16 @@ Browser transcripts. Its second generation has eight verified receipts and
 unfinished operation remains `unknown`. This fixture disabled screenshots and
 HAR capture. The Sensor-on case supplies its three recorded HAR attachments.
 
-API keys, private keys and login credentials stay on the x86 machine. Public
-`*-recipient-trust.json` files contain exporter public keys for the preserved
-signed readers. To verify one:
+## Verify a single replay
 
-To verify every file, run `sha256sum -c SHA256SUMS` in the [original handoff directory](https://github.com/ByteYellow/AgentProvenance/tree/541b33cabec7af3028a54b64ae421931ef690775/docs/benchmarks/v1.0-x86-completion/replays), which includes the archived guides and all ZIPs. To check just the Workspace example in this checkout:
+The published examples include exporter public keys. Credentials and private keys stay on the x86 machine.
+From this `replays/` directory, check the Workspace package against its recorded
+digest and verify its signature using the example's exporter public key:
 
 ```sh
 grep -F '  workspace/harness-derived.zip' SHA256SUMS | sha256sum -c -
 agentprov-verify --trust-policy workspace/harness-recipient-trust.json workspace/harness-derived.zip
 ```
+
+On macOS, replace `sha256sum -c -` with `shasum -a 256 -c -`. To check every
+file, including the archived Browser package, see [Verify the handoff](../README.md#verify-the-handoff).

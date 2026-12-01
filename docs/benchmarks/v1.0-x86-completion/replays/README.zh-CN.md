@@ -16,7 +16,7 @@
 | Kata/QEMU Workspace 契约验收 | [contract-reading.zip](kata/contract-reading.zip) | [contract-derived.zip](kata/contract-derived.zip) | [Kata](../kata-final.json) |
 
 [manifest.json](manifest.json) 逐项列出文件名、Run、采集／导出源码完整 SHA 和文件 SHA-256。
-[SHA256SUMS](SHA256SUMS) 覆盖本目录的交付文件；
+[SHA256SUMS](SHA256SUMS) 记录原始交接时的回放文件；
 [verification.json](verification.json) 保存七份阅读包的离线检查、六份原包的签名验证和解码后的隐私检查结果。
 
 六份签名原包保持原样。对应的未签名阅读副本保留全部证据分片、目录和记录选择，
@@ -27,13 +27,14 @@
 未完成操作仍显示 `unknown`。该恢复用例采集时关闭了截图和 HAR；
 正常运行案例保留了三份实录 HAR 附件。
 
-API Key、私钥和登录凭据留在 x86 机器上。
-随附的 `*-recipient-trust.json` 仅包含用于验证签名原包的导出者公钥。
-校验示例：
+## 核验单个回放包
 
-[完整原始交接目录](https://github.com/ByteYellow/AgentProvenance/tree/541b33cabec7af3028a54b64ae421931ef690775/docs/benchmarks/v1.0-x86-completion/replays)保留了当时的说明和全部文件，可在该版本运行 `sha256sum -c SHA256SUMS`。只核验当前目录中的 Workspace 示例时，运行：
+示例随附导出者公钥。登录凭据和私钥留在 x86 机器上。
+在当前 `replays/` 目录运行以下命令，先核对 Workspace 签名包的文件摘要，再用示例的导出者公钥验证签名：
 
 ```sh
 grep -F '  workspace/harness-derived.zip' SHA256SUMS | sha256sum -c -
 agentprov-verify --trust-policy workspace/harness-recipient-trust.json workspace/harness-derived.zip
 ```
+
+macOS 可将 `sha256sum -c -` 换成 `shasum -a 256 -c -`。要连同归档的 Browser 签名包一起核验全部文件，见[校验交接文件](../README.zh-CN.md#校验交接文件)。

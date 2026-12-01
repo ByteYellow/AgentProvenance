@@ -93,8 +93,19 @@ ARM/macOS 实测沿用此前的验收记录。
 
 `*-final.json` 是经过检查的机器可读汇总，包含原始报告摘要；性能 JSON 和 Kata
 版本锁保留源文件字节。私钥、接口凭据和原始模型日志留在本地私有验收目录。
-[SHA256SUMS](SHA256SUMS)覆盖此目录中的公开文件。
 
 此前的 `workspace.json`、`browser.json`、`runsc-*.json` 和 `kata-startup.json`
 作为历史结果保留原版本身份。已有的 [gVisor 接收、故障和双克隆原始结果](../v1.0-amd64/gvisor/summary.json)
 及 [Firecracker/KVM/K3s 矩阵](../v1.0-amd64/README.zh-CN.md)继续保留。
+
+### 校验交接文件
+
+[SHA256SUMS](SHA256SUMS) 记录的是 [`541b33c` 提交中的 x86 原始交接文件](https://github.com/ByteYellow/AgentProvenance/tree/541b33cabec7af3028a54b64ae421931ef690775/docs/benchmarks/v1.0-x86-completion)。在仓库根目录运行以下命令，即可将该版本的交接文件解压到临时目录并逐项校验，无需切换分支：
+
+```sh
+archive=$(mktemp -d)
+git archive 541b33cabec7af3028a54b64ae421931ef690775:docs/benchmarks/v1.0-x86-completion | tar -xf - -C "$archive"
+(cd "$archive" && sha256sum -c SHA256SUMS)
+```
+
+macOS 使用 `shasum -a 256 -c SHA256SUMS`。当前分支已更新说明文档，并通过链接提供归档的 Browser 签名包，避免重复存储。只想核验当前分支里的 Workspace 签名包，见[核验单个回放包](replays/README.zh-CN.md#核验单个回放包)。

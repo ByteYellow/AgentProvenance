@@ -109,9 +109,24 @@ Run IDs, capture/export source SHAs and file checksums.
 The `*-final.json` files contain reviewed machine-readable summaries and original
 report hashes. Performance JSON and the Kata lock preserve source bytes.
 Private keys, provider credentials and raw model transcripts remain local.
-[SHA256SUMS](SHA256SUMS) covers this archive.
 
 Earlier `workspace.json`, `browser.json`, `runsc-*.json` and `kata-startup.json`
 remain as historical results with their original source identities.
 The [gVisor receive, fault and two-clone originals](../v1.0-amd64/gvisor/summary.json)
 and [Firecracker/KVM/K3s matrix](../v1.0-amd64/README.md) remain available.
+
+### Verify the handoff
+
+[SHA256SUMS](SHA256SUMS) describes the [original x86 handoff at `541b33c`](https://github.com/ByteYellow/AgentProvenance/tree/541b33cabec7af3028a54b64ae421931ef690775/docs/benchmarks/v1.0-x86-completion).
+From the repository root, extract that revision's evidence into a temporary directory and verify it there:
+
+```sh
+archive=$(mktemp -d)
+git archive 541b33cabec7af3028a54b64ae421931ef690775:docs/benchmarks/v1.0-x86-completion | tar -xf - -C "$archive"
+(cd "$archive" && sha256sum -c SHA256SUMS)
+```
+
+On macOS, use `shasum -a 256 -c SHA256SUMS`. The current branch has updated
+guides and links to the archived signed Browser package instead of storing a
+second copy. To verify just the Workspace package in this checkout, follow
+[Verify a single replay](replays/README.md#verify-a-single-replay).

@@ -3,7 +3,9 @@
 [English](../../validation/four-capabilities.md) | 中文
 
 本文交接 `feature/v1.0-portable-evidence` 分支的四项能力：受控工作区、证据交付、
-运行时适配和 Browser 分层证据。正式 Dashboard 保持现有布局，页面调整仍保留在局部预览。
+运行时适配和 Browser 分层证据。标准示例站构建已包含示例首页；Dashboard 和导出的离线回放均使用证据工作台。
+需要交付签名包时，通过 `agentprov dashboard export` 或已配置的本地导出 API 生成，接收方用
+`agentprov-verify` 和自己的信任策略核验。详见[证据交付与验证](../derived-evidence.md)。
 [验收结果](../../benchmarks/v1.0-four-capabilities/README.zh-CN.md)分别记录固定源码复测、
 历史采集和剩余环境验收项。
 
@@ -13,7 +15,7 @@
 | --- | --- | --- |
 | C-01 | 观测层、能力区间和运行时身份 | 接收方 API、命令水位及范围／计数检查通过 |
 | W-01 | 权威工作区、版本冲突、CLI 和 stdio MCP | 原生 x86 与 Kata 真实 Harness、签名交付和离线阅读通过 |
-| E-01/E-02 | 三种交付模式、接收方信任和独立验证器 | 四个同源码安装包及三种模式通过；界面控件等待审阅 |
+| E-01/E-02 | 阅读副本、选定证据签名包、签名原件包 | 三种交付模式均已通过验收；同一源码版本构建的四个安装包均包含独立验证器 |
 | R-01 | 分开定义平台、执行和采集 | 保留 native/K3s/gVisor/Firecracker 证据；新增平台绑定通过 |
 | R-02 | 精确 Sentry 出生身份、子进程和持久命令边界 | 最终五组命令及接收端／执行器故障矩阵通过 |
 | R-03 | 固定 Kata/QEMU Guest 绑定与采集 | 九项 R-03 检查全部通过，包含 Pod 重建和真实 Workspace Harness |

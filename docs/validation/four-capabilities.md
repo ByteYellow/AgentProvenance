@@ -4,8 +4,11 @@ English | [中文](../zh-CN/validation/four-capabilities.md)
 
 This guide covers the four-capability source increment on
 `feature/v1.0-portable-evidence`: controlled workspaces, evidence delivery,
-runtime adapters and layered Browser evidence. It is an acceptance handoff,
-not a release announcement. The Dashboard changes remain in local preview.
+runtime adapters and layered Browser evidence. The standard Demo build includes
+the example homepage; the Dashboard and exported offline replays use the evidence
+workbench. For signed delivery, use `agentprov dashboard export` or the configured
+local export API. Recipients verify the package with `agentprov-verify` and their
+own trust policy. See [evidence delivery and verification](../derived-evidence.md).
 The [acceptance results](../benchmarks/v1.0-four-capabilities/README.md) separate
 fixed-source reruns from earlier captures and record the remaining environment checks.
 
@@ -15,7 +18,7 @@ fixed-source reruns from earlier captures and record the remaining environment c
 | --- | --- | --- |
 | C-01 | Observation domains, capability intervals and runtime identities | Passed recipient API, command watermark and scope/count checks |
 | W-01 | Authoritative workspace, revision conflicts, CLI and stdio MCP | Passed native x86 and Kata real Harness, signed delivery and offline reading |
-| E-01/E-02 | Reading, derived and originals; recipient-owned trust and verifier | Four same-source packages and all three delivery modes passed; UI controls await review |
+| E-01/E-02 | Reading copies, signed selections and signed originals | All three delivery modes passed; the four packages built from the same revision include the standalone verifier |
 | R-01 | Separate platform, execution and capture contracts | Native/K3s/gVisor/Firecracker evidence retained; new platform bindings passed |
 | R-02 | Exact Sentry birth, descendants and durable command boundary | Final five-scenario command and receiver/executor fault matrix passed |
 | R-03 | Pinned Kata/QEMU Guest binding and capture | All nine R-03 checks passed, including Pod rebuild and real Workspace Harness |
