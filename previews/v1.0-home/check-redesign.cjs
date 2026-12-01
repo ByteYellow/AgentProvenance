@@ -228,11 +228,14 @@ const wait = selector => page => page.locator(selector).waitFor({state:'visible'
               const r=document.createRange();r.selectNodeContents(detail);
               const stage=el.closest('.stage').getBoundingClientRect();
               const inside=box=>box.left>=stage.left-1 && box.right<=stage.right+1 && box.bottom<=stage.bottom+1;
-              return {width:innerWidth,doc:document.documentElement.scrollWidth,text:detail.textContent,
+              const root=document.documentElement;
+              return {width:innerWidth,client:root.clientWidth,doc:root.scrollWidth,text:detail.textContent,
                 detail:detail.clientWidth,visible:detail.scrollWidth<=detail.clientWidth &&
                   [...r.getClientRects(),hash.getBoundingClientRect()].every(inside)};
             });
-            assert.ok(m.visible && m.doc===w,JSON.stringify(m)); assert.equal(m.text,'result.txt · added (25 B)');
+            assert.equal(m.width,w);
+            // A classic scrollbar occupies part of the requested viewport.
+            assert.ok(m.visible && m.doc<=m.client,JSON.stringify(m)); assert.equal(m.text,'result.txt · added (25 B)');
             readings.push([lang,w,m.detail]);
             if(w===390 && lang==='zh-CN'){
               await p.locator('.card[data-case=remote]').screenshot({path:path.join(path.dirname(output),'home-card-390.png')});
