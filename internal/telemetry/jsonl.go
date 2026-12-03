@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
@@ -609,6 +610,13 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		}
 		if path != "" {
 			payload["path"] = path
+			_, hasArgs := raw["argv"]
+			_, hasJoined := raw["command"]
+			_, hasCmdline := raw["cmdline"]
+			_, hasTruncation := raw["argv_truncated"]
+			if !hasArgs && !hasJoined && !hasCmdline && !hasTruncation {
+				payload["exec_arguments_source"] = correlation.NativeImageDisplayFallback
+			}
 		}
 		if limited, known := raw["argv_truncated"].(bool); known {
 			payload["argv_truncated"] = limited

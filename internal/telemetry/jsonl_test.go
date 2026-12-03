@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,35 @@ import (
 	securitymodel "github.com/byteyellow/agentprovenance/internal/security"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
+
+func TestNativeShellDisplayFallbackIsNotObservedArgv(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		extra  map[string]any
+		marked bool
+	}{
+		{"missing", nil, true}, {"explicit single argument", map[string]any{"argv": []any{"/bin/bash"}}, false},
+		{"partial", map[string]any{"argv_truncated": true}, false},
+		{"joined command", map[string]any{"command": "/bin/bash"}, false},
+		{"empty array", map[string]any{"argv": []any{}}, false},
+		{"forged marker", map[string]any{"exec_arguments_source": "image_display_fallback", "argv": []any{"/bin/bash"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := map[string]any{"event_type": "execve", "source": "agentprov_ebpf", "pid": 101, "path": "/bin/bash"}
+			for k, v := range tc.extra {
+				raw[k] = v
+			}
+			e, ok, err := mapNative(raw)
+			var p map[string]any
+			if err != nil || !ok || json.Unmarshal([]byte(e.Payload), &p) != nil {
+				t.Fatalf("native intake: %v", err)
+			}
+			if (p["exec_arguments_source"] == "image_display_fallback") != tc.marked || p["command"] != "/bin/bash" {
+				t.Fatalf("wrong argument evidence: %v", p)
+			}
+		})
+	}
+}
 
 func TestIngestJSONLMapsSubstrateEvents(t *testing.T) {
 	root := t.TempDir()

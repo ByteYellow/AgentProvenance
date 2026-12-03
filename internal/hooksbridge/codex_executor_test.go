@@ -87,6 +87,9 @@ func TestDedicatedWorkerRequiresNativeForkAndScopedDispatch(t *testing.T) {
 			want  bool
 		}{
 			{"missing argv", `{"schema":"agentprov.codex_executor/v2","shell_launch":{"program":"/usr/bin/bash","mode":"-lc"}}`, "/usr/bin/bash", nil, true},
+			{"display fallback", `{"schema":"agentprov.codex_executor/v2","shell_launch":{"program":"/usr/bin/bash","mode":"-lc"}}`, "/usr/bin/bash", map[string]any{"argv": []any{"/usr/bin/bash"}, "command": "/usr/bin/bash", "exec_arguments_source": "image_display_fallback"}, true},
+			{"unmarked single argument", `{"schema":"agentprov.codex_executor/v2","shell_launch":{"program":"/usr/bin/bash","mode":"-lc"}}`, "/usr/bin/bash", map[string]any{"argv": []any{"/usr/bin/bash"}, "command": "/usr/bin/bash"}, false},
+			{"conflicting marked arguments", `{"schema":"agentprov.codex_executor/v2","shell_launch":{"program":"/usr/bin/bash","mode":"-lc"}}`, "/usr/bin/bash", map[string]any{"argv": []any{"/usr/bin/bash", "-i"}, "command": "/usr/bin/bash -i", "exec_arguments_source": "image_display_fallback"}, false},
 			{"old receipt", `{"schema":"agentprov.codex_executor/v1"}`, "/usr/bin/bash", nil, false},
 			{"different image", `{"schema":"agentprov.codex_executor/v2","shell_launch":{"program":"/bin/bash","mode":"-lc"}}`, "/usr/bin/bash", nil, false},
 			{"interactive argv", `{"schema":"agentprov.codex_executor/v2","shell_launch":{"program":"/usr/bin/bash","mode":"-lc"}}`, "/usr/bin/bash", map[string]any{"argv": []any{"/usr/bin/bash", "-i"}}, false},
@@ -106,6 +109,7 @@ func TestDedicatedWorkerRequiresNativeForkAndScopedDispatch(t *testing.T) {
 				for k, v := range tc.extra {
 					raw[k] = v
 				}
+				es[4].command, _ = raw["command"].(string)
 				readNativeGeneration(&es[4], []map[string]any{raw})
 				out := matchCodexExecutor(reg, host, []codexexec.Receipt{rec}, map[string]agentcontext.CodexExecutionRoute{"34": route}, es, CodexExecutorReport{})
 				if (len(out.Launches) == 1) != tc.want {

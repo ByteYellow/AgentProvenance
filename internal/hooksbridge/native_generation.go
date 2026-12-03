@@ -66,21 +66,7 @@ func readNativeGeneration(e *correlationEvent, layers []map[string]any) {
 			// the image switch. A long-running shared interpreter isn't a seed.
 			a, _ := r["argv"].([]any)
 			e.image = readNativeImage(r, a)
-			if e.image == nil && e.command == "" {
-				// Absence permits an independent direct-spawn receipt. A partial
-				// argument record is evidence to check, not a missing record.
-				missing := true
-				for _, layer := range layers {
-					for _, field := range []string{"argv", "argv_truncated", "command", "cmdline"} {
-						if _, exists := layer[field]; exists {
-							missing = false
-						}
-					}
-				}
-				if missing {
-					e.imageWithoutArgs, _ = r["path"].(string)
-				}
-			}
+			e.imageWithoutArgs = kernelImageOnly(r, layers, e.command)
 			if len(a) >= 3 {
 				shell, _ := a[0].(string)
 				flag, _ := a[1].(string)
@@ -105,6 +91,41 @@ func readNativeGeneration(e *correlationEvent, layers []map[string]any) {
 		}
 		return
 	}
+}
+
+func kernelImageOnly(raw map[string]any, layers []map[string]any, command string) string {
+	image, _ := raw["path"].(string)
+	source, tagged := raw["exec_arguments_source"]
+	display := source == correlation.NativeImageDisplayFallback
+	if image == "" || tagged && !display || command != "" && (!display || command != image) {
+		return ""
+	}
+	if display {
+		args, ok := raw["argv"].([]any)
+		if !ok || len(args) != 1 || args[0] != image || raw["command"] != image {
+			return ""
+		}
+	}
+	// In particular, a historical one-argument record without the marker
+	// could be genuine. Never infer absence from its value.
+	for _, layer := range layers {
+		if _, ok := layer["argv_truncated"]; ok {
+			return ""
+		}
+		if _, ok := layer["cmdline"]; ok {
+			return ""
+		}
+		if v, ok := layer["command"]; ok && (!display || v != image) {
+			return ""
+		}
+		if v, ok := layer["argv"]; ok {
+			a, ok := v.([]any)
+			if !display || !ok || len(a) != 1 || a[0] != image {
+				return ""
+			}
+		}
+	}
+	return image
 }
 
 type nativeGenerationKey struct{ origin, instance string }
