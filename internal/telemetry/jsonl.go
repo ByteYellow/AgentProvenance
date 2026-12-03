@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -13,9 +14,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/byteyellow/agentprovenance/internal/ids"
+	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
 type JSONLIngestOptions struct {
@@ -44,9 +44,7 @@ type JSONLIngestOptions struct {
 	// DropUncorrelated, when set, discards events that resolve to no tracked
 	// scope (method unresolved / confidence 0). The always-on streaming sensor
 	// sees host-wide activity; events belonging to no ToolCallScope are host
-	// noise. Persisting them pollutes the store and -- because the ingest batch
-	// references them -- fails per-run graph verify. Dropping them keeps a
-	// capture clean and verifiable. Off by default (a per-node security
+	// noise. Dropping them keeps a capture smaller. Off by default (a per-node security
 	// deployment may want unattributed activity retained).
 	DropUncorrelated bool
 }
@@ -98,6 +96,7 @@ type FalcoIngestOptions struct {
 }
 
 type JSONLIngestResult struct {
+	scopedRuns        []string
 	BatchID           string          `json:"batch_id,omitempty"`
 	Format            string          `json:"format"`
 	Path              string          `json:"path"`
@@ -222,8 +221,7 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 		}
 		if opts.DropUncorrelated && isUncorrelatedRecord(record) {
 			// Host noise belonging to no scope: remove it so it neither pollutes
-			// the store nor gets referenced by the ingest batch (which would fail
-			// per-run verify). Deleted post-insert because correlation is only
+			// the store nor gets referenced by the ingest batch. Deleted post-insert because correlation is only
 			// known after IngestFiltered resolves it.
 			_, _ = db.Exec(`DELETE FROM events WHERE id = ?`, id)
 			result.Dropped++
@@ -239,10 +237,10 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 	}
 	result.FileSHA256 = hex.EncodeToString(hasher.Sum(nil))
 	result.EventIDsSHA256 = hashStrings(result.EventIDs)
-	if err := persistJSONLBatch(db, opts, &result); err != nil {
+	if err := store.WithTx(context.Background(), db, func(tx *sql.Tx) error { return persistJSONLBatch(tx, opts, &result) }); err != nil {
 		return result, err
 	}
-	if _, err := RebuildEventWindows(db, resultRunID(db, opts.RunID, result.EventIDs)); err != nil {
+	if err := rebuildBatchWindows(db, result.scopedRuns); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -355,38 +353,10 @@ func IngestFalco(db *sql.DB, opts FalcoIngestOptions, input io.Reader) (JSONLIng
 		return result, err
 	}
 	committed = true
-	if _, err := RebuildEventWindows(db, resultRunID(db, jsonlOpts.RunID, result.EventIDs)); err != nil {
+	if err := rebuildBatchWindows(db, result.scopedRuns); err != nil {
 		return result, err
 	}
 	return result, nil
-}
-
-func persistJSONLBatch(db sqlStore, opts JSONLIngestOptions, result *JSONLIngestResult) error {
-	if result == nil {
-		return nil
-	}
-	batchID := ids.New("telbatch")
-	eventIDsJSON, err := json.Marshal(result.EventIDs)
-	if err != nil {
-		return err
-	}
-	runID := strings.TrimSpace(opts.RunID)
-	if runID == "" {
-		inferred, err := inferSingleRunID(db, result.EventIDs)
-		if err != nil {
-			return err
-		}
-		runID = inferred
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.Exec(`INSERT INTO telemetry_batches
-		(id, run_id, format, path, file_sha256, read_count, ingested_count, skipped_count, failed_count, event_ids_json, event_ids_sha256, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		batchID, runID, result.Format, result.Path, result.FileSHA256, result.Read, result.Ingested, result.Skipped, result.Failed, string(eventIDsJSON), result.EventIDsSHA256, now); err != nil {
-		return err
-	}
-	result.BatchID = batchID
-	return nil
 }
 
 func detectedJSONLFormat(opts JSONLIngestOptions, raw map[string]any) string {
@@ -493,41 +463,6 @@ func ingestEventIdentityKeys(event IngestEvent) []string {
 		PPID:        event.PPID,
 	}
 	return eventIdentityKeys(record)
-}
-
-func inferSingleRunID(db rowQuerier, eventIDs []string) (string, error) {
-	if len(eventIDs) == 0 {
-		return "", nil
-	}
-	runIDs := map[string]struct{}{}
-	for _, eventID := range eventIDs {
-		var runID string
-		if err := db.QueryRow(`SELECT COALESCE(run_id, '') FROM events WHERE id = ?`, eventID).Scan(&runID); err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(runID) != "" {
-			runIDs[runID] = struct{}{}
-		}
-	}
-	if len(runIDs) != 1 {
-		return "", nil
-	}
-	for runID := range runIDs {
-		return runID, nil
-	}
-	return "", nil
-}
-
-func resultRunID(db *sql.DB, configured string, eventIDs []string) string {
-	configured = strings.TrimSpace(configured)
-	if configured != "" {
-		return configured
-	}
-	runID, err := inferSingleRunID(db, eventIDs)
-	if err != nil {
-		return ""
-	}
-	return runID
 }
 
 func mapJSONLEvent(opts JSONLIngestOptions, raw map[string]any, lineNo int) (IngestEvent, bool, error) {

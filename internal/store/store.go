@@ -14,7 +14,7 @@ import (
 )
 
 const DefaultDataDir = ".agentprov"
-const SchemaVersion = 27
+const SchemaVersion = 28
 
 type Paths struct {
 	Root       string
@@ -482,6 +482,7 @@ func ensureSchemaTx(db *sql.Tx) error {
 		`CREATE TABLE IF NOT EXISTS telemetry_batches (
 			id TEXT PRIMARY KEY,
 			run_id TEXT NOT NULL DEFAULT '',
+			source_batch_id TEXT NOT NULL DEFAULT '',
 			format TEXT NOT NULL,
 			path TEXT NOT NULL,
 			file_sha256 TEXT NOT NULL,
@@ -855,6 +856,7 @@ func ensureSchemaTx(db *sql.Tx) error {
 		}
 	}
 	alterStmts := []string{
+		`ALTER TABLE telemetry_batches ADD COLUMN source_batch_id TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE intent_diffs ADD COLUMN rule_version TEXT NOT NULL DEFAULT 'agentprov.intent_scope/v1';`,
 		`ALTER TABLE intent_diffs ADD COLUMN association TEXT NOT NULL DEFAULT '{}';`,
 		`ALTER TABLE agent_context_entries ADD COLUMN source_ordinal INTEGER NOT NULL DEFAULT 0;`,

@@ -496,6 +496,9 @@ agentprov telemetry correlations --event <event_id> --json
 
 `telemetry ingest-jsonl --json` 同时返回批次和逐行接收证据。`receiver_summary` 汇总检测到的格式、标准化事件类型、身份键、已关联与未关联行、跳过行和失败行。`row_results` 记录行号、格式、事件类型、来源、原始事件标识、身份键、关联方法，以及跳过或失败原因。
 
+同一份输入含有多个 Run 或外部进程的事件时，节点保存完整输入回执，每个 Run 只保存属于自己的有序事件清单。在 `telemetry batches --run` 中，`source_batch_id` 指向节点的输入回执，`file_sha256` 对应原始输入，`event_ids_sha256` 只覆盖当前 Run 的事件标识。Run 内的计数只统计已归属的成员；无法归属的输入错误保留在节点回执中。单 Run 导出只携带该 Run 的清单。
+这项处理适用于新入库的数据。已签名的历史包保留原始清单和校验结果。
+
 默认还会对写入事件运行策略评估。访问云元数据地址、私有网段和敏感路径等事件，可生成 `policy_decisions`、`risk_signals`、`response_actions`、图边和时间线记录。返回结果包含 `policy_decisions` 和 `policy_decision_ids`。使用 `--no-policy` 可关闭策略评估，保留标准化、关联和存储。
 
 `telemetry correlations --json` 解释标准化事件为何归属于某个执行作用域或工具调用，包括原始运行时身份、已解析的应用上下文、匹配绑定、使用的 `pid`、`container_id`、`cgroup_id`、`time` 等键、置信值、时间窗口及进一步查询的引用。

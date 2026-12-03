@@ -746,6 +746,17 @@ agentprov telemetry correlations --event <event_id> --json
 
 Runnable fixtures live in `examples/telemetry/`.
 
+When one input stream contains events from several Runs or from an unrelated
+process, the node keeps the complete input receipt. Each participating Run gets
+an ordered receipt for its own stored event IDs. In `telemetry batches --run`,
+`source_batch_id` identifies the input receipt, `file_sha256` identifies the
+original stream, and `event_ids_sha256` covers only this Run's ordered IDs.
+The Run's counts cover its own stored members. Unassigned input failures remain
+on the node receipt. A single-Run export includes the Run's receipt, not the
+other events or their IDs.
+Only newly ingested streams get these receipts. Existing signed bundles retain
+their original membership and verification results.
+
 `telemetry ingest-jsonl --json` returns both batch-level and row-level receiver
 evidence. `receiver_summary` aggregates detected formats, normalized event
 types, identity keys, resolved/unresolved rows, skipped rows, and failed rows.

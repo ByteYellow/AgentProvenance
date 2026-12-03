@@ -40,6 +40,7 @@ type EventRecord struct {
 
 type BatchRecord struct {
 	ID             string `json:"id"`
+	SourceBatchID  string `json:"source_batch_id,omitempty"`
 	RunID          string `json:"run_id"`
 	Format         string `json:"format"`
 	Path           string `json:"path"`
@@ -114,12 +115,15 @@ func ListEvents(db *sql.DB, runID, sessionID string) ([]EventRecord, error) {
 }
 
 func ListBatches(db *sql.DB, runID string) ([]BatchRecord, error) {
-	query := `SELECT id, COALESCE(run_id, ''), format, path, file_sha256, read_count, ingested_count,
-		skipped_count, failed_count, event_ids_sha256, created_at FROM telemetry_batches`
+	query := `SELECT id, source_batch_id, COALESCE(run_id, ''), format, path, file_sha256, read_count, ingested_count,
+		skipped_count, failed_count, event_ids_sha256, created_at FROM telemetry_batches b`
 	args := []any{}
 	if strings.TrimSpace(runID) != "" {
 		query += ` WHERE run_id = ?`
 		args = append(args, runID)
+	} else {
+		// Count a mixed input once. A receiver may have only its Run's projection.
+		query += ` WHERE source_batch_id='' OR NOT EXISTS (SELECT 1 FROM telemetry_batches origin WHERE origin.id=b.source_batch_id)`
 	}
 	query += ` ORDER BY created_at ASC`
 	rows, err := db.Query(query, args...)
@@ -130,7 +134,7 @@ func ListBatches(db *sql.DB, runID string) ([]BatchRecord, error) {
 	var batches []BatchRecord
 	for rows.Next() {
 		var batch BatchRecord
-		if err := rows.Scan(&batch.ID, &batch.RunID, &batch.Format, &batch.Path, &batch.FileSHA256, &batch.Read, &batch.Ingested, &batch.Skipped, &batch.Failed, &batch.EventIDsSHA256, &batch.CreatedAt); err != nil {
+		if err := rows.Scan(&batch.ID, &batch.SourceBatchID, &batch.RunID, &batch.Format, &batch.Path, &batch.FileSHA256, &batch.Read, &batch.Ingested, &batch.Skipped, &batch.Failed, &batch.EventIDsSHA256, &batch.CreatedAt); err != nil {
 			return nil, err
 		}
 		batches = append(batches, batch)

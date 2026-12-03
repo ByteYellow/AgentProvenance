@@ -171,6 +171,14 @@ func (s Service) exportBundle(ctx context.Context, runID string, limit int64) (B
 		if err != nil {
 			return BundleInfo{}, fmt.Errorf("dump %s: %w", spec.table, err)
 		}
+		if spec.key == "telemetry_batch_records" {
+			for _, row := range rows {
+				// Ordinary receipts keep their historical wire shape.
+				if row["source_batch_id"] == "" {
+					delete(row, "source_batch_id")
+				}
+			}
+		}
 		bundle[spec.key] = rows
 	}
 	// Backstop redaction: mask secrets in every free-text column that can carry
@@ -439,7 +447,7 @@ func embedSnapshotFilesBounded(rows any, budget *exportBudget) (files []map[stri
 func telemetryBatchSummaries(batches []telemetry.BatchRecord) []map[string]any {
 	out := make([]map[string]any, 0, len(batches))
 	for _, batch := range batches {
-		out = append(out, map[string]any{
+		summary := map[string]any{
 			"id":                batch.ID,
 			"run_id":            batch.RunID,
 			"format":            batch.Format,
@@ -452,7 +460,11 @@ func telemetryBatchSummaries(batches []telemetry.BatchRecord) []map[string]any {
 			"event_ids_sha256":  batch.EventIDsSHA256,
 			"created_at":        batch.CreatedAt,
 			"source_query_hint": "telemetry batches --run " + batch.RunID,
-		})
+		}
+		if batch.SourceBatchID != "" {
+			summary["source_batch_id"] = batch.SourceBatchID
+		}
+		out = append(out, summary)
 	}
 	return out
 }
