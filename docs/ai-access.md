@@ -67,6 +67,13 @@ supporting exec event. Multiple plausible launches stay unresolved; the reader
 reports incomplete support if a saved claim loses its references. No retry
 number is inferred from the order in which events arrive.
 
+When a Claude Bash call launches a child such as `cat`, `process_instance_id`
+identifies the shell launch and `performing_process_instance_id` identifies
+the child that performed the operation. This rule applies only to the direct
+child whose full arguments corroborate the saved command. It stops at an
+image change, exit, another dispatch or the return of the call. The same
+command issued concurrently without a distinguishing receipt stays unresolved.
+
 The optional [execution handoff API](execution-handoff.md) adds authenticated
 reads for execution attempts and signed delivery packages:
 `GET /v1/executions`, `GET /v1/executions/{id}`,

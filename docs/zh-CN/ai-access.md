@@ -49,6 +49,8 @@ JSON 沿用历史字段名 `resolved_context.attempt_id`。当事件与同一 Ru
 
 对于 Codex 或 Claude 的原生 Shell 调用，`native_launch` 会在有依据时单独列出实际启动：包括主机、启动批次（boot）、cgroup、PID 和进程出生身份。`inferred` 表示调用归属是推断，用户可查看原始工具输入、客户端进程和支持判断的执行事件。如果有两个合理的启动，结果保留歧义；已保存的关联缺少引用时显示证据不全。收到事件的顺序不作为重试序号。
 
+例如，Claude 的 Bash 调用启动 `cat` 后，`process_instance_id` 指向外层 shell，`performing_process_instance_id` 指向实际执行操作的子进程。这条规则只跟踪完整参数与原始命令相符的直接子进程。任一进程更换程序或退出、另一条调用开始派发，或者原调用返回时，关联停止。两个调用并发执行相同命令、又缺少区分它们的回执时，保留未知。
+
 [执行交接接口](execution-handoff.md)提供可选的执行尝试与签名证据包查询：
 `GET /v1/executions`、`GET /v1/executions/{id}`、
 `GET /v1/execution-deliveries/{id}` 和

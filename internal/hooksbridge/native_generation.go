@@ -46,6 +46,7 @@ func readNativeGeneration(e *correlationEvent, layers []map[string]any) {
 			return
 		}
 		e.nativeTick = tick
+		e.syscallStart, _ = nativeUint(r["syscall_start_ns"])
 		if e.typ == "execve" {
 			precision := uint64(1)
 			if raw, exists := r["realtime_coarse_resolution_ns"]; exists {

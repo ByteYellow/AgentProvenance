@@ -72,6 +72,7 @@ type correlationEvent struct {
 	at               time.Time
 	truncated        bool
 	nativeTick       uint64
+	syscallStart     uint64
 	birthLower       time.Time
 	ambiguousExec    bool
 	oneShot, result  bool
@@ -167,6 +168,9 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	defer stmt.Close()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type IN (?,?,?,?) AND id LIKE ?", runID, correlation.LaunchEffect, correlation.LaunchParent, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.NativeLaunchPrefix+"%"); err != nil {
+		return r, err
+	}
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND id LIKE ?", runID, correlation.LaunchChildEffect, correlation.NativeChildLaunchPrefix+"%"); err != nil {
 		return r, err
 	}
 	for _, e := range physical {

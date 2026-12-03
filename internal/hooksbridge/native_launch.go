@@ -7,6 +7,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
@@ -26,8 +27,22 @@ type launchEdge struct{ kind, from, to, source string }
 
 func (e launchEdge) persist(stmt *sql.Stmt, run, now string) error {
 	hash := sha256.Sum256([]byte(strings.Join([]string{run, e.kind, e.from, e.to, e.source}, "\x00")))
-	_, err := stmt.Exec(correlation.NativeLaunchPrefix+hex.EncodeToString(hash[:]), run, e.from, e.to, e.kind, e.source, now)
+	prefix := correlation.NativeLaunchPrefix
+	if e.kind == correlation.LaunchChildEffect {
+		prefix = correlation.NativeChildLaunchPrefix
+	}
+	_, err := stmt.Exec(prefix+hex.EncodeToString(hash[:]), run, e.from, e.to, e.kind, e.source, now)
 	return err
+}
+
+func physicalEffect(e *correlationEvent) bool {
+	switch e.typ {
+	case "execve", "file_open", "file_write", "file_unlink", "file_rename", "secret_path", "metadata_ip", "private_cidr", "network_connect", "dns_query":
+		return true
+	case "syscall_result":
+		return e.result
+	}
+	return false
 }
 
 // Only the original declared operation and a direct native-client child can
@@ -229,6 +244,11 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 	}
 	var out []launchEdge
 	var launchCount, effectCount int
+	starts := make([]time.Time, 0, len(calls))
+	for _, c := range calls {
+		starts = append(starts, c.start)
+	}
+	sort.Slice(starts, func(i, j int) bool { return starts[i].Before(starts[j]) })
 	for call, list := range roots {
 		if len(list) != 1 {
 			continue
@@ -279,18 +299,22 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 		before := len(out)
 		for _, e := range byGen[k] {
 			if e.nativeTick < a.root.nativeTick || stop != 0 && e.nativeTick >= stop || e.at.Before(a.root.at) || e.at.After(a.call.end) ||
-				e.nativeTick == a.root.nativeTick && e.id != a.root.id || e.typ == "process_exit" || e.typ == "syscall_result" && !e.result {
+				e.nativeTick == a.root.nativeTick && e.id != a.root.id || !physicalEffect(e) {
 				continue
 			}
 			// Supplemental rows also include pre-assigned records outside the
 			// physical-effect vocabulary (for example model or session metadata).
-			switch e.typ {
-			case "execve", "file_open", "file_write", "file_unlink", "file_rename", "secret_path", "metadata_ip", "private_cidr", "network_connect", "dns_query", "syscall_result":
-				out = append(out, launchEdge{correlation.LaunchEffect, call, "runtime_event/" + e.id, a.root.id})
-			}
+			out = append(out, launchEdge{correlation.LaunchEffect, call, "runtime_event/" + e.id, a.root.id})
 		}
 		if before == len(out) {
 			continue
+		}
+		child := a.corroboration
+		if a.decl.harness == "claude" && child != a.root && child.ppid == a.root.scope.pid && child.parentInstance == a.root.scope.instance &&
+			!blocked[generationKey(child.scope)] && !child.birthLower.Before(a.root.at) && child.image.matches(launchWords(a.decl.command)) {
+			// The very exec that corroborated this declaration is a child of
+			// the shell, not an arbitrary descendant sharing its time window.
+			out = appendChildEffects(out, a, bounds, byGen[generationKey(child.scope)], graphOwner, starts)
 		}
 		out = append(out, launchEdge{correlation.LaunchParent, "runtime_event/" + a.root.id, "runtime_event/" + a.client.id, a.corroboration.id},
 			launchEdge{correlation.LaunchDeclaration, call, a.decl.ref, a.root.id},
@@ -301,4 +325,43 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 	report.PhysicalLaunches += launchCount
 	report.PhysicalEffects += effectCount
 	return out, nil
+}
+
+func appendChildEffects(out []launchEdge, a physicalLaunch, bounds map[processScope][]*correlationEvent, events []*correlationEvent, owners map[string]string, starts []time.Time) []launchEdge {
+	child := a.corroboration
+	cb := bounds[child.scope]
+	if len(cb) == 0 || cb[0].id != child.id {
+		return out
+	}
+	for _, e := range events {
+		if (e.assignedCall != "" && e.assignedCall != a.call.id) || (owners[e.id] != "" && owners[e.id] != a.call.id) {
+			return out
+		}
+	}
+	var stop uint64
+	if len(cb) > 1 {
+		stop = cb[1].nativeTick
+	}
+	for _, e := range bounds[a.root.scope] {
+		if e.nativeTick > a.root.nativeTick {
+			if stop == 0 || e.nativeTick < stop {
+				stop = e.nativeTick
+			}
+			break
+		}
+	}
+	next := sort.Search(len(starts), func(i int) bool { return starts[i].After(child.at) })
+	for _, e := range events {
+		if !physicalEffect(e) || e.scope != child.scope || e.ppid != a.root.scope.pid || e.parentInstance != a.root.scope.instance ||
+			e.nativeTick < child.nativeTick || e.nativeTick == child.nativeTick && e.id != child.id || stop != 0 && e.nativeTick >= stop ||
+			e.at.Before(child.at) || e.at.After(a.call.end) || next < len(starts) && !e.at.Before(starts[next]) {
+			continue
+		}
+		if e.id != child.id && (e.typ == "syscall_result" && e.syscallStart == 0 ||
+			e.syscallStart != 0 && (e.syscallStart < child.nativeTick || e.syscallStart > e.nativeTick)) {
+			continue
+		}
+		out = append(out, launchEdge{correlation.LaunchChildEffect, a.call.id, "runtime_event/" + e.id, a.root.id})
+	}
+	return out
 }

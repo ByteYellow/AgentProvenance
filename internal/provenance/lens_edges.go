@@ -66,15 +66,21 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
 			}
 		}
-		if strings.HasPrefix(edge.ID, correlation.NativeLaunchPrefix) {
-			switch edge.EdgeType {
-			case correlation.LaunchEffect, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.LaunchParent:
+		switch edge.EdgeType {
+		case correlation.LaunchEffect, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.LaunchParent:
+			if strings.HasPrefix(edge.ID, correlation.NativeLaunchPrefix) {
 				edge.Derived, edge.DerivationRule = true, correlation.NativeLaunchRule
-				edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
-				ref := "runtime_event/" + edge.SourceEventID
-				if edge.SourceEventID != "" && !slices.Contains(edge.EvidenceRefs, ref) {
-					edge.EvidenceRefs = append(edge.EvidenceRefs, ref)
-				}
+			}
+		case correlation.LaunchChildEffect:
+			if strings.HasPrefix(edge.ID, correlation.NativeChildLaunchPrefix) {
+				edge.Derived, edge.DerivationRule = true, correlation.NativeChildLaunchRule
+			}
+		}
+		if edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule {
+			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
+			ref := "runtime_event/" + edge.SourceEventID
+			if edge.SourceEventID != "" && !slices.Contains(edge.EvidenceRefs, ref) {
+				edge.EvidenceRefs = append(edge.EvidenceRefs, ref)
 			}
 		}
 		if edge.EdgeType == correlation.TerminalProofType && strings.HasPrefix(edge.ID, correlation.TerminalEdgePrefix+"ref-") {
@@ -205,7 +211,7 @@ func isSecurityChainEdge(edgeType string) bool {
 
 func edgeMatchesLens(lens, detail string, edge GraphLensEdge, nodes map[string]GraphLensNode, events map[string]lensEvent) bool {
 	// The raw lens carries physical launch proof; keep summary lenses uncluttered.
-	if edge.DerivationRule == correlation.NativeLaunchRule && detail != "raw" {
+	if (edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule) && detail != "raw" {
 		return false
 	}
 	from := nodes[edge.FromID]
