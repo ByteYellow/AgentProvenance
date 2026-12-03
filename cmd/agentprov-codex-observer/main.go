@@ -389,17 +389,25 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 }
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "receive" {
+		return receive(os.Args[2:])
+	}
 	bin := flag.String("codex", "", "absolute path to the operator-installed Codex CLI")
 	pin := flag.String("sha256", "", "required SHA-256 of the installed Codex CLI")
 	dir := flag.String("receipt-dir", "", "existing private operator directory, outside workload access")
+	socket := flag.String("receipt-socket", "", "operator-owned Linux receipt socket (alternative to --receipt-dir)")
 	max := flag.Int("dedicated", 4, "maximum dedicated native workers per stdio connection (1-16)")
 	flag.Parse()
-	if runtime.GOOS != "linux" || !filepath.IsAbs(*bin) || !filepath.IsAbs(*dir) || *max < 1 || *max > 16 || flag.NArg() != 0 {
-		return errors.New("requires Linux, absolute paths, and a valid native worker limit")
+	if runtime.GOOS != "linux" || !filepath.IsAbs(*bin) || (*dir == "") == (*socket == "") ||
+		(*dir != "" && !filepath.IsAbs(*dir)) || (*socket != "" && !filepath.IsAbs(*socket)) ||
+		*max < 1 || *max > 16 || flag.NArg() != 0 {
+		return errors.New("requires Linux, exactly one absolute receipt destination, and a valid native worker limit")
 	}
-	info, err := os.Lstat(*dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("receipt directory must be private")
+	if *dir != "" {
+		info, err := os.Lstat(*dir)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return errors.New("receipt directory must be private")
+		}
 	}
 	f, err := os.Open(*bin)
 	if err != nil {
@@ -423,12 +431,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	base := observation{Schema: codexexec.Schema, Connection: key, Boot: strings.TrimSpace(string(boot)), PIDNamespace: ns, Binary: *pin}
+	if *socket != "" {
+		return withHostReceipt(*socket, func(w io.Writer) error {
+			return serve(context.Background(), *bin, *max, base, w, os.Stdout, os.Stdin)
+		})
+	}
 	log, err := os.OpenFile(filepath.Join(*dir, "native-"+key+".jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
 	defer log.Close()
-	return serve(context.Background(), *bin, *max, observation{Schema: codexexec.Schema, Connection: key, Boot: strings.TrimSpace(string(boot)), PIDNamespace: ns, Binary: *pin}, log, os.Stdout, os.Stdin)
+	return serve(context.Background(), *bin, *max, base, log, os.Stdout, os.Stdin)
 }
 
 func main() {

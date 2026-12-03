@@ -23,6 +23,20 @@ agentprov telemetry codex-execution --run "$RUN" --session "$THREAD" \
 
 Add `--event EVENT_ID` to investigate a single file, network or process event. A supported launch includes its call, full native executor handle, physical launch process instance, application object references and kernel event IDs. It covers direct effects of that process, including a shell replacing itself with another executable. A launch identifies a physical execution; a retry number requires separate evidence.
 
+### Receive outside the workspace
+
+When the executor and task share an account, keep the receipt files on the host. The operator starts the native app-server idle, records its host PID, procfs birth ticks and cgroup v2 inode, then starts the receiver **before** sending the first application request. Use an operator-controlled socket directory mounted read-only into the task, an immutable observer and Codex executable, and a private output directory that is not mounted. The receiver needs permission to inspect both executables and their PID namespaces; collect on the Linux host.
+
+```sh
+agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "$HOST_RECEIPTS" \
+  --client-pid "$CLIENT_PID" --client-start-ticks "$CLIENT_TICKS" --cgroup-id "$CGROUP" \
+  --client-sha256 "$CODEX_SHA256" --observer-sha256 "$OBSERVER_SHA256" --peer-uid "$TASK_UID" --once
+```
+
+In the TOML above, replace the two receipt-directory arguments with `"--receipt-socket", "/bridge/executor.sock"`. The host checks the socket peer and packet sender, live process generations, pinned images and direct parent, then saves `host.json` and `receipts.jsonl` together after the connection closes. A missing receiver leaves native commands running; it produces no confirmed host receipt.
+
+For event lookup or `--store-evidence`, replace the manual `--receipts` and `--observer-instance` options with `--host-receipt-dir "$SAVED_DIRECTORY" --host-receipt-sha256 "$EXPECTED_HOST_JSON_SHA256"`. Obtain that digest from the operator. The reader checks both identities against kernel events and their exact parent link. Missing or conflicting generations remain unresolved, including during offline replay.
+
 ### Register once and share
 
 To use the regular event lookup, repeat the complete command above with `--store-evidence` and record the returned `registration_ref`. You can now look up an event without supplying the receipt file:

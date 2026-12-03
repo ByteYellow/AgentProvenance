@@ -1319,6 +1319,8 @@
   "registered kernel host ID": "已登记的内核主机标识",
   "registered observer boot:host-PID:birth identity": "已登记的观测器进程身份（启动标识:主机 PID:出生时间）",
   "one trusted local executor receipt file": "受信任的本地执行器回执文件",
+  "receipt directory saved by the Linux host receiver": "Linux 宿主机接收并保存的回执目录",
+  "independently pinned SHA-256 of the receiver's host.json": "经独立核对的接收端 host.json 文件 SHA-256",
   "retain the sealed executor evidence and approve this observer locally": "保存已封存的执行器证据，并在本机批准这个观测器",
   "approve received executor evidence by its independently verified registration hash": "按独立核对的登记对象摘要，在本机采信收到的执行器证据",
   "expected executor registration object SHA-256": "已核对的执行器登记对象 SHA-256",

@@ -46,3 +46,16 @@ agentprov telemetry codex-execution accept --run "$RUN" --registration-ref "$EXP
 传感器没采到参数时，界面仍可用可执行文件路径显示这条命令。新版导入器用 `exec_arguments_source: image_display_fallback` 标明这个显示值的来源；历史记录如果只剩一个参数且没有该标记，则按原样保留。
 
 每条连接默认最多有四次启动使用独立执行器。超过上限的启动、恢复的会话及非执行请求继续走原版共享入口。缺少内核记录、派发冲突、句柄复用、进程运行中收到进一步操作或回执文件未完整关闭时，相关归属保留未决。只读轮询和进程确认退出后的清理保留原有归属。交付时请一并保存已封存的回执文件；摘要用于检查文件完整性，来源信任由接收方独立配置。本查询在本地运行，未开启适配器的记录方式保持原样。
+### 让宿主机接收回执
+
+执行器和任务共用账号时，将回执保存在宿主机。先启动空闲的原生 Codex app-server，由操作者登记它在宿主机的 PID、进程出生时钟刻度和 cgroup v2 编号。在发送首个任务请求前，启动以下接收器。套接字目录由操作者创建并只读挂入任务；回执目录仅对操作者开放，不挂入任务。Codex 和观测器程序均使用只读路径。接收器需要在 Linux 宿主机有权核验两个进程的程序和 PID 命名空间。
+
+```sh
+agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "$HOST_RECEIPTS" \
+  --client-pid "$CLIENT_PID" --client-start-ticks "$CLIENT_TICKS" --cgroup-id "$CGROUP" \
+  --client-sha256 "$CODEX_SHA256" --observer-sha256 "$OBSERVER_SHA256" --peer-uid "$TASK_UID" --once
+```
+
+在 TOML 中用 `"--receipt-socket", "/bridge/executor.sock"` 替换目录参数。宿主机核验连接和数据包的发送进程、进程出生身份、程序摘要及父子关系；连接关闭后，一起保存 `host.json` 和 `receipts.jsonl`。接收器不可用时，原生命令继续执行，本次没有宿主机确认的回执。
+
+查询或使用 `--store-evidence` 时，用 `--host-receipt-dir "$SAVED_DIRECTORY" --host-receipt-sha256 "$EXPECTED_HOST_JSON_SHA256"` 替换手工指定的 `--receipts`、`--observer-instance`；从操作者独立获取 `host.json` 的摘要。在线和离线查询都会核对两个进程的内核记录和具体父子关系，身份缺失或冲突时保留未消解状态。

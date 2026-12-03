@@ -21,15 +21,16 @@ import (
 )
 
 type CodexExecutorRegistration struct {
-	Run                 string `json:"run_id"`
-	Session             string `json:"session_id"`
-	Host                string `json:"host_id"`
-	Cgroup              string `json:"cgroup_id"`
-	Observer            string `json:"observer_instance"`
-	Path                string `json:"executable_path"`
-	SHA256              string `json:"executable_sha256"`
-	Event               string `json:"-"`
-	KernelArgumentsOnly bool   `json:"-"`
+	Run                 string                `json:"run_id"`
+	Session             string                `json:"session_id"`
+	Host                string                `json:"host_id"`
+	Cgroup              string                `json:"cgroup_id"`
+	Observer            string                `json:"observer_instance"`
+	Path                string                `json:"executable_path"`
+	SHA256              string                `json:"executable_sha256"`
+	HostReceipt         codexexec.HostReceipt `json:"host_receipt,omitzero"`
+	Event               string                `json:"-"`
+	KernelArgumentsOnly bool                  `json:"-"`
 }
 type CodexExecutorEffect struct {
 	ID   string `json:"event_id"`
@@ -78,6 +79,43 @@ type codexRunRead struct {
 func (view *codexRunRead) read(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reader) (CodexExecutorReport, error) {
 	report := CodexExecutorReport{Rule: codexexec.Rule, Status: "unresolved", Run: reg.Run, Session: reg.Session, Observer: reg.Observer, Launches: []CodexExecutorLaunch{}}
 	report.KernelArgumentsOnly = reg.KernelArgumentsOnly
+	if reg.HostReceipt != (codexexec.HostReceipt{}) {
+		if reg.HostReceipt.Schema != codexexec.HostSchema {
+			return report, errors.New("unsupported host registration schema")
+		}
+		data, err := io.ReadAll(io.LimitReader(input, (1<<20)+1))
+		if err != nil {
+			return report, err
+		}
+		h := reg.HostReceipt
+		connection, err := codexexec.SealedConnection(data, h.Boot, h.Observer.Namespace, reg.SHA256)
+		if err != nil || connection != h.Connection || fmt.Sprintf("%x", sha256.Sum256(data)) != h.Digest {
+			return report, errors.New("host registration and sealed receipts differ")
+		}
+		input = bytes.NewReader(data)
+		if !view.loaded {
+			view.events, view.issue, err = readExecutorKernel(tx, reg.Run)
+			if err != nil {
+				return report, err
+			}
+			view.loaded = true
+			view.routes = make(map[string]map[string]agentcontext.CodexExecutionRoute)
+		}
+		instance, e := resolveHostObserver(reg, view.events)
+		if view.issue != "" || e != nil || reg.Observer != "" && instance != reg.Observer {
+			if reg.Observer == "" {
+				if view.issue != "" {
+					return report, fmt.Errorf("incomplete host registration evidence: %s", view.issue)
+				}
+				return report, e
+			}
+			report.ReceiptHash = h.Digest
+			report.Issues = []string{"registered_host_generation_unavailable"}
+			return report, nil
+		}
+		reg.Observer = instance
+		report.Observer = instance
+	}
 	parts := strings.Split(reg.Observer, ":")
 	if len(parts) != 3 {
 		return report, errors.New("a canonical observer process instance is required")

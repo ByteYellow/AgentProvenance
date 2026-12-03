@@ -29,7 +29,6 @@ type executorPackage struct {
 	Supported    []string                  `json:"origin_launch_commitments"`
 }
 
-var pidNamespace = regexp.MustCompile(`^pid:\[[1-9][0-9]{0,19}\]$`)
 var executorRef = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 func executorSource(reg CodexExecutorRegistration) string {
@@ -39,32 +38,7 @@ func executorSource(reg CodexExecutorRegistration) string {
 // The exact, sealed bytes travel with the registration. Accept only the
 // observer's typed metadata here; arbitrary RPC fields must never be archived.
 func portableReceipts(data []byte) error {
-	if len(data) == 0 || len(data) > 1<<20 || data[len(data)-1] != '\n' {
-		return errors.New("invalid portable executor receipt size or framing")
-	}
-	for _, line := range bytes.Split(data[:len(data)-1], []byte{'\n'}) {
-		var r codexexec.Receipt
-		if err := json.Unmarshal(line, &r); err != nil {
-			return errors.New("invalid executor metadata")
-		}
-		expected, err := json.Marshal(r)
-		if err != nil || !bytes.Equal(line, expected) || !pidNamespace.MatchString(r.PIDNamespace) {
-			return errors.New("noncanonical or unexpected executor metadata")
-		}
-		switch r.State {
-		case "connection_closed":
-			if r.Handle != "" || r.Terminal != "" || r.Marker != "" || r.PID != 0 || r.Ticks != 0 || r.Shell != nil {
-				return errors.New("unexpected executor footer metadata")
-			}
-		case "start_accepted", "start_unconfirmed", "handle_reused", "execution_modified":
-			if r.Records != 0 || r.RecordsHash != "" {
-				return errors.New("unexpected executor start metadata")
-			}
-		default:
-			return errors.New("unsupported executor receipt state")
-		}
-	}
-	return nil
+	return codexexec.CheckCanonicalStream(data, nil)
 }
 
 func readExecutorObject(tx *sql.Tx, run, ref string) (executorPackage, error) {
@@ -194,6 +168,7 @@ func StoreCodexExecutor(ctx context.Context, db *sql.DB, paths store.Paths, reg 
 		if e = requireSealedExecutor(r); e != nil {
 			return e
 		}
+		reg.Observer = r.Observer
 		o, e := (provenance.ObjectStore{DB: db, Tx: tx, Paths: paths}).PutExternalObject(provenance.ExternalObjectInput{
 			Type: executorObject, SourceID: executorSource(reg), RunID: reg.Run, Payload: map[string]any{"schema": executorObjectSchema, "registration": reg, "receipt_file_sha256": r.ReceiptHash, "sealed_receipts": string(data), "origin_launch_commitments": sourceCommitments(r)},
 		})
