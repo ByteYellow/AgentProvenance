@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -22,6 +23,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	}
 	defer rows.Close()
 	var edges []GraphLensEdge
+	proofs := make(map[string][]GraphLensEdge)
 	for rows.Next() {
 		var edge GraphLensEdge
 		var intentRule, associationJSON, endpointPayload string
@@ -52,12 +54,21 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				}
 			}
 		}
-		if edge.EdgeType == "agent_syscall" && (strings.HasPrefix(edge.ID, correlation.AppProcessEdgePrefix) || strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) || strings.HasPrefix(edge.ID, "agent-correlation-v2-")) {
+		if edge.EdgeType == correlation.NativeShellProofType && strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix+"proof-") {
+			edge.Derived, edge.DerivationRule = true, correlation.ClaudeShellMethod
+			edge.EvidenceRefs = []string{edge.FromID, edge.ToID, "runtime_event/" + edge.SourceEventID}
+			if edge.SourceEventID != "" && strings.HasPrefix(edge.FromID, "runtime_event/") && strings.HasPrefix(edge.ToID, "runtime_event/") {
+				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
+			}
+		}
+		if edge.EdgeType == "agent_syscall" && (strings.HasPrefix(edge.ID, correlation.AppProcessEdgePrefix) || strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) || strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix) || strings.HasPrefix(edge.ID, "agent-correlation-v2-")) {
 			edge.Derived, edge.DerivationRule = true, correlation.AppProcessMethod
 			if strings.HasPrefix(edge.ID, "agent-correlation-v2-") {
 				edge.DerivationRule = "agentprov.command_time_process/v2"
 			} else if strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) {
 				edge.DerivationRule = correlation.NativeGenerationMethod
+			} else if strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix) {
+				edge.DerivationRule = correlation.ClaudeShellMethod
 			}
 			edge.Confidence = graphConfidence(correlation.AppProcessConfidence)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
@@ -93,7 +104,26 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		}
 		edges = append(edges, edge)
 	}
-	return edges, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range edges {
+		e := &edges[i]
+		if e.EdgeType != "agent_syscall" || e.DerivationRule != correlation.ClaudeShellMethod {
+			continue
+		}
+		matches := proofs["runtime_event/"+e.SourceEventID]
+		if len(matches) != 1 {
+			e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
+			continue
+		}
+		for _, ref := range matches[0].EvidenceRefs {
+			if !slices.Contains(e.EvidenceRefs, ref) {
+				e.EvidenceRefs = append(e.EvidenceRefs, ref)
+			}
+		}
+	}
+	return edges, nil
 }
 
 func filterGraphLensEdges(lens, focus, detail string, nodes map[string]GraphLensNode, events map[string]lensEvent, edges []GraphLensEdge) []GraphLensEdge {

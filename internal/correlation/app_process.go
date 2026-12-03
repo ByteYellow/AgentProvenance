@@ -8,4 +8,7 @@ const (
 	AppProcessEdgePrefix       = "agent-correlation-v3-"
 	NativeGenerationMethod     = "agentprov.native_process_generation/v1"
 	NativeGenerationEdgePrefix = "agent-generation-v1-"
+	ClaudeShellMethod          = "agentprov.claude_shell_launch/v1"
+	ClaudeShellEdgePrefix      = "agent-claude-shell-v1-"
+	NativeShellProofType       = "native_shell_launch_proof"
 )

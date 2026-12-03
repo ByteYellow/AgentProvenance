@@ -453,6 +453,8 @@ Hook 到运行时的分析规则为 `agentprov.command_time_process/v3`。命令
 
 原生 Linux 传感器使用 `agentprov.native_process_generation/v1` 跟踪一次性 shell：即使 shell 换成了另一个程序，只要启动记录唯一，且主机、内核启动批次、cgroup、PID 和进程出生身份一致，后续事件仍可追到原工具调用。图谱保留原有 v3 关系，并引用此次启动记录。遇到归属冲突、作用域变化、进程退出或工具返回时，停止继承。此规则给出调用级推断，执行尝试须有独立回执。
 
+Claude Code 的原生 `Bash` 调用还可通过 `agentprov.claude_shell_launch/v1` 找回：即使 shell 包装脚本被截断，只要会话和调用唯一，采集器记录了客户端、shell 和实际执行程序的父子关系，且子程序的完整参数与声明一致，就能追到这次调用。打开关系可查看三条进程启动记录。出现竞争调用、进程换代或 PID 复用时放弃这条推断。这里显示工具调用，重试次数另看尝试证据。
+
 ### 运行时进程图身份
 
 带 PID 的新摄取事件在最外层 payload 保存 `runtime_process_identity=agentprov.runtime_process/v3`，区分图节点身份、应用 `process_id` 与作用域绑定。

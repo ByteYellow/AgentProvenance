@@ -1,0 +1,43 @@
+package provenance
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/byteyellow/agentprovenance/internal/correlation"
+)
+
+func TestClaudeShellLensRequiresPersistedSupport(t *testing.T) {
+	db := newLensTestDB(t)
+	fn := func(id, from, to, kind, source string) {
+		t.Helper()
+		if _, err := db.Exec("INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at) VALUES (?,'run-lens',?,?,?,?, 'now')", correlation.ClaudeShellEdgePrefix+id, from, to, kind, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fn("association", "call", "runtime_event/effect", "agent_syscall", "child")
+	for _, present := range []bool{false, true} {
+		if present {
+			fn("proof-chain", "runtime_event/shell", "runtime_event/child", correlation.NativeShellProofType, "client")
+		}
+		edges, err := graphLensEdges(db, "run-lens")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(edges, func(e GraphLensEdge) bool { return e.ToID == "runtime_event/effect" })
+		if i < 0 {
+			t.Fatal("association missing")
+		}
+		e := edges[i]
+		if !e.Derived || e.DerivationRule != correlation.ClaudeShellMethod {
+			t.Fatal(e)
+		}
+		if present {
+			if !slices.Equal(e.EvidenceRefs, []string{"call", "runtime_event/effect", "runtime_event/child", "runtime_event/shell", "runtime_event/client"}) {
+				t.Fatal(e.EvidenceRefs)
+			}
+		} else if e.Data["support_status"] != "launcher_proof_missing_or_ambiguous" {
+			t.Fatal("partial delivery silently claimed full support")
+		}
+	}
+}

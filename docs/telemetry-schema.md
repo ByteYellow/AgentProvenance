@@ -661,6 +661,14 @@ original v3 edges, and stops inheritance at a conflicting assignment, scope
 boundary, process exit or tool return. This is a derived **call** association,
 not an execution-attempt receipt.
 
+For a native Claude Code `Bash` call, `agentprov.claude_shell_launch/v1`
+can identify a short-lived shell even if its wrapper script was truncated.
+It uses a single saved call/session, the captured client and shell process
+lifetimes, and the complete argument vector of the shell's actual child.
+Open the relation to see the client, launcher and child exec records. A second
+plausible invocation, an intervening image or a reused PID interrupts this
+path. This inferred relation names the tool call, not a retry number.
+
 ### Runtime Process Graph Identity
 
 New ingests with a PID store `runtime_process_identity` at the outer payload

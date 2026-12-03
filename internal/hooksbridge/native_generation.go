@@ -1,7 +1,6 @@
 package hooksbridge
 
 import (
-	"database/sql"
 	"encoding/json"
 	"math"
 	"path"
@@ -62,6 +61,7 @@ func readNativeGeneration(e *correlationEvent, layers []map[string]any) {
 			// The sensor's execve event comes from sched_process_exec, after
 			// the image switch. A long-running shared interpreter isn't a seed.
 			a, _ := r["argv"].([]any)
+			e.image = readNativeImage(r, a)
 			if len(a) >= 3 {
 				shell, _ := a[0].(string)
 				flag, _ := a[1].(string)
@@ -96,7 +96,7 @@ type nativeSeed struct {
 	conflict bool
 }
 
-func nativeGenerationLinks(tx *sql.Tx, run string, calls []correlationCall, events []correlationEvent, known []correlationLink, report *CorrelationReport) ([]correlationLink, error) {
+func nativeGenerationLinks(calls []correlationCall, events []correlationEvent, known []correlationLink, supplement func() ([]correlationEvent, error), report *CorrelationReport) ([]correlationLink, error) {
 	byCall := make(map[string]correlationCall, len(calls))
 	for _, c := range calls {
 		byCall[c.id] = c
@@ -127,11 +127,7 @@ func nativeGenerationLinks(tx *sql.Tx, run string, calls []correlationCall, even
 	if len(seeds) == 0 {
 		return nil, nil
 	}
-	// Results were never inputs to the v3 matcher. Read them separately so
-	// their volume can't displace direct launch anchors from its input budget.
-	const more = ` FROM events WHERE run_id=? AND source='agentprov_ebpf'
-		AND (event_type='syscall_result' OR COALESCE(tool_call_id,'')!='')`
-	extra, err := readProcessRows(tx, run, more, report, true)
+	extra, err := supplement()
 	if err != nil || !report.InputComplete {
 		return nil, err
 	}

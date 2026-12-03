@@ -1,0 +1,322 @@
+package hooksbridge
+
+import (
+	"database/sql"
+	"path"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/byteyellow/agentprovenance/internal/correlation"
+)
+
+type nativeImage struct {
+	path     string
+	argv     []string
+	complete bool
+}
+
+func readNativeImage(raw map[string]any, argv []any) *nativeImage {
+	program := strArg(raw, "path")
+	if program == "" || len(argv) == 0 {
+		return nil
+	}
+	trunc, marked := raw["argv_truncated"].(bool)
+	image := &nativeImage{path: program, argv: make([]string, len(argv)), complete: marked && !trunc}
+	for i, v := range argv {
+		s, ok := v.(string)
+		if !ok {
+			return nil
+		}
+		image.argv[i] = s
+	}
+	return image
+}
+
+func (i *nativeImage) claude() bool {
+	return i != nil && path.IsAbs(i.path) && path.Base(i.path) == "claude" && path.Base(i.argv[0]) == "claude"
+}
+
+// Only whole literal shell words are reversible to an argument vector. Do not
+// interpret substitutions, redirections, globbing, joined quotes or operators.
+var launchWord = regexp.MustCompile("^(?:[a-zA-Z0-9_/@%+:,.=~-]+|'[^'\\x00\\r\\n]*'|\"[^\"$\\x60\\\\\\x00\\r\\n]*\")")
+
+func launchWords(cmd string) []string {
+	var words []string
+	for s := strings.Trim(cmd, " \t"); len(s) > 0; {
+		q := launchWord.FindString(s)
+		if q == "" {
+			return nil
+		}
+		s = s[len(q):]
+		if len(s) > 0 && s[0] != ' ' && s[0] != '\t' {
+			return nil
+		}
+		s = strings.TrimLeft(s, " \t")
+		if q[0] == '\'' || q[0] == '"' {
+			q = q[1 : len(q)-1]
+		}
+		if strings.HasPrefix(q, "~") {
+			return nil
+		}
+		words = append(words, q)
+	}
+	if len(words) == 0 || words[0] == "" || strings.Contains(words[0], "=") || strings.HasPrefix(words[0], "-") {
+		return nil
+	}
+	switch path.Base(words[0]) {
+	case "sh", "dash", "bash", "zsh":
+		return nil
+	}
+	return words
+}
+
+func (i *nativeImage) matches(words []string) bool {
+	if i == nil || !i.complete || len(words) == 0 || !slices.Equal(i.argv[1:], words[1:]) {
+		return false
+	}
+	if strings.Contains(words[0], "/") {
+		return i.path == words[0] && i.argv[0] == words[0]
+	}
+	return path.Base(i.path) == words[0] && path.Base(i.argv[0]) == words[0]
+}
+
+type shellProof struct{ client, shell, child string }
+type shellAnchor struct {
+	call                 correlationCall
+	client, shell, child *correlationEvent
+}
+
+// A tool name alone is not a Bash declaration. Require its saved source
+// harness and a single session; merged or reused native ids stay unresolved.
+func claudeBashIDs(tx *sql.Tx, run string) (map[string]bool, error) {
+	rows, err := tx.Query("SELECT e.tool_call_id FROM agent_context_entries e "+
+		"LEFT JOIN (SELECT DISTINCT source_id,harness FROM agent_context_reports WHERE run_id=?) r ON r.source_id=e.source_id "+
+		"WHERE e.run_id=? AND e.kind='tool_call' AND e.tool_call_id!='' GROUP BY e.tool_call_id "+
+		"HAVING count(DISTINCT e.session_id)=1 AND min(CASE WHEN e.session_id!='' AND r.harness='claude' AND e.tool_name='Bash' THEN 1 ELSE 0 END)=1 LIMIT ?", run, run, maxCorrelationCalls+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func generationKey(s processScope) nativeGenerationKey {
+	return nativeGenerationKey{s.origin, s.instance}
+}
+func captureScope(s processScope) processScope { s.pid = 0; s.instance = ""; return s }
+
+func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events []correlationEvent, known []correlationLink, supplement func() ([]correlationEvent, error), report *CorrelationReport) ([]correlationLink, []shellProof, error) {
+	if len(calls) == 0 || !report.InputComplete || report.UnclockedCalls > 0 {
+		return nil, nil, nil
+	}
+	clients := map[processScope]map[processScope]bool{}
+	boundaries := map[processScope][]*correlationEvent{}
+	for n := range events {
+		e := &events[n]
+		if e.scope.source != "agentprov_ebpf" || e.scope.instance == "" {
+			continue
+		}
+		if e.typ == "execve" || e.typ == "process_exit" {
+			boundaries[e.scope] = append(boundaries[e.scope], e)
+		}
+		if e.image.claude() {
+			s := captureScope(e.scope)
+			if clients[s] == nil {
+				clients[s] = map[processScope]bool{}
+			}
+			clients[s][e.scope] = true
+		}
+	}
+	if len(clients) == 0 {
+		return nil, nil, nil
+	}
+	ids, err := claudeBashIDs(tx, run)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(ids) > maxCorrelationCalls {
+		report.InputComplete = false
+		report.Issues = append(report.Issues, "claude_launch_input_limit")
+		return nil, nil, nil
+	}
+	type spec struct {
+		call  correlationCall
+		words []string
+	}
+	byProgram := map[string][]spec{}
+	for _, c := range calls {
+		if !ids[c.id] {
+			continue
+		}
+		v := launchWords(c.command)
+		if len(v) > 0 {
+			key := path.Base(v[0])
+			byProgram[key] = append(byProgram[key], spec{c, v})
+		}
+	}
+	if len(byProgram) == 0 {
+		return nil, nil, nil
+	}
+	extra, err := supplement()
+	if err != nil || !report.InputComplete {
+		return nil, nil, err
+	}
+	skipped := map[nativeGenerationKey]bool{}
+	location := map[nativeGenerationKey]processScope{}
+	owners := map[nativeGenerationKey]string{}
+	linked := map[string]string{}
+	for _, l := range known {
+		linked[l.event] = l.call
+	}
+	for _, rows := range [][]correlationEvent{events, extra} {
+		for _, e := range rows {
+			if e.scope.source != "agentprov_ebpf" || e.scope.instance == "" {
+				continue
+			}
+			k := generationKey(e.scope)
+			if s, ok := location[k]; ok && s != e.scope {
+				skipped[k] = true
+			}
+			location[k] = e.scope
+			if (e.typ == "execve" || e.typ == "process_exit") && (e.ambiguousExec || e.nativeTick == 0) {
+				skipped[k] = true
+			}
+			for _, owner := range []string{linked[e.id], e.assignedCall} {
+				if owner == "" {
+					continue
+				}
+				if s := owners[k]; s != "" && s != owner {
+					skipped[k] = true
+				}
+				owners[k] = owner
+			}
+		}
+	}
+	for _, b := range boundaries {
+		sort.Slice(b, func(i, j int) bool { return b[i].nativeTick < b[j].nativeTick })
+	}
+	// A numeric parent pid can be reused. Resolve the exact image still in
+	// effect at the child's exec using kernel birth identity and monotonic time.
+	before := func(s processScope, tick uint64) *correlationEvent {
+		if skipped[generationKey(s)] {
+			return nil
+		}
+		b := boundaries[s]
+		i := sort.Search(len(b), func(i int) bool { return b[i].nativeTick >= tick })
+		if i == 0 || i < len(b) && b[i].nativeTick == tick {
+			return nil
+		}
+		e := b[i-1]
+		if e.typ != "execve" || i >= 2 && b[i-2].nativeTick == e.nativeTick {
+			return nil
+		}
+		return e
+	}
+	parent := func(e *correlationEvent) *correlationEvent {
+		if e.ppid <= 0 || e.ppid == e.scope.pid || !correlation.RelatedProcessLifetime(e.parentInstance, e.scope.instance) {
+			return nil
+		}
+		s := e.scope
+		s.pid = e.ppid
+		s.instance = e.parentInstance
+		return before(s, e.nativeTick)
+	}
+	occupied := func(s processScope, id string) bool {
+		k := generationKey(s)
+		return skipped[k] || owners[k] != "" && owners[k] != id
+	}
+	counts := map[string]int{}
+	anchors := map[processScope][]shellAnchor{}
+	comparisons := 0
+	for n := range events {
+		e := &events[n]
+		if e.image == nil || !e.image.complete || len(clients[captureScope(e.scope)]) != 1 {
+			continue
+		}
+		for _, sp := range byProgram[path.Base(e.image.path)] {
+			comparisons++
+			if comparisons > maxCorrelationComparisons {
+				break
+			}
+			c := sp.call
+			if e.at.Before(c.start) || e.at.After(c.end) || !e.image.matches(sp.words) {
+				continue
+			}
+			counts[c.id]++
+			if occupied(e.scope, c.id) || e.nativeTick == 0 {
+				continue
+			}
+			shell := parent(e)
+			if shell == nil || !shell.oneShot || shell.birthLower.Before(c.start) || shell.at.After(e.at) || occupied(shell.scope, c.id) {
+				continue
+			}
+			client := parent(shell)
+			if client == nil || !client.image.claude() {
+				continue
+			}
+			busy := false
+			for _, other := range calls {
+				comparisons++
+				if comparisons > maxCorrelationComparisons {
+					busy = true
+					break
+				}
+				if other.id != c.id && !other.start.After(e.at) && !other.end.Before(shell.at) {
+					busy = true
+					break
+				}
+			}
+			if !busy {
+				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e})
+			}
+		}
+		if comparisons > maxCorrelationComparisons {
+			report.InputComplete = false
+			report.Issues = append(report.Issues, "claude_launch_comparison_limit")
+			return nil, nil, nil
+		}
+	}
+	var out []correlationLink
+	var proofs []shellProof
+	valid := map[processScope]shellAnchor{}
+	for s, aa := range anchors {
+		if len(aa) != 1 || counts[aa[0].call.id] != 1 {
+			continue
+		}
+		a := aa[0]
+		valid[s] = a
+		if linked[a.child.id] == "" && a.child.assignedCall == "" {
+			out = append(out, correlationLink{a.call.id, a.child.id, a.child.id, correlation.ClaudeShellEdgePrefix})
+			report.MatchedExecs++
+		}
+		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id})
+	}
+	for i, rows := range [][]correlationEvent{events, extra} {
+		for n := range rows {
+			e := &rows[n]
+			a, ok := valid[e.scope]
+			if !ok || e.assignedCall != "" || linked[e.id] != "" || e.typ == "process_exit" || i == 1 && !e.result ||
+				e.nativeTick < a.shell.nativeTick || e.at.Before(a.shell.at) || e.at.After(a.call.end) {
+				continue
+			}
+			if e.id != a.shell.id && (e.typ == "execve" || before(e.scope, e.nativeTick) != a.shell) {
+				continue
+			}
+			out = append(out, correlationLink{a.call.id, e.id, a.child.id, correlation.ClaudeShellEdgePrefix})
+			if e.typ == "execve" {
+				report.MatchedExecs++
+			}
+		}
+	}
+	return out, proofs, nil
+}

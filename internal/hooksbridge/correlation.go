@@ -10,6 +10,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
@@ -41,6 +42,7 @@ type CorrelationReport struct {
 	MatchedExecs       int      `json:"matched_execs"`
 	InheritedExecs     int      `json:"inherited_execs"`
 	GenerationEdges    int      `json:"native_generation_edges,omitempty"`
+	ClaudeLaunchEdges  int      `json:"claude_shell_launch_edges,omitempty"`
 	AmbiguousExecs     int      `json:"ambiguous_execs"`
 	UnknownScopeEvents int      `json:"unknown_scope_events"`
 	InvalidEvents      int      `json:"invalid_events"`
@@ -71,6 +73,7 @@ type correlationEvent struct {
 	ambiguousExec    bool
 	oneShot, result  bool
 	assignedCall     string
+	image            *nativeImage
 }
 
 type processOwner struct {
@@ -128,12 +131,24 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err != nil {
 		return r, err
 	}
-	native, err := nativeGenerationLinks(tx, runID, calls, events, links, &r)
+	supplement := sync.OnceValues(func() ([]correlationEvent, error) {
+		// These records do not consume the original v3 launch/event input budget.
+		const where = ` FROM events WHERE run_id=? AND source='agentprov_ebpf'
+			AND (event_type='syscall_result' OR COALESCE(tool_call_id,'')!='')`
+		return readProcessRows(tx, runID, where, &r, true)
+	})
+	native, err := nativeGenerationLinks(calls, events, links, supplement, &r)
 	if err != nil {
 		return r, err
 	}
 	r.GenerationEdges = len(native)
 	links = append(links, native...)
+	claude, proofs, err := claudeLaunchLinks(tx, runID, calls, events, links, supplement, &r)
+	if err != nil {
+		return r, err
+	}
+	r.ClaudeLaunchEdges = len(claude)
+	links = append(links, claude...)
 	if _, err := tx.Exec(`DELETE FROM graph_edges WHERE run_id=? AND edge_type=?`, runID, EdgeAgentSyscall); err != nil {
 		return r, err
 	}
@@ -143,6 +158,15 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	}
 	defer stmt.Close()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND id LIKE ?", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%"); err != nil {
+		return r, err
+	}
+	for _, proof := range proofs {
+		sum := sha256.Sum256([]byte(runID + "\x00" + proof.client + "\x00" + proof.shell + "\x00" + proof.child))
+		if _, err := stmt.Exec(correlation.ClaudeShellEdgePrefix+"proof-"+hex.EncodeToString(sum[:]), runID, "runtime_event/"+proof.shell, "runtime_event/"+proof.child, correlation.NativeShellProofType, proof.client, now); err != nil {
+			return r, err
+		}
+	}
 	for _, link := range links {
 		sum := sha256.Sum256([]byte(runID + "\x00" + link.call + "\x00" + link.event + "\x00" + link.anchor))
 		id := link.prefix + hex.EncodeToString(sum[:])
