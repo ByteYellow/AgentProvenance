@@ -58,6 +58,18 @@ func validateWorkspaceOpen(eventType string, body map[string]any) error {
 	if err := validateWorkspaceIdentity(body); err != nil {
 		return err
 	}
+	if v, present := body["open_flags"]; present {
+		// These are Linux syscall flags even when verifying a bundle on macOS.
+		const incompatible = 0o3 | 0o100 | 0o1000 | 0o10000000 // access mode, O_CREAT, O_TRUNC, O_PATH
+		text, _ := v.(string)
+		if n, ok := v.(float64); ok && n >= 0 && n <= 1<<53-1 && n == math.Trunc(n) {
+			text = strconv.FormatUint(uint64(n), 10)
+		}
+		flags, err := strconv.ParseUint(text, 10, 64)
+		if err != nil || flags&incompatible != 0 {
+			return fmt.Errorf("workspace open flags must describe a read-only file open")
+		}
+	}
 	fd, ok := numberField(body, "syscall_result")
 	if (eventType != "file_open" && eventType != "secret_path") || body["workspace_capture"] != sensor.WorkspaceOpenSchema ||
 		body["path_observation"] != "installed_file_verified_ancestry" || body["mode"] != "read" ||

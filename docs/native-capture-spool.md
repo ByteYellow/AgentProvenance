@@ -40,8 +40,11 @@ pointing to that source will miss container opens. Choose a real directory
 without symlink components. The PID is needed only at enrollment and is
 not evidence of ownership by a tool call. Re-enroll a replacement container.
 
-`file_open` reports a successful read-only open of a regular file or directory;
-it stores metadata, not the bytes read. The scope identifies a Run, and a
+`file_open` reports a successful read-only open of a regular file or directory.
+A client can inspect the same path with `O_PATH` before opening the file. This
+workspace stream excludes those path handles. Import and offline verification
+check the recorded flags when present. An open records metadata, not the bytes
+read. The scope identifies a Run, and a
 specific Tool Call still needs its own binding. Built-in sensitive-path handling
 is independent. Exclusions apply to this additional stream. The default limits
 per sensor invocation are 16,384 records and 16 MiB of JSONL data, plus the

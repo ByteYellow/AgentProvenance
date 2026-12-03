@@ -125,3 +125,34 @@ func TestWorkspaceOpenSchemaRejectsUnsupportedClaims(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceOpenFlagsMatchTheClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags any
+		valid bool
+	}{
+		{"legacy_flags_absent", nil, true}, {"read_only", "0", true}, {"close_on_exec", "524288", true},
+		{"path_handle", "2097152", false}, {"path_handle_with_close_on_exec", "2621440", false},
+		{"write_only", "1", false}, {"read_write", "2", false}, {"create", "64", false},
+		{"truncate", "512", false}, {"unparseable", "read", false}, {"negative", "-1", false},
+		{"numeric_read_only", float64(0), true}, {"numeric_path_handle", float64(2097152), false},
+		{"fractional", 0.25, false}, {"inexact_integer", float64(1 << 54), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := workspaceFileFixture()
+			if tc.flags != nil {
+				raw["open_flags"] = tc.flags
+			}
+			_, _, importErr := mapJSONLEvent(JSONLIngestOptions{Format: "native"}, raw, 1)
+			stored, err := json.Marshal(map[string]any{"raw": raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			verifyErr := ValidateStoredPayload("file_open", string(stored))
+			if (importErr == nil) != tc.valid || (verifyErr == nil) != tc.valid {
+				t.Fatalf("valid=%t: import=%v stored=%v", tc.valid, importErr, verifyErr)
+			}
+		})
+	}
+}
