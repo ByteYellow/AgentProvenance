@@ -1926,7 +1926,7 @@
   "DIMENSION\tTYPE\tGRAPH_REF\tSEVERITY\tLABEL\tVALUE\tPRODUCED_BY": "维度\t类型\t图引用\t严重程度\t标签\t值\t生成方",
   "ERROR\tMESSAGE": "错误\t错误信息",
   "EVENT\tSOURCE\tTYPE\tMISSING\tIDENTITY\tMETHOD\tSUGGESTED_BINDING": "事件\t来源\t类型\t缺失项\t身份\t方法\t建议绑定",
-  "EVENT\tTYPE\tSOURCE\tSTATUS\tMETHOD\tCONFIDENCE\tBINDING\tTOOL_CALL\tATTEMPT\tPROCESS\tMATCHED_KEYS\tREASON": "事件\t类型\t来源\t状态\t方法\t置信度\t绑定\t工具调用\t执行尝试\t进程\t匹配字段\t原始原因",
+  "EVENT\tTYPE\tSOURCE\tSTATUS\tMETHOD\tCONFIDENCE\tBINDING\tTOOL_CALL\tEXECUTION_SCOPE\tPROCESS\tMATCHED_KEYS\tREASON": "事件\t类型\t来源\t状态\t方法\t置信度\t绑定\t工具调用\t执行范围\t进程\t匹配字段\t原始原因",
   "HIT_RULE\tTIME\tDECISION\tREF": "命中规则\t时间\t决策\t引用",
   "ID\tKIND\tNAME\tATTEMPT\tTOOL_CALL\tSCORE\tLABEL\tREASON": "ID\t类型\t名称\t执行尝试\t工具调用\t分数\t标签\t原始原因",
   "ID\tNAME\tIMAGE\tRISK\tNETWORK\tSTATUS\tBYTES\tHASH": "ID\t名称\t镜像\t风险\t网络\t状态\t字节数\t内容哈希",

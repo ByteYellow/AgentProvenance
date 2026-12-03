@@ -43,10 +43,9 @@
 
 表内命令省略了具体参数值，实际使用时需填写执行 ID 等信息。
 
-查看一条事件归到哪次执行尝试，可用
+查看一条事件入库时记录的执行范围，可用
 `agentprov telemetry correlations --run RUN_ID --event EVENT_ID --json`。
-当事件记录与同一 Run 中的尝试关联一致时，结果会给出
-`resolved_context.attempt_id`。导入不全或记录冲突时，该字段留空，避免把较早的操作归到最近一次重试。
+JSON 沿用历史字段名 `resolved_context.attempt_id`。当事件与同一 Run 中的范围关联一致时，结果才包含该字段；导入不全或记录冲突时留空。一个范围可以包含多次实际启动，要区分具体重试，需要对应的启动记录。
 
 [执行交接接口](execution-handoff.md)提供可选的执行尝试与签名证据包查询：
 `GET /v1/executions`、`GET /v1/executions/{id}`、
