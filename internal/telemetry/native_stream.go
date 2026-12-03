@@ -1104,17 +1104,20 @@ func (n *NativeStream) processNativeChunk(ctx context.Context, id, path, expecte
 			if err != nil {
 				return 0, nil, err
 			}
+			scoped := event.WorkspaceCaptureRun != "" && event.WorkspaceCaptureRun == event.RunID
 			if n.format == "native" && opts.Ingest.DropUncorrelated && event.EventType != "resource_pressure" && samplingScope == nil {
 				_, ok, err := correlation.Resolve(tx, identity)
 				if err != nil {
 					return 0, nil, err
 				}
 				if !ok && (event.RunID == "" || event.SessionID == "" || event.ToolCallID == "") {
-					if time.Now().UnixMilli() < expires {
+					if time.Now().UnixMilli() < expires && !(scoped && event.EventType == workspaceCoverageEvent) {
 						continue
 					}
-					outcome = "expired_uncorrelated"
-					dropped++
+					if !scoped {
+						outcome = "expired_uncorrelated"
+						dropped++
+					}
 				}
 			}
 			if outcome == "" {

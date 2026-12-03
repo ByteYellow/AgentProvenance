@@ -19,15 +19,18 @@ import (
 )
 
 type JSONLIngestOptions struct {
-	Format     string
-	Path       string
-	RunID      string
-	SessionID  string
-	AttemptID  string
-	ToolCallID string
-	ProcessID  string
-	SnapshotID string
-	RolloutID  string
+	Format string
+	Path   string
+	RunID  string
+	// WorkspaceReadRunID applies only to verified workspace records; unrelated
+	// node activity must not inherit this receiver's Run.
+	WorkspaceReadRunID string `json:",omitempty"`
+	SessionID          string
+	AttemptID          string
+	ToolCallID         string
+	ProcessID          string
+	SnapshotID         string
+	RolloutID          string
 	// ExcludePathPrefixes drops file-oriented events whose path is under any of
 	// these prefixes. Used to keep the streaming sensor from observing (and
 	// ingesting, and thereby generating more of) AgentProvenance's OWN I/O --
@@ -551,12 +554,23 @@ func mapJSONLEvent(opts JSONLIngestOptions, raw map[string]any, lineNo int) (Ing
 		return event, ok, err
 	}
 	event.RunID = firstNonEmpty(event.RunID, opts.RunID)
-	event.RolloutID = firstNonEmpty(event.RolloutID, opts.RolloutID)
-	event.AttemptID = firstNonEmpty(event.AttemptID, opts.AttemptID)
-	event.SessionID = firstNonEmpty(event.SessionID, opts.SessionID)
-	event.ToolCallID = firstNonEmpty(event.ToolCallID, opts.ToolCallID)
-	event.ProcessID = firstNonEmpty(event.ProcessID, opts.ProcessID)
-	event.SnapshotID = firstNonEmpty(event.SnapshotID, opts.SnapshotID)
+	if scope := event.WorkspaceCaptureRun; scope != "" {
+		if err := checkWorkspaceReceiver(opts.WorkspaceReadRunID, scope); err != nil {
+			return event, false, err
+		}
+		event.RunID = firstNonEmpty(event.RunID, opts.WorkspaceReadRunID)
+		if err := checkWorkspaceReceiver(event.RunID, scope); err != nil {
+			return event, false, err
+		}
+	}
+	if event.EventType != workspaceCoverageEvent {
+		event.RolloutID = firstNonEmpty(event.RolloutID, opts.RolloutID)
+		event.AttemptID = firstNonEmpty(event.AttemptID, opts.AttemptID)
+		event.SessionID = firstNonEmpty(event.SessionID, opts.SessionID)
+		event.ToolCallID = firstNonEmpty(event.ToolCallID, opts.ToolCallID)
+		event.ProcessID = firstNonEmpty(event.ProcessID, opts.ProcessID)
+		event.SnapshotID = firstNonEmpty(event.SnapshotID, opts.SnapshotID)
+	}
 	if event.RawEventID == "" {
 		event.RawEventID = fmt.Sprintf("%s:%d", format, lineNo)
 	}
@@ -593,6 +607,15 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 	event := baseMappedEvent(raw, "agentprov_ebpf")
 	comm := stringAt(raw, "comm")
 	switch strings.ToLower(firstNonEmpty(stringAt(raw, "event_type"), stringAt(raw, "type"))) {
+	case workspaceCoverageEvent:
+		event.EventType, event.Source = workspaceCoverageEvent, workspaceAccountingSource
+		event.PID, event.TGID, event.PPID, event.ContainerID = 0, 0, 0, ""
+		fields := make(map[string]any)
+		copyWorkspaceFields(fields, raw, workspaceCoverageKeys)
+		copyWorkspaceFields(fields, raw, workspaceCoverageCounters)
+		event.Payload = mustJSON(fields)
+		event.WorkspaceCaptureRun = stringField(fields, "workspace_capture_run_id")
+		return event, true, ValidateRawPayload(event.EventType, event.Payload)
 	case "access_control_state":
 		event.EventType, event.Source = "access_control_state", "procfs_access_control"
 		// Procfs has its own task identity and observation time. Do not turn its
@@ -695,6 +718,10 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 			payload["path_observation"] = "syscall_exit_retry"
 			payload["syscall_result"] = intAt(raw, "syscall_result")
 		}
+		if _, present := raw["workspace_capture"]; present {
+			payload["path"] = raw["path"]
+			copyWorkspaceFields(payload, raw, workspaceFileKeys)
+		}
 		event.Payload = mustJSON(payload)
 	case "syscall_result":
 		event.EventType = "syscall_result"
@@ -773,6 +800,10 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		}
 	}
 	event.Payload = mustJSON(payload)
+	if _, present := payload["workspace_capture"]; present {
+		event.WorkspaceCaptureRun = stringField(payload, "workspace_capture_run_id")
+		return event, true, ValidateRawPayload(event.EventType, event.Payload)
+	}
 	return event, true, nil
 }
 

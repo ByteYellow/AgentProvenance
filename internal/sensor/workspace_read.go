@@ -1,0 +1,115 @@
+package sensor
+
+import (
+	"errors"
+	"path"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+const WorkspaceOpenSchema = "agentprov.workspace_open/v1"
+const WorkspaceOpenCoverageSchema = "agentprov.workspace_open_coverage/v1"
+
+type WorkspaceReadOptions struct {
+	RunID, Cgroup, Root, DisplayRoot string
+	Exclude                          []string
+	MaxEvents, MaxBytes              int
+}
+
+// Both the standalone sensor and the durable supervisor accept the same scope.
+func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
+	StringVar(*string, string, string, string)
+	IntVar(*int, string, int, string)
+	Func(string, string, func(string) error)
+}) {
+	flags.StringVar(&w.RunID, "workspace-read-run", "", "Run ID for scoped read-only open metadata")
+	flags.StringVar(&w.Cgroup, "workspace-read-cgroup", "", "dedicated cgroup v2 directory for this Run")
+	flags.StringVar(&w.Root, "workspace-read-root", "", "workspace directory visible to the sensor")
+	flags.StringVar(&w.DisplayRoot, "workspace-read-display-root", "", "absolute workspace path as seen by the workload (defaults to the pinned root path)")
+	flags.Func("workspace-read-exclude", "omit a resolved workspace-relative file or subtree (repeatable)", func(v string) error { w.Exclude = append(w.Exclude, v); return nil })
+	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "workspace data records per capture (0 selects 16384)")
+	flags.IntVar(&w.MaxBytes, "workspace-read-max-bytes", 0, "workspace JSONL data bytes per capture (0 selects 16 MiB)")
+}
+
+type WorkspaceReadCapability struct {
+	Mode                 string `json:"mode"`
+	RunID                string `json:"run_id,omitempty"`
+	CgroupID             string `json:"cgroup_id,omitempty"`
+	RootInode            string `json:"root_inode,omitempty"`
+	MountID              uint32 `json:"mount_id,omitempty"`
+	DisplayRoot          string `json:"display_root,omitempty"`
+	MaxEvents            int    `json:"max_events,omitempty"`
+	MaxBytes             int    `json:"max_bytes,omitempty"`
+	KernelCandidateLimit uint64 `json:"kernel_candidate_limit,omitempty"`
+}
+
+var workspaceRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+func ValidWorkspaceRunID(id string) bool { return workspaceRunID.MatchString(id) }
+
+func (w WorkspaceReadOptions) enabled() bool {
+	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0
+}
+
+func (w WorkspaceReadOptions) Validate() error {
+	if !w.enabled() {
+		return nil
+	}
+	if !ValidWorkspaceRunID(w.RunID) || !workspaceAbs(w.Cgroup) || !workspaceAbs(w.Root) {
+		return errors.New("workspace reads require a run ID, an absolute cgroup directory and an absolute workspace directory")
+	}
+	if w.DisplayRoot != "" && !workspaceAbs(w.DisplayRoot) {
+		return errors.New("workspace display root must be a clean absolute directory other than /")
+	}
+	if w.MaxEvents < 0 || w.MaxEvents > 1000000 || w.MaxBytes < 0 || w.MaxBytes > 256<<20 {
+		return errors.New("workspace read limits exceed the supported range")
+	}
+	if len(w.Exclude) > 64 {
+		return errors.New("at most 64 workspace exclusion paths are allowed")
+	}
+	for _, s := range w.Exclude {
+		if s == "" || s == "." || s == ".." || path.IsAbs(s) || path.Clean(s) != s || strings.HasPrefix(s, "../") || len(s) > 512 || !workspaceText(s) {
+			return errors.New("workspace exclusions must be clean relative paths")
+		}
+	}
+	return nil
+}
+
+func workspaceText(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return r < 32 || r == 127 }) < 0
+}
+func workspaceAbs(s string) bool {
+	return path.IsAbs(s) && s != "/" && len(s) <= 4095 && path.Clean(s) == s && workspaceText(s)
+}
+
+func (w WorkspaceReadOptions) excluded(rel string) bool {
+	for _, s := range w.Exclude {
+		if rel == s || strings.HasPrefix(rel, s+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func workspaceParts(bytes []byte, used, depth int) (string, bool) {
+	if used == 0 && depth == 0 {
+		return ".", true
+	}
+	if used <= 0 || used > len(bytes) || depth <= 0 || depth > 32 || bytes[used-1] != 0 {
+		return "", false
+	}
+	parts := strings.Split(string(bytes[:used-1]), "\x00")
+	if len(parts) != depth {
+		return "", false
+	}
+	for _, s := range parts {
+		if s == "" || s == "." || s == ".." || len(s) > 255 || strings.Contains(s, "/") || !workspaceText(s) {
+			return "", false
+		}
+	}
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	return strings.Join(parts, "/"), true
+}

@@ -1,0 +1,127 @@
+package telemetry
+
+import (
+	"encoding/json"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/byteyellow/agentprovenance/internal/correlation"
+)
+
+func workspaceFileFixture() map[string]any {
+	return map[string]any{"source": "agentprov_ebpf", "event_type": "file_open", "workspace_capture": "agentprov.workspace_open/v1",
+		"workspace_capture_run_id": "run-scope", "workspace_root_inode": "7", "workspace_mount_id": float64(42), "workspace_file_inode": "11",
+		"workspace_relative_path": "lib/data", "workspace_object_type": "regular_file", "path_observation": "installed_file_verified_ancestry",
+		"path": "/work/lib/data", "mode": "read", "syscall_outcome": "success", "syscall_result": float64(3), "operation_id": "syscall-v1:xyz",
+		"cgroup_id": "17", "body": "unrelated data must not be copied"}
+}
+
+func TestWorkspaceCaptureSurvivesMappingWithoutGrantingCallAuthority(t *testing.T) {
+	raw := workspaceFileFixture()
+	ev, ok, err := mapJSONLEvent(JSONLIngestOptions{Format: "native"}, raw, 1)
+	if err != nil || !ok || ev.RunID != "" || ev.ToolCallID != "" || !strings.Contains(ev.Payload, "workspace_relative_path") || strings.Contains(ev.Payload, "unrelated data") {
+		t.Fatalf("evidence scope or retention: %+v %v %v", ev, ok, err)
+	}
+	if _, _, err = mapJSONLEvent(JSONLIngestOptions{Format: "native", RunID: "different"}, raw, 1); err == nil {
+		t.Fatal("accepted conflicting receiver Run")
+	}
+	db, _ := nativeTestStore(t)
+	if _, err = correlation.RecordBinding(db, correlation.Binding{RunID: "other", SessionID: "s", ToolCallID: "t", ProcessID: "p", CgroupID: "17", PID: 11,
+		StartedAt: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano), BindingSource: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	ev.PID = 11
+	id, err := IngestFiltered(db, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run, call, method string
+	if err = db.QueryRow("SELECT COALESCE(run_id,''),COALESCE(tool_call_id,''),correlation_method FROM events WHERE id=?", id).Scan(&run, &call, &method); err != nil || run != "" || call != "" || method != "unresolved" {
+		t.Fatalf("conflicting binding %s %s %s: %v", run, call, method, err)
+	}
+}
+
+func TestWorkspaceCoverageIsOnlyAboutTheRun(t *testing.T) {
+	raw := map[string]any{"source": "agentprov_ebpf", "event_type": "workspace_read_coverage", "schema_version": "agentprov.workspace_open_coverage/v1",
+		"workspace_capture_run_id": "run-scope", "workspace_root_inode": "7", "workspace_mount_id": float64(42), "cgroup_id": "17"}
+	for _, k := range strings.Fields("scoped_read_entries outside_workspace object_not_verified failed_without_verified_object context_loss kernel_candidates kernel_budget_excluded ring_loss fd_result_mismatch submitted unfinished_at_task_exit scope_changed unfinished_at_shutdown records_emitted data_bytes privacy_excluded event_budget_excluded byte_budget_excluded invalid_record") {
+		raw[k] = float64(0)
+	}
+	raw["scoped_read_entries"] = float64(4)
+	raw["failed_without_verified_object"] = float64(2)
+	raw["ring_loss"] = float64(1)
+	raw["private_debug_path"] = "do not store"
+	ev, ok, err := mapJSONLEvent(JSONLIngestOptions{Format: "native", RunID: "run-scope", ToolCallID: "wrong", AttemptID: "wrong"}, raw, 1)
+	if err != nil || !ok || ev.RunID != "run-scope" || ev.ToolCallID != "" || ev.AttemptID != "" || strings.Contains(ev.Payload, "private_debug") {
+		t.Fatalf("bad coverage event: %+v %v %v", ev, ok, err)
+	}
+	var b map[string]any
+	if err = json.Unmarshal([]byte(ev.Payload), &b); err != nil || b["ring_loss"] != float64(1) || b["failed_without_verified_object"] != float64(2) {
+		t.Fatalf("missing counters: %s", ev.Payload)
+	}
+	db, _ := nativeTestStore(t)
+	if _, err = correlation.RecordBinding(db, correlation.Binding{RunID: "run-scope", SessionID: "s", ToolCallID: "near", CgroupID: "17", StartedAt: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano), BindingSource: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := IngestFiltered(db, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run, call, method string
+	if err = db.QueryRow("SELECT COALESCE(run_id,''),COALESCE(tool_call_id,''),correlation_method FROM events WHERE id=?", id).Scan(&run, &call, &method); err != nil || run != "run-scope" || call != "" || method != "workspace_capture_scope" {
+		t.Fatalf("wrong coverage owner %s %s %s %v", run, call, method, err)
+	}
+	delete(raw, "ring_loss")
+	if _, _, err = mapJSONLEvent(JSONLIngestOptions{Format: "native"}, raw, 2); err == nil {
+		t.Fatal("missing loss count became zero")
+	}
+}
+
+func TestWorkspaceScopePersistsAfterPendingBindingsExpire(t *testing.T) {
+	db, paths := nativeTestStore(t)
+	n := nativeTestStream(t, db, paths, NativeStreamOptions{Ingest: JSONLIngestOptions{WorkspaceReadRunID: "run-scope", DropUncorrelated: true}, BatchEvents: 2})
+	row, _ := json.Marshal(workspaceFileFixture())
+	if _, err := n.Write(append(row, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	nativeWrite(t, n, "external", "/work/lib/data")
+	if _, err := db.Exec("UPDATE telemetry_spool_batches SET expires_at=0, retry_at=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Process(16); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var run, call, method, payload string
+	if err := db.QueryRow("SELECT COUNT(*) FROM events").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("events %d: %v", count, err)
+	}
+	if err := db.QueryRow("SELECT run_id,tool_call_id,correlation_method,payload FROM events").Scan(&run, &call, &method, &payload); err != nil || run != "run-scope" || call != "" || method != "workspace_capture_scope" || !strings.Contains(payload, `"scope_only":true`) {
+		t.Fatalf("invalid run-only event: %s %s %s %s: %v", run, call, method, payload, err)
+	}
+	if err := ValidateStoredPayload("file_open", payload); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkspaceOpenSchemaRejectsUnsupportedClaims(t *testing.T) {
+	unrelated := map[string]any{"source": "agentprov_ebpf", "event_type": "execve", "command": "true",
+		"workspace_capture": "unrelated", "workspace_capture_run_id": "run-scope"}
+	e, ok, err := mapJSONLEvent(JSONLIngestOptions{Format: "native", WorkspaceReadRunID: "run-scope"}, unrelated, 1)
+	if err != nil || !ok || e.RunID != "" || e.WorkspaceCaptureRun != "" {
+		t.Fatalf("node traffic inherited workspace Run: %+v %v", e, err)
+	}
+	for _, mutation := range []map[string]any{
+		{"workspace_capture": "future"}, {"workspace_mount_id": 0}, {"workspace_root_inode": "0"},
+		{"workspace_relative_path": "../outside"}, {"workspace_relative_path": "elsewhere"}, {"syscall_result": -2},
+		{"syscall_outcome": "failure"}, {"workspace_object_type": "socket"}, {"mode": "write"}, {"path_observation": "estimated"},
+	} {
+		row := workspaceFileFixture()
+		maps.Copy(row, mutation)
+		if _, _, err := mapJSONLEvent(JSONLIngestOptions{Format: "native"}, row, 1); err == nil {
+			t.Fatalf("accepted %+v", mutation)
+		}
+	}
+}

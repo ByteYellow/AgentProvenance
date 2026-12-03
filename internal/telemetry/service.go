@@ -65,14 +65,15 @@ type IngestEvent struct {
 	CgroupID    string
 	// CaptureCgroupID assigns sampling work to its triggering scope for spool
 	// accounting only. It must never participate in event/process attribution.
-	CaptureCgroupID string `json:",omitempty"`
-	PID             int64
-	TGID            int64
-	PPID            int64
-	Timestamp       string
-	Source          string
-	EventType       string
-	Payload         string
+	CaptureCgroupID     string `json:",omitempty"`
+	WorkspaceCaptureRun string `json:",omitempty"` // capture constraint, never supplies an owner by itself
+	PID                 int64
+	TGID                int64
+	PPID                int64
+	Timestamp           string
+	Source              string
+	EventType           string
+	Payload             string
 	// BindingSource records which binding tier produced this event's
 	// correlation (e.g. ai_asserted, zero_sdk_record, control_plane). When the
 	// event is resolved against a stored binding it is overwritten from the
@@ -375,8 +376,24 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 	if event.Payload == "" {
 		event.Payload = "{}"
 	}
-	if err := ValidateRawPayload(event.EventType, event.Payload); err != nil {
+	body, err := decodePayloadObject(event.Payload)
+	if err != nil {
 		return "", err
+	}
+	if err := validateRawBody(event.EventType, body); err != nil {
+		return "", err
+	}
+	workspaceRun := ""
+	if _, scoped := body["workspace_capture"]; scoped || event.EventType == workspaceCoverageEvent {
+		workspaceRun = stringField(body, "workspace_capture_run_id")
+		if err := checkWorkspaceReceiver(event.RunID, workspaceRun); err != nil {
+			return "", err
+		}
+		if event.EventType == workspaceCoverageEvent {
+			event.Source = workspaceAccountingSource
+			event.RolloutID, event.AttemptID, event.SessionID, event.ToolCallID, event.ProcessID, event.SnapshotID = "", "", "", "", "", ""
+			event.PID, event.TGID, event.PPID, event.ContainerID, event.CaptureCgroupID, event.BindingSource = 0, 0, 0, "", "", ""
+		}
 	}
 	// Mask secrets at the capture boundary: raw telemetry (an execve's full argv,
 	// a captured TLS body) can carry a live API key, and this payload flows on to
@@ -393,7 +410,14 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 	method := "provided_context"
 	confidence := 1.0
 	bindingSource := event.BindingSource
-	if event.Source == "gvisor_seccheck" {
+	if event.EventType == workspaceCoverageEvent {
+		// A summary describes the whole collection interval; the last process
+		// using this cgroup is not the owner of these counters.
+		method = "workspace_capture_scope"
+		if event.RunID == "" {
+			method, confidence = "unresolved", 0
+		}
+	} else if event.Source == "gvisor_seccheck" {
 		// Sentry numbers live in its root PID namespace, not the host's. Only
 		// the trusted receiver's Run assignment is available at this boundary.
 		if event.RunID == "" || event.SessionID != "" || event.ToolCallID != "" || event.ProcessID != "" || event.CgroupID != "" || event.CaptureCgroupID != "" {
@@ -411,6 +435,9 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 		}
 		if err != nil {
 			return "", err
+		}
+		if ok && workspaceRun != "" && match.RunID != workspaceRun {
+			match, ok = correlation.Match{}, false
 		}
 		if ok {
 			bindingSource = match.BindingSource
@@ -457,7 +484,13 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 				method = match.Method
 			}
 			confidence = 0
-			event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, false)
+			if workspaceRun != "" && event.RunID == workspaceRun && !match.Ambiguous && event.ToolCallID == "" && event.AttemptID == "" {
+				method, confidence = "workspace_capture_scope", 1
+				match = correlation.Match{Method: method, Confidence: confidence, ScopeOnly: true}
+				event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, true)
+			} else {
+				event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, false)
+			}
 		}
 	}
 	if event.Source == "record_process_sample" && event.EventType == "process_observed" {
@@ -482,7 +515,7 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 		}
 	}
 	event.Payload = payload
-	_, err := store.Exec(`INSERT INTO events
+	_, err = store.Exec(`INSERT INTO events
 		(id, run_id, session_id, tool_call_id, process_id, snapshot_id, raw_event_id, correlation_method, correlation_confidence, container_id, cgroup_id, pid, tgid, ppid, binding_source, source, event_type, payload, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		eventID, event.RunID, event.SessionID, event.ToolCallID, event.ProcessID, event.SnapshotID, event.RawEventID, method, confidence, event.ContainerID, event.CgroupID, event.PID, event.TGID, event.PPID, bindingSource, event.Source, event.EventType, payload, now)
@@ -546,7 +579,7 @@ func eventIdentity(event IngestEvent) correlation.RawIdentity {
 
 func AllowedEventType(eventType string) bool {
 	switch eventType {
-	case "file_snapshot_removed":
+	case "file_snapshot_removed", workspaceCoverageEvent:
 		return true
 	case "runtime_collection", "runtime_observation", "execve", "process_exit", "thread_exit", "syscall_result", "access_control", "access_control_state", "access_control_collection", "process_observed", "file_open", "file_write", "network_connect", "metadata_ip", "private_cidr", "secret_path", "abnormal_process_tree", "policy_verdict", "resource_pressure", "tls_write", "tls_read", "setuid", "setgid", "ptrace", "file_rename", "file_unlink", "dns_query":
 		return true

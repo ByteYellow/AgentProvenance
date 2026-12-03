@@ -50,10 +50,14 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 	var tlsInterval time.Duration
 	var tlsTargets, tlsProcesses int
 	var captureOpts telemetry.NativeStreamOptions
+	var workspace sensor.WorkspaceReadOptions
 	stream := &cobra.Command{
 		Use:   "stream",
 		Short: "per-node supervisor: run the eBPF sensor and ingest+correlate its events into the local store until interrupted",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := workspace.Validate(); err != nil {
+				return err
+			}
 			if err := sensor.ValidatePlacement(placement); err != nil {
 				return err
 			}
@@ -75,7 +79,7 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 			// bury and drop real scope events (observed on the lab VM). Two guards:
 			// (1) drop file events whose path is under the data-dir; (2) drop any
 			// event from the supervisor's own cgroup.
-			ingOpts := telemetry.JSONLIngestOptions{Format: "native", Path: "sensor:stream", DropUncorrelated: !keepUncorrelated}
+			ingOpts := telemetry.JSONLIngestOptions{Format: "native", Path: "sensor:stream", DropUncorrelated: !keepUncorrelated, WorkspaceReadRunID: workspace.RunID}
 			if abs, err := filepath.Abs(*dataDir); err == nil {
 				ingOpts.ExcludePathPrefixes = []string{abs}
 			}
@@ -112,10 +116,11 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 			var capabilityMu sync.Mutex
 			var capabilityErr error
 			sensorErr := sensor.RunWithOptions(capture, sensor.Options{
-				Placement:     placement,
-				SSLLib:        resolvedSSLLib,
-				GoTLSBin:      os.Getenv("AGENTPROV_GO_TLS_BIN"),
-				RingBufferMiB: ringMiB, TLSTargets: tlsKnown,
+				WorkspaceReads: workspace,
+				Placement:      placement,
+				SSLLib:         resolvedSSLLib,
+				GoTLSBin:       os.Getenv("AGENTPROV_GO_TLS_BIN"),
+				RingBufferMiB:  ringMiB, TLSTargets: tlsKnown,
 				LibcLib:         os.Getenv("AGENTPROV_LIBC_LIB"),
 				Context:         ctx,
 				AutoTLS:         autoTLS,
@@ -198,6 +203,7 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 	stream.Flags().BoolVar(&seccompState, "seccomp-state", true, "read timestamped seccomp task state without changing filters")
 	stream.Flags().DurationVar(&tlsInterval, "tls-scan-interval", 2*time.Second, "interval for automatic TLS target discovery")
 	stream.Flags().IntVar(&ringMiB, "ring-buffer-mib", 64, "kernel event buffer in MiB (power of two, 1 to 256)")
+	workspace.RegisterFlags(stream.Flags())
 	stream.Flags().StringArrayVar(&tlsKnown, "tls-target", nil, "known TLS library or Go executable to attach before readiness (repeatable)")
 	stream.Flags().IntVar(&tlsTargets, "tls-max-targets", 128, "maximum automatically attached TLS targets")
 	stream.Flags().IntVar(&tlsProcesses, "tls-max-processes", 4096, "maximum visible processes inspected per TLS discovery scan")

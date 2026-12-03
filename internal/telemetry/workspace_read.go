@@ -1,0 +1,96 @@
+package telemetry
+
+import (
+	"fmt"
+	"math"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/byteyellow/agentprovenance/internal/sensor"
+)
+
+const workspaceCoverageEvent = "workspace_read_coverage"
+const workspaceAccountingSource = "agentprov_workspace_accounting"
+
+var workspaceFileKeys = []string{"workspace_capture", "workspace_capture_run_id", "workspace_root_inode",
+	"workspace_mount_id", "workspace_file_inode", "workspace_relative_path", "workspace_object_type", "path_observation"}
+var workspaceCoverageKeys = []string{"schema_version", "workspace_capture_run_id", "workspace_root_inode", "workspace_mount_id",
+	"cgroup_id", "host_id", "boot_id"}
+var workspaceCoverageCounters = []string{"scoped_read_entries", "outside_workspace", "object_not_verified", "failed_without_verified_object",
+	"context_loss", "kernel_candidates", "kernel_budget_excluded", "ring_loss", "fd_result_mismatch", "submitted",
+	"unfinished_at_task_exit", "scope_changed", "unfinished_at_shutdown", "records_emitted", "data_bytes", "privacy_excluded", "event_budget_excluded", "byte_budget_excluded", "invalid_record"}
+
+func copyWorkspaceFields(dst, src map[string]any, keys []string) {
+	for _, k := range keys {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
+}
+
+func checkWorkspaceReceiver(receiverRun, scope string) error {
+	if receiverRun != "" && receiverRun != scope {
+		return fmt.Errorf("workspace capture Run does not match receiver Run")
+	}
+	return nil
+}
+
+func positiveDecimal(v any) bool {
+	s, ok := v.(string)
+	n, err := strconv.ParseUint(s, 10, 64)
+	return ok && err == nil && n > 0 && strconv.FormatUint(n, 10) == s
+}
+
+func validateWorkspaceIdentity(body map[string]any) error {
+	id, _ := body["workspace_capture_run_id"].(string)
+	mount, ok := numberField(body, "workspace_mount_id")
+	if !sensor.ValidWorkspaceRunID(id) || !positiveDecimal(body["workspace_root_inode"]) || !ok || mount < 1 || mount > math.MaxInt32 || mount != math.Trunc(mount) {
+		return fmt.Errorf("workspace capture requires a Run, pinned root inode and mount ID")
+	}
+	return nil
+}
+
+func validateWorkspaceOpen(eventType string, body map[string]any) error {
+	if err := validateWorkspaceIdentity(body); err != nil {
+		return err
+	}
+	fd, ok := numberField(body, "syscall_result")
+	if (eventType != "file_open" && eventType != "secret_path") || body["workspace_capture"] != sensor.WorkspaceOpenSchema ||
+		body["path_observation"] != "installed_file_verified_ancestry" || body["mode"] != "read" ||
+		body["syscall_outcome"] != "success" || !ok || fd < 0 || fd > math.MaxInt32 || fd != math.Trunc(fd) ||
+		!positiveDecimal(body["workspace_file_inode"]) || (body["workspace_object_type"] != "regular_file" && body["workspace_object_type"] != "directory") {
+		return fmt.Errorf("workspace open requires a verified installed file and successful read-only open")
+	}
+	rel, _ := body["workspace_relative_path"].(string)
+	name, _ := body["path"].(string)
+	if rel == "" || len(rel) > 512 || path.IsAbs(rel) || path.Clean(rel) != rel || rel == ".." || strings.HasPrefix(rel, "../") ||
+		!path.IsAbs(name) || path.Clean(name) != name || !utf8.ValidString(name) || strings.IndexFunc(name, func(r rune) bool { return r < 32 || r == 127 }) >= 0 ||
+		(rel != "." && !strings.HasSuffix(name, "/"+rel)) || (rel == "." && body["workspace_object_type"] != "directory") {
+		return fmt.Errorf("workspace open requires the verified relative path under the display root")
+	}
+	return nil
+}
+
+func validateWorkspaceCoverage(body map[string]any) error {
+	if err := validateWorkspaceIdentity(body); err != nil {
+		return err
+	}
+	if body["schema_version"] != sensor.WorkspaceOpenCoverageSchema || !positiveDecimal(body["cgroup_id"]) {
+		return fmt.Errorf("workspace read coverage requires its schema and pinned cgroup ID")
+	}
+	for k := range body {
+		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) {
+			return fmt.Errorf("unexpected workspace read coverage field %q", k)
+		}
+	}
+	for _, k := range workspaceCoverageCounters {
+		v, ok := numberField(body, k)
+		if !ok || v < 0 || v > 1<<53-1 || v != math.Trunc(v) {
+			return fmt.Errorf("workspace read coverage field %q must be a nonnegative integer", k)
+		}
+	}
+	return nil
+}

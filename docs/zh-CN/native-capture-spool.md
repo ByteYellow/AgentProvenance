@@ -6,6 +6,25 @@
 
 ## 默认值与配置
 
+### 记录一个工作区的普通文件打开操作
+
+默认只记录涉及敏感路径的只读打开。需要调查任务访问过哪些普通文件时，先为任务分配独占的 cgroup v2 目录，再在任务开始前启动采集。例如：
+
+```sh
+agentprov sensor stream --workspace-read-run run-42 \
+  --workspace-read-cgroup /sys/fs/cgroup/agent-runs/run-42 \
+  --workspace-read-root /srv/jobs/42 --workspace-read-display-root /workspace \
+  --workspace-read-exclude private --workspace-read-max-events 16000
+```
+
+此模式需要 Linux 内核提供 BTF、可挂载的 `fd_install` 探针及 openat/openat2 跟踪点。独立采集器 `agentprov-sensor` 接受同一组参数。范围限于指定 cgroup 和同一挂载上固定的目录。相对路径和目录句柄按实际打开的对象解析；指向工作区外的符号链接会被排除。工作区改名后，新放在原路径的目录不会继承采集范围。显示路径由部署方指定。
+
+`file_open` 记录成功只读打开的普通文件或目录，保存操作元数据，不读取正文。采集范围只能定位到 Run，追到具体工具调用还需要独立的执行依据。排除项只影响新增的工作区采集；原有敏感路径规则照常运行。每次启动默认最多保留 16,384 条操作和 16 MiB JSONL 数据，另存一条统计记录；重启后限额重新计算。
+
+正常停止后，可查询 `workspace_read_coverage`，分别查看策略排除、缓冲区丢失、对象无法确认、打开失败和未完成的操作。打开失败却无法核实文件对象时，只计入该 cgroup 的失败数。异常退出时，最终计数记为未知。
+
+### 队列限额
+
 | 参数 | 默认值 | 用途 |
 |---|---|---|
 | `--batch-events` | `256` | 单批事件数上限，允许范围为 1～4096 |

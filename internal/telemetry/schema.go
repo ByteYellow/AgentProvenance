@@ -23,6 +23,10 @@ func ValidateRawPayload(eventType, payload string) error {
 	if err != nil {
 		return err
 	}
+	return validateRawBody(eventType, raw)
+}
+
+func validateRawBody(eventType string, raw map[string]any) error {
 	if field := findForbiddenRawPayloadField(raw); field != "" {
 		return fmt.Errorf("raw telemetry payload must not contain application/correlation field %q", field)
 	}
@@ -63,6 +67,9 @@ func ValidateStoredPayload(eventType, payload string) error {
 //     without a host PID or application Tool Call join.
 //   - uncorrelated:     could not be resolved.
 func CorrelationClass(source, method, containerID string, confidence float64) string {
+	if (source == workspaceAccountingSource || source == "agentprov_ebpf") && method == "workspace_capture_scope" {
+		return "runtime_scoped"
+	}
 	if source == "gvisor_seccheck" && method == "runtime_scope" {
 		return "runtime_scoped"
 	}
@@ -265,7 +272,12 @@ func findForbiddenRawPayloadField(value any) string {
 }
 
 func validateEventBody(eventType string, body map[string]any) error {
+	if _, scoped := body["workspace_capture"]; scoped {
+		return validateWorkspaceOpen(eventType, body)
+	}
 	switch eventType {
+	case workspaceCoverageEvent:
+		return validateWorkspaceCoverage(body)
 	case "runtime_collection", "runtime_observation":
 		envelope, ok := body["sentry"].(map[string]any)
 		if !ok || stringField(envelope, "schema_version") != SecCheckSchema || stringField(body, "operation") == "" || stringField(body, "observation_stage") == "" {

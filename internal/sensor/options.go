@@ -12,6 +12,7 @@ import (
 // degraded coverage; OnReady only promises the required syscall probes and the
 // ring-buffer reader are active, not that every TLS implementation is covered.
 type Options struct {
+	WorkspaceReads WorkspaceReadOptions
 	// Placement is operator-declared: host_kernel, guest_kernel or local_kernel
 	// when the deployment topology has not been specified.
 	Placement string
@@ -138,6 +139,7 @@ type CapabilityReport struct {
 	TLSDiscovery       TLSDiscoveryReport         `json:"tls_discovery"`
 	AccessControlState *StateCollectionCapability `json:"access_control_state,omitempty"`
 	ProcfsIdentity     *ProcfsIdentityReport      `json:"procfs_identity,omitempty"`
+	WorkspaceReads     *WorkspaceReadCapability   `json:"workspace_reads,omitempty"`
 }
 
 // ObservationLimit describes the collector's design, not workload activity or loss.

@@ -9,6 +9,41 @@ ID in a single result until the process exits.
 
 ## Defaults and controls
 
+### Record ordinary opens in one workspace
+
+The default file-read policy records security-sensitive opens. To also investigate
+ordinary files in a task's workspace, assign the task a dedicated cgroup v2
+directory and start capture before the task. For example:
+
+```sh
+agentprov sensor stream --workspace-read-run run-42 \
+  --workspace-read-cgroup /sys/fs/cgroup/agent-runs/run-42 \
+  --workspace-read-root /srv/jobs/42 --workspace-read-display-root /workspace \
+  --workspace-read-exclude private --workspace-read-max-events 16000
+```
+
+This opt-in mode requires Linux with BTF, an attachable `fd_install` probe and
+the openat/openat2 tracepoints. The standalone `agentprov-sensor` accepts the same
+flags. Only the exact cgroup and the pinned directory on its original mount are
+in scope. A relative name or directory FD is resolved using the actual opened
+object; a symlink to another directory outside the workspace is excluded. A
+replacement directory at the original path does not inherit capture. The
+display root is an operator label, not a current host pathname.
+
+`file_open` reports a successful read-only open of a regular file or directory;
+it stores metadata, not the bytes read. The scope identifies a Run, and a
+specific Tool Call still needs its own binding. Built-in sensitive-path handling
+is independent. Exclusions apply to this additional stream. The default limits
+per sensor invocation are 16,384 records and 16 MiB of JSONL data, plus the
+accounting record. Split invocations have separate budgets.
+
+On graceful shutdown, query `workspace_read_coverage` for policy exclusions,
+ring loss, unresolved objects, failed opens, and pending operations. A failed
+open without a verified object contributes to a counter for the entire cgroup,
+not to a per-file finding. After an abrupt stop the final counters are unknown.
+
+### Queue limits
+
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--batch-events` | `256` | Maximum events in one batch; allowed range 1–4096 |

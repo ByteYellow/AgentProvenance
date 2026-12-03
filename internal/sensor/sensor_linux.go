@@ -69,6 +69,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	if err := ValidatePlacement(opts.Placement); err != nil {
 		return err
 	}
+	if err := opts.WorkspaceReads.Validate(); err != nil {
+		return err
+	}
 	if len(opts.TLSTargets) > 1024 {
 		return fmt.Errorf("at most 1024 known TLS targets are allowed")
 	}
@@ -215,6 +218,17 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		dns.Reason = strings.Join(dnsErrors, "; ")
 	}
 	reporter.add(dns)
+	ws, err := startWorkspaceReads(opts.WorkspaceReads, &objs)
+	if err != nil {
+		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "failed", Reason: err.Error()})
+		return err
+	}
+	if ws != nil {
+		links = append(links, ws.links...)
+		defer func() { _ = detachProbes(); ws.close() }()
+		reporter.workspace = &ws.capability
+		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "attached"})
+	}
 	rd, err := ringbuf.NewReader(objs.Events)
 	if err != nil {
 		return i18n.Errorf("open ringbuf: %w", err)
@@ -297,6 +311,19 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 	}()
 
+	if ws != nil {
+		defer func() {
+			if err := stopProducers(); err != nil {
+				return // the supervisor records the detach error
+			}
+			m, err := ws.coverage()
+			if err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("read workspace capture accounting: %w", err))
+				return
+			}
+			emit(m)
+		}()
+	}
 	// Surface ring-buffer drops as a coverage-gap event so a loaded sensor is
 	// never silently blind.
 	done := make(chan struct{})
@@ -395,6 +422,14 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 
 		task := procfs.resolve(e)
 		procfs.publish(reporter, false)
+		if e.Kind == eventWorkspaceOpen {
+			if ws != nil {
+				if row := ws.data(e, resolver, task); row != nil {
+					emit(row)
+				}
+			}
+			continue
+		}
 		if states != nil && task.PID != 0 && task.PID != uint32(os.Getpid()) && e.Kind != eventExit && e.Kind != eventThreadExit {
 			states.offer(stateTarget{pid: task.PID, tid: task.TID, start: e.ThreadStartNs, cgroup: e.CgroupId, triggeredAt: eventTimestamp(e)}, time.Now())
 		}

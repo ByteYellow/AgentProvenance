@@ -1,0 +1,268 @@
+//go:build linux && (amd64 || arm64)
+
+package sensor
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"golang.org/x/sys/unix"
+)
+
+//go:embed bpf/workspace_open_bpfel.o
+var workspaceReadObject []byte
+
+const eventWorkspaceOpen = 19
+
+type workspaceReadCapture struct {
+	config                                                   WorkspaceReadOptions
+	capability                                               WorkspaceReadCapability
+	root, cg                                                 *os.File
+	objects                                                  *ebpf.Collection
+	links                                                    []link.Link
+	kept, bytes, privacy, eventBudget, byteBudget, malformed uint64
+}
+
+func pinWorkspaceDir(name string) (*os.File, unix.Statx_t, error) {
+	var stat unix.Statx_t
+	fd, err := unix.Open(name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, stat, err
+	}
+	f := os.NewFile(uintptr(fd), name)
+	wanted := uint32(unix.STATX_INO | unix.STATX_MNT_ID)
+	if err = unix.Statx(fd, "", unix.AT_EMPTY_PATH, int(wanted), &stat); err != nil || stat.Mask&wanted != wanted || stat.Ino == 0 || stat.Mnt_id == 0 || stat.Mnt_id > 1<<31-1 {
+		f.Close()
+		return nil, stat, fmt.Errorf("cannot pin directory inode and mount ID: %s", name)
+	}
+	return f, stat, nil
+}
+
+func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (capture *workspaceReadCapture, err error) {
+	if err = w.Validate(); err != nil || !w.enabled() {
+		return nil, err
+	}
+	if w.MaxEvents == 0 {
+		w.MaxEvents = 16384
+	}
+	if w.MaxBytes == 0 {
+		w.MaxBytes = 16 << 20
+	}
+	if w.DisplayRoot == "" {
+		w.DisplayRoot = w.Root
+	}
+	s := &workspaceReadCapture{config: w}
+	defer func() {
+		if err != nil {
+			for _, l := range s.links {
+				l.Close()
+			}
+			s.close()
+		}
+	}()
+	var rs, cs unix.Statx_t
+	if s.root, rs, err = pinWorkspaceDir(w.Root); err != nil {
+		return nil, err
+	}
+	if s.cg, cs, err = pinWorkspaceDir(w.Cgroup); err != nil {
+		return nil, err
+	}
+	var fs unix.Statfs_t
+	if err = unix.Fstatfs(int(s.cg.Fd()), &fs); err != nil || fs.Type != unix.CGROUP2_SUPER_MAGIC {
+		return nil, errors.New("workspace capture requires a dedicated cgroup v2 directory")
+	}
+	var parent unix.Statx_t
+	if err = unix.Statx(int(s.cg.Fd()), "..", 0, unix.STATX_MNT_ID|unix.STATX_INO, &parent); err != nil || parent.Mnt_id != cs.Mnt_id || parent.Ino == cs.Ino {
+		return nil, errors.New("workspace capture cannot select the cgroup hierarchy root")
+	}
+	var system unix.Statx_t
+	if err = unix.Statx(unix.AT_FDCWD, "/", 0, unix.STATX_INO, &system); err != nil {
+		return nil, err
+	}
+	if rs.Ino == system.Ino && rs.Dev_major == system.Dev_major && rs.Dev_minor == system.Dev_minor {
+		return nil, errors.New("workspace capture cannot select the system root")
+	}
+	s.capability = WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: w.RunID, CgroupID: strconv.FormatUint(cs.Ino, 10),
+		RootInode: strconv.FormatUint(rs.Ino, 10), MountID: uint32(rs.Mnt_id), DisplayRoot: w.DisplayRoot,
+		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64}
+	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(workspaceReadObject))
+	if err != nil {
+		return nil, err
+	}
+	var namespace unix.Stat_t
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err = unix.Stat("/proc/thread-self/ns/pid", &namespace); err != nil {
+		return nil, fmt.Errorf("resolve sensor PID namespace: %w", err)
+	}
+	for k, val := range map[string]any{"ws_cgroup": cs.Ino, "ws_mount": uint32(rs.Mnt_id), "ws_inode": rs.Ino, "ws_limit": s.capability.KernelCandidateLimit,
+		"ws_pidns_dev": uint64(namespace.Dev), "ws_pidns_ino": namespace.Ino, "ws_setup_tid": uint32(unix.Gettid()), "ws_root_fd": uint32(s.root.Fd())} {
+		if err = setSensorVariable(spec, k, val); err != nil {
+			return nil, err
+		}
+	}
+	spec.Maps["events"].MaxEntries = base.Events.MaxEntries()
+	s.objects, err = ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{MapReplacements: map[string]*ebpf.Map{"events": base.Events, "syscall_calls": base.SyscallCalls}})
+	if err != nil {
+		return nil, fmt.Errorf("load workspace open probes: %w", err)
+	}
+	if err = s.enrollRoot(); err != nil {
+		return nil, err
+	}
+	l, err := link.AttachTracing(link.TracingOptions{Program: s.objects.Programs["ws_install"]})
+	if err != nil {
+		return nil, fmt.Errorf("attach workspace fd_install: %w", err)
+	}
+	s.links = append(s.links, l)
+	for _, p := range [][3]string{{"sched", "sched_process_exit", "ws_exit"}, {"syscalls", "sys_exit_openat", "ws_return"}, {"syscalls", "sys_exit_openat2", "ws_return2"}, {"syscalls", "sys_enter_openat", "ws_open"}, {"syscalls", "sys_enter_openat2", "ws_open2"}} {
+		l, err = link.Tracepoint(p[0], p[1], s.objects.Programs[p[2]], nil)
+		if err != nil {
+			return nil, fmt.Errorf("attach workspace %s: %w", p[1], err)
+		}
+		s.links = append(s.links, l)
+	}
+	return s, nil
+}
+
+func (s *workspaceReadCapture) enrollRoot() (err error) {
+	probe, err := link.Tracepoint("syscalls", "sys_enter_fcntl", s.objects.Programs["ws_pin"], nil)
+	if err != nil {
+		return fmt.Errorf("attach workspace root registration: %w", err)
+	}
+	defer func() { err = errors.Join(err, probe.Close()) }()
+	if _, err = unix.FcntlInt(s.root.Fd(), unix.F_GETFD, 0); err != nil {
+		return fmt.Errorf("register workspace directory handle: %w", err)
+	}
+	var ref struct{ Mount, Dentry uint64 }
+	if err = s.objects.Maps["ws_root"].Lookup(uint32(0), &ref); err != nil {
+		return err
+	}
+	if ref.Mount == 0 || ref.Dentry == 0 {
+		return errors.New("kernel did not verify the pinned workspace directory handle")
+	}
+	return nil
+}
+
+func (s *workspaceReadCapture) close() {
+	if s.objects != nil {
+		s.objects.Close()
+	}
+	if s.cg != nil {
+		s.cg.Close()
+	}
+	if s.root != nil {
+		s.root.Close()
+	}
+}
+
+func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, task procTaskIDs) json.RawMessage {
+	if strconv.FormatUint(e.CgroupId, 10) != s.capability.CgroupID || e.ScopeId != s.capability.MountID || e.Conn == 0 ||
+		e.SyscallStartNs == 0 || e.SyscallResult < 0 || e.ThreadStartNs == 0 || e.ProcessStartNs == 0 || e.KtimeNs < e.SyscallStartNs {
+		s.malformed++
+		return nil
+	}
+	rel, ok := workspaceParts(e.Args[:], int(e.Daddr), int(e.Dport))
+	if !ok {
+		s.malformed++
+		return nil
+	}
+	display := path.Join(s.config.DisplayRoot, rel)
+	raw := cstr(e.Path[:])
+	if raw == "" || !workspaceText(raw) {
+		s.malformed++
+		return nil
+	}
+	// The raw argument is used only to avoid duplicating sensitive-path evidence.
+	// Retain the verified resolved path, never the argument bytes or file bodies.
+	if s.config.excluded(rel) || sensitiveReadPath(strings.ToLower(display)) || sensitiveReadPath(strings.ToLower(raw)) {
+		s.privacy++
+		return nil
+	}
+	if s.kept >= uint64(s.config.MaxEvents) {
+		s.eventBudget++
+		return nil
+	}
+	m := normalize(e, r, task)
+	addSyscallResult(m, e)
+	m["event_type"], m["observation_stage"], m["mode"] = "file_open", "attempt_and_result", "read"
+	m["path"], m["workspace_relative_path"], m["workspace_capture"] = display, rel, WorkspaceOpenSchema
+	m["path_observation"], m["workspace_capture_run_id"] = "installed_file_verified_ancestry", s.capability.RunID
+	m["workspace_root_inode"], m["workspace_mount_id"], m["workspace_file_inode"] = s.capability.RootInode, e.ScopeId, strconv.FormatUint(e.Conn, 10)
+	m["open_flags"], m["dirfd"] = strconv.FormatUint(e.OpFlags, 10), e.Dirfd
+	switch e.RawExitStatus {
+	case unix.S_IFDIR:
+		m["workspace_object_type"] = "directory"
+	case unix.S_IFREG:
+		m["workspace_object_type"] = "regular_file"
+	default:
+		s.malformed++
+		return nil
+	}
+	encoded, err := json.Marshal(m)
+	if err != nil {
+		s.malformed++
+		return nil
+	}
+	size := uint64(len(encoded) + 1)
+	if s.bytes+size > uint64(s.config.MaxBytes) {
+		s.byteBudget++
+		return nil
+	}
+	s.kept++
+	s.bytes += size
+	return encoded
+}
+
+func (s *workspaceReadCapture) coverage() (map[string]any, error) {
+	names := []string{"scoped_read_entries", "outside_workspace", "object_not_verified", "failed_without_verified_object", "context_loss",
+		"kernel_candidates", "kernel_budget_excluded", "ring_loss", "fd_result_mismatch", "submitted", "unfinished_at_task_exit", "scope_changed"}
+	// Inspect keys only, after producers have detached. Values contain private
+	// transient pathname bytes which are not part of the accounting record.
+	pending := s.objects.Maps["ws_pending"]
+	var prev any
+	var unfinished, key uint64
+	for {
+		err := pending.NextKey(prev, &key)
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		unfinished++
+		if unfinished > uint64(pending.MaxEntries()) {
+			return nil, errors.New("workspace capture scope is still changing")
+		}
+		prev = key
+	}
+	m := map[string]any{"source": "agentprov_ebpf", "event_type": "workspace_read_coverage", "schema_version": WorkspaceOpenCoverageSchema,
+		"workspace_capture_run_id": s.config.RunID, "cgroup_id": s.capability.CgroupID, "workspace_root_inode": s.capability.RootInode,
+		"workspace_mount_id": s.capability.MountID, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"records_emitted": s.kept, "data_bytes": s.bytes, "privacy_excluded": s.privacy, "event_budget_excluded": s.eventBudget,
+		"byte_budget_excluded": s.byteBudget, "invalid_record": s.malformed, "unfinished_at_shutdown": unfinished}
+	if host := sensorHostID(); host != "" {
+		m["host_id"] = host
+	}
+	if boot := sensorBootID(); boot != "" {
+		m["boot_id"] = boot
+	}
+	for i, name := range names {
+		var value uint64
+		if err := s.objects.Maps["ws_stats"].Lookup(uint32(i), &value); err != nil {
+			return nil, err
+		}
+		m[name] = value
+	}
+	return m, nil
+}
