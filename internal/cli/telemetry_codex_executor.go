@@ -54,6 +54,7 @@ func telemetryCodexExecutorCmd(dataDir *string) *cobra.Command {
 	f.StringVar(&reg.SHA256, "exec-sha256", "", "operator-verified native Codex executable SHA-256")
 	f.StringVar(&receipts, "receipts", "", "one trusted local executor receipt file")
 	f.StringVar(&reg.Event, "event", "", "return only evidence for this runtime event")
+	f.BoolVar(&reg.KernelArgumentsOnly, "kernel-arguments-only", false, "require observed kernel arguments for the shell launch; ignore the direct-start substitute")
 	for _, k := range []string{"run", "session", "host", "cgroup", "observer-instance", "exec-path", "exec-sha256", "receipts"} {
 		_ = cmd.MarkFlagRequired(k)
 	}

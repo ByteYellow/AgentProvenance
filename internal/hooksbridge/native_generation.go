@@ -66,6 +66,21 @@ func readNativeGeneration(e *correlationEvent, layers []map[string]any) {
 			// the image switch. A long-running shared interpreter isn't a seed.
 			a, _ := r["argv"].([]any)
 			e.image = readNativeImage(r, a)
+			if e.image == nil && e.command == "" {
+				// Absence permits an independent direct-spawn receipt. A partial
+				// argument record is evidence to check, not a missing record.
+				missing := true
+				for _, layer := range layers {
+					for _, field := range []string{"argv", "argv_truncated", "command", "cmdline"} {
+						if _, exists := layer[field]; exists {
+							missing = false
+						}
+					}
+				}
+				if missing {
+					e.imageWithoutArgs, _ = r["path"].(string)
+				}
+			}
 			if len(a) >= 3 {
 				shell, _ := a[0].(string)
 				flag, _ := a[1].(string)

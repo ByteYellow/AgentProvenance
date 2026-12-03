@@ -278,8 +278,12 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 	var initID json.RawMessage
 	firstInit := true
 	resumed := false
-	spawn := func(handle string, id json.RawMessage) (*worker, error) {
-		m := codexexec.Marker(base.Connection, handle)
+	spawn := func(handle string, id, params json.RawMessage) (*worker, error) {
+		o := base
+		o.Handle = handle
+		o.Terminal, _ = logicalHandle(handle)
+		o.Shell = codexexec.DirectShell(params)
+		m := o.ExpectedMarker()
 		if m == "" {
 			return nil, errors.New("invalid native start identity")
 		}
@@ -314,9 +318,6 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 		if _, e = w.in.Write(initialized); e != nil {
 			return nil, e
 		}
-		o := base
-		o.Handle = handle
-		o.Terminal, _ = logicalHandle(handle)
 		o.PID = w.cmd.Process.Pid
 		o.Marker = m
 		o.Ticks, e = birth(o.PID)
@@ -365,7 +366,9 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 				}
 				if strings.HasPrefix(msg.Method, "process/") && json.Unmarshal(msg.Params, &par) == nil {
 					var duplicate bool
-					target, _, duplicate = r.pick(msg.Method, par.ProcessID, msg.ID, spawn)
+					target, _, duplicate = r.pick(msg.Method, par.ProcessID, msg.ID, func(h string, id json.RawMessage) (*worker, error) {
+						return spawn(h, id, msg.Params)
+					})
 					if target != nil && !target.invalidated {
 						if state := invalidation(msg.Method, duplicate, target.exited.Load()); state != "" {
 							record(target.receipt, state)

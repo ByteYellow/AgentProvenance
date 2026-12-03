@@ -20,7 +20,10 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
 
-type CodexExecutorRegistration struct{ Run, Session, Host, Cgroup, Observer, Path, SHA256, Event string }
+type CodexExecutorRegistration struct {
+	Run, Session, Host, Cgroup, Observer, Path, SHA256, Event string
+	KernelArgumentsOnly                                       bool
+}
 type CodexExecutorEffect struct {
 	ID   string `json:"event_id"`
 	Type string `json:"event_type"`
@@ -32,25 +35,28 @@ type CodexExecutorLaunch struct {
 	Handle     string                `json:"executor_handle"`
 	Worker     string                `json:"worker_process_instance_id"`
 	Root       string                `json:"launch_process_instance_id"`
+	ShellBasis string                `json:"shell_launch_basis,omitempty"`
 	NativeRefs []string              `json:"dispatch_object_refs"`
 	KernelRefs []string              `json:"kernel_event_refs"`
 	Effects    []CodexExecutorEffect `json:"effects"`
 }
 type CodexExecutorReport struct {
-	Rule        string                `json:"rule"`
-	Status      string                `json:"status"`
-	Run         string                `json:"run_id"`
-	Session     string                `json:"session_id"`
-	Observer    string                `json:"registered_observer_instance"`
-	ReceiptHash string                `json:"receipt_file_sha256"`
-	Launches    []CodexExecutorLaunch `json:"launches"`
-	Issues      []string              `json:"issues,omitempty"`
+	Rule                string                `json:"rule"`
+	Status              string                `json:"status"`
+	Run                 string                `json:"run_id"`
+	Session             string                `json:"session_id"`
+	Observer            string                `json:"registered_observer_instance"`
+	ReceiptHash         string                `json:"receipt_file_sha256"`
+	KernelArgumentsOnly bool                  `json:"kernel_arguments_only,omitempty"`
+	Launches            []CodexExecutorLaunch `json:"launches"`
+	Issues              []string              `json:"issues,omitempty"`
 }
 
 // The operator registers the session and supervisor out of band. A receipt by
 // itself never promotes a logical terminal number to an OS process identity.
 func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reader) (CodexExecutorReport, error) {
 	report := CodexExecutorReport{Rule: codexexec.Rule, Status: "unresolved", Run: reg.Run, Session: reg.Session, Observer: reg.Observer, Launches: []CodexExecutorLaunch{}}
+	report.KernelArgumentsOnly = reg.KernelArgumentsOnly
 	parts := strings.Split(reg.Observer, ":")
 	if len(parts) != 3 {
 		return report, errors.New("a canonical observer process instance is required")
@@ -74,7 +80,7 @@ func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reade
 	}
 	report.ReceiptHash = fmt.Sprintf("%x", sha256.Sum256(data))
 	var receipts []codexexec.Receipt
-	connection := ""
+	connection, schema := "", ""
 	closed := false
 	digest := sha256.New()
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
@@ -82,11 +88,15 @@ func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reade
 			continue
 		}
 		var r codexexec.Receipt
-		if closed || json.Unmarshal(line, &r) != nil || r.Schema != codexexec.Schema || r.Boot != parts[0] || r.Binary != reg.SHA256 || r.Connection == "" || (connection != "" && connection != r.Connection) {
+		if closed || json.Unmarshal(line, &r) != nil || (r.Schema != codexexec.Schema && r.Schema != codexexec.SchemaV1) || (schema != "" && schema != r.Schema) || r.Boot != parts[0] || r.Binary != reg.SHA256 || r.Connection == "" || (connection != "" && connection != r.Connection) {
 			return report, errors.New("invalid or out-of-scope executor receipt")
 		}
+		schema = r.Schema
+		if schema == codexexec.SchemaV1 {
+			report.Rule = codexexec.RuleV1
+		}
 		if r.State == "connection_closed" {
-			if r.Handle != "" || r.Marker != "" || r.Records != len(receipts) || r.RecordsHash != hex.EncodeToString(digest.Sum(nil)) {
+			if r.Handle != "" || r.Marker != "" || r.Shell != nil || r.Records != len(receipts) || r.RecordsHash != hex.EncodeToString(digest.Sum(nil)) {
 				return report, errors.New("executor receipt sequence mismatch")
 			}
 			closed = true
@@ -96,7 +106,7 @@ func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reade
 			return report, errors.New("invalid executor start receipt")
 		}
 		t, ok := codexexec.LogicalHandle(r.Handle)
-		m := codexexec.Marker(r.Connection, r.Handle)
+		m := r.ExpectedMarker()
 		if !ok || t != r.Terminal || m == "" || m != r.Marker || (connection != "" && connection != r.Connection) {
 			return report, errors.New("executor handle commitment mismatch")
 		}
@@ -279,7 +289,7 @@ func matchCodexExecutor(reg CodexExecutorRegistration, origin string, receipts [
 		for name := range kids {
 			cg := gens[name]
 			root := unique(cg, func(e *correlationEvent) bool {
-				return e.typ == "execve" && e.oneShot && e.parentInstance == we.scope.instance
+				return e.typ == "execve" && e.parentInstance == we.scope.instance && executorShellBasis(e, r, reg.KernelArgumentsOnly) != ""
 			})
 			cf := unique(cg, fork(we.scope.instance))
 			if root == nil || cf == nil || cf.nativeTick >= root.nativeTick || !live(wg, we, cf.nativeTick) {
@@ -302,6 +312,9 @@ func matchCodexExecutor(reg CodexExecutorRegistration, origin string, receipts [
 			}
 			l := CodexExecutorLaunch{Call: route.Call, Turn: route.Turn, Terminal: r.Terminal, Handle: r.Handle, Worker: we.scope.instance, Root: name,
 				NativeRefs: []string{route.StartRef, route.EndRef}, KernelRefs: []string{oe.id, wf.id, we.id, cf.id, root.id}, Effects: []CodexExecutorEffect{}}
+			if r.Schema == codexexec.Schema {
+				l.ShellBasis = executorShellBasis(root, r, reg.KernelArgumentsOnly)
+			}
 			for _, e := range cg.events {
 				if (reg.Event == "" || e.id == reg.Event) && e.scope == root.scope && e.parentInstance == we.scope.instance && physicalEffect(e) &&
 					e.nativeTick >= root.nativeTick && (stop == 0 || e.nativeTick < stop) && (e.syscallStart == 0 || e.syscallStart >= root.nativeTick) {
@@ -325,4 +338,22 @@ func matchCodexExecutor(reg CodexExecutorRegistration, origin string, receipts [
 		issue("no_supported_event")
 	}
 	return report
+}
+
+func executorShellBasis(e *correlationEvent, r codexexec.Receipt, kernelOnly bool) string {
+	if r.Schema != codexexec.Schema || r.Shell == nil {
+		if e.oneShot {
+			return "kernel_arguments"
+		}
+		return ""
+	}
+	s := r.Shell
+	if e.oneShot && e.image != nil && e.image.path == s.Program && len(e.image.argv) == 3 &&
+		e.image.argv[0] == s.Program && e.image.argv[1] == s.Mode {
+		return "kernel_arguments"
+	}
+	if !kernelOnly && e.imageWithoutArgs != "" && e.imageWithoutArgs == s.Program {
+		return "accepted_direct_request_and_kernel_image"
+	}
+	return ""
 }

@@ -79,6 +79,7 @@ type correlationEvent struct {
 	kernelFork       bool
 	assignedCall     string
 	image            *nativeImage
+	imageWithoutArgs string
 }
 
 type processOwner struct {
