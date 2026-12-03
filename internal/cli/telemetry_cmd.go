@@ -115,7 +115,19 @@ func telemetryCmd(dataDir, daemonURL *string) *cobra.Command {
 					item.Match.BindingID, item.ResolvedContext.ToolCallID, item.ResolvedContext.AttemptID, item.ResolvedContext.ProcessID,
 					fmt.Sprintf("%v", item.Match.MatchedKeys), item.Match.Reason)
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			if correlationsEventID != "" && len(report.Items) == 1 && report.Items[0].NativeLaunch != nil {
+				l := report.Items[0].NativeLaunch
+				if l.Status == "inferred" {
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Native launch (%s): call=%s  process=%s  root_event=%s\n"), l.Status, l.Call, l.Instance, l.Root)
+					return err
+				}
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Native launch: %s\n"), l.Status)
+				return err
+			}
+			return nil
 		},
 	}
 	correlations.Flags().StringVar(&correlationsRunID, "run", "", "filter by run id")

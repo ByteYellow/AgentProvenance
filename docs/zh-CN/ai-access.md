@@ -47,6 +47,8 @@
 `agentprov telemetry correlations --run RUN_ID --event EVENT_ID --json`。
 JSON 沿用历史字段名 `resolved_context.attempt_id`。当事件与同一 Run 中的范围关联一致时，结果才包含该字段；导入不全或记录冲突时留空。一个范围可以包含多次实际启动，要区分具体重试，需要对应的启动记录。
 
+对于 Codex 或 Claude 的原生 Shell 调用，`native_launch` 会在有依据时单独列出实际启动：包括主机、启动批次（boot）、cgroup、PID 和进程出生身份。`inferred` 表示调用归属是推断，用户可查看原始工具输入、客户端进程和支持判断的执行事件。如果有两个合理的启动，结果保留歧义；已保存的关联缺少引用时显示证据不全。收到事件的顺序不作为重试序号。
+
 [执行交接接口](execution-handoff.md)提供可选的执行尝试与签名证据包查询：
 `GET /v1/executions`、`GET /v1/executions/{id}`、
 `GET /v1/execution-deliveries/{id}` 和

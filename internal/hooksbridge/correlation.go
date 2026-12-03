@@ -44,6 +44,8 @@ type CorrelationReport struct {
 	GenerationEdges    int      `json:"native_generation_edges,omitempty"`
 	ClaudeLaunchEdges  int      `json:"claude_shell_launch_edges,omitempty"`
 	TerminalEdges      int      `json:"codex_terminal_edges,omitempty"`
+	PhysicalLaunches   int      `json:"native_physical_launches,omitempty"`
+	PhysicalEffects    int      `json:"native_physical_launch_effects,omitempty"`
 	AmbiguousExecs     int      `json:"ambiguous_execs"`
 	UnknownScopeEvents int      `json:"unknown_scope_events"`
 	InvalidEvents      int      `json:"invalid_events"`
@@ -151,6 +153,10 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	}
 	r.ClaudeLaunchEdges = len(claude)
 	links = append(links, claude...)
+	physical, err := physicalLaunchEdges(tx, runID, calls, events, links, proofs, supplement, &r)
+	if err != nil {
+		return r, err
+	}
 	if _, err := tx.Exec(`DELETE FROM graph_edges WHERE run_id=? AND edge_type=?`, runID, EdgeAgentSyscall); err != nil {
 		return r, err
 	}
@@ -160,6 +166,14 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	}
 	defer stmt.Close()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type IN (?,?,?,?) AND id LIKE ?", runID, correlation.LaunchEffect, correlation.LaunchParent, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.NativeLaunchPrefix+"%"); err != nil {
+		return r, err
+	}
+	for _, e := range physical {
+		if err := e.persist(stmt, runID, now); err != nil {
+			return r, err
+		}
+	}
 	if err := terminal.persist(stmt, now); err != nil {
 		return r, err
 	}

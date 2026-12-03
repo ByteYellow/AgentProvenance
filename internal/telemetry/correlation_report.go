@@ -28,12 +28,13 @@ type CorrelationReport struct {
 }
 
 type CorrelationEvidence struct {
-	Event           CorrelationEvent    `json:"event"`
-	RawIdentity     CorrelationIdentity `json:"raw_identity"`
-	ResolvedContext CorrelationContext  `json:"resolved_context"`
-	Binding         *CorrelationBinding `json:"binding,omitempty"`
-	Match           CorrelationMatch    `json:"match"`
-	Drilldowns      []string            `json:"drilldowns,omitempty"`
+	Event           CorrelationEvent      `json:"event"`
+	RawIdentity     CorrelationIdentity   `json:"raw_identity"`
+	ResolvedContext CorrelationContext    `json:"resolved_context"`
+	Binding         *CorrelationBinding   `json:"binding,omitempty"`
+	Match           CorrelationMatch      `json:"match"`
+	NativeLaunch    *NativeLaunchEvidence `json:"native_launch,omitempty"`
+	Drilldowns      []string              `json:"drilldowns,omitempty"`
 }
 
 type CorrelationEvent struct {
@@ -102,11 +103,16 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 		return CorrelationReport{}, err
 	}
 	items := make([]CorrelationEvidence, 0, len(events))
+	launches, err := nativeLaunchReadback(db, events)
+	if err != nil {
+		return CorrelationReport{}, err
+	}
 	for _, event := range events {
 		item, err := buildCorrelationEvidence(db, event)
 		if err != nil {
 			return CorrelationReport{}, err
 		}
+		item.NativeLaunch = launches[event.ID]
 		items = append(items, item)
 	}
 	report := CorrelationReport{

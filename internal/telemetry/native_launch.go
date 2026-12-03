@@ -1,0 +1,120 @@
+package telemetry
+
+import (
+	"database/sql"
+	"strings"
+
+	"github.com/byteyellow/agentprovenance/internal/correlation"
+)
+
+// NativeLaunchEvidence is separate from the recorded execution scope. The
+// kernel observed one physical process; ownership by the application call is
+// a versioned inference. No retry ordinal is manufactured from a single root.
+type NativeLaunchEvidence struct {
+	Status        string `json:"status"`
+	Rule          string `json:"rule_version"`
+	Harness       string `json:"harness,omitempty"`
+	Session       string `json:"session_id,omitempty"`
+	Call          string `json:"tool_call_id,omitempty"`
+	Host          string `json:"host_id,omitempty"`
+	Boot          string `json:"boot_id,omitempty"`
+	Cgroup        string `json:"cgroup_id,omitempty"`
+	PID           int64  `json:"pid,omitempty"`
+	Instance      string `json:"process_instance_id,omitempty"`
+	Root          string `json:"root_event_id,omitempty"`
+	Client        string `json:"client_event_id,omitempty"`
+	Corroboration string `json:"corroborating_event_id,omitempty"`
+	Declaration   string `json:"declaration_ref,omitempty"`
+	Input         string `json:"input_ref,omitempty"`
+}
+
+type launchIdentity struct{ host, boot, instance, parent string }
+
+func readLaunchIdentity(raw string, pid, ppid int64) launchIdentity {
+	m, err := decodePayloadObject(raw)
+	if err != nil {
+		return launchIdentity{}
+	}
+	m = unwrapStoredPayload(m)
+	s := func(key string) string { v, _ := m[key].(string); return v }
+	i := correlation.CanonicalProcessInstance(s("process_instance_id"), pid)
+	b := correlation.ProcessInstanceBootID(i, pid)
+	if i == "" || !strings.EqualFold(s("boot_id"), b) || s("host_id") == "" {
+		return launchIdentity{}
+	}
+	return launchIdentity{s("host_id"), b, i, correlation.CanonicalProcessInstance(s("parent_process_instance_id"), ppid)}
+}
+
+func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeLaunchEvidence, error) {
+	result := map[string]*NativeLaunchEvidence{}
+	runs := map[string][]EventRecord{}
+	for _, e := range events {
+		if e.RunID != "" && e.Source == "agentprov_ebpf" {
+			runs[e.RunID] = append(runs[e.RunID], e)
+		}
+	}
+	for run, list := range runs {
+		for len(list) > 0 {
+			n := min(len(list), 128)
+			group := list[:n]
+			list = list[n:]
+			wanted := make(map[string]EventRecord, n)
+			params := []any{run}
+			for _, e := range group {
+				wanted[e.ID] = e
+				params = append(params, "runtime_event/"+e.ID)
+			}
+			rows, err := db.Query(launchReadSQL+"("+strings.TrimSuffix(strings.Repeat("?,", n), ",")+")", params...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var event, call, root, client, child, decl, input, session, tool, rpayload, cpayload, cgroup, clientGroup string
+				var pid, ppid, clientPID int64
+				if err := rows.Scan(&event, &call, &root, &client, &child, &decl, &input, &session, &tool, &pid, &ppid, &cgroup, &rpayload, &clientPID, &clientGroup, &cpayload); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if result[event] != nil {
+					result[event] = &NativeLaunchEvidence{Status: "ambiguous", Rule: correlation.NativeLaunchRule}
+					continue
+				}
+				v := &NativeLaunchEvidence{Status: "support_incomplete", Rule: correlation.NativeLaunchRule}
+				result[event] = v
+				e := wanted[event]
+				h := map[string]string{"Bash": "claude", "exec_command": "codex", "functions.exec_command": "codex"}[tool]
+				if e.ID == "" || call == "" || root == "" || client == "" || child == "" || decl == "" || input == "" || session == "" || h == "" ||
+					pid <= 0 || e.PID != pid || ppid != clientPID || clientPID <= 0 || cgroup == "" || cgroup != e.CgroupID || clientGroup != cgroup || e.ToolCallID != "" && e.ToolCallID != call {
+					continue
+				}
+				r, c, ev := readLaunchIdentity(rpayload, pid, ppid), readLaunchIdentity(cpayload, clientPID, 0), readLaunchIdentity(e.Payload, e.PID, e.PPID)
+				if r.instance == "" || r.parent == "" || c.instance != r.parent || c.host != r.host || ev.host != r.host || ev.instance != r.instance {
+					continue
+				}
+				*v = NativeLaunchEvidence{Status: "inferred", Rule: correlation.NativeLaunchRule, Harness: h, Session: session, Call: call, Host: r.host, Boot: r.boot, Cgroup: cgroup,
+					PID: pid, Instance: r.instance, Root: root, Client: client, Corroboration: child, Declaration: decl, Input: input}
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return result, nil
+}
+
+const launchReadSQL = `SELECT substr(g.to_id,15),g.from_id,g.source_event_id,coalesce(c.id,''),coalesce(x.id,''),coalesce(o.hash,''),coalesce(m.hash,''),
+	coalesce(a.session_id,''),coalesce(a.tool_name,''),coalesce(r.pid,0),coalesce(r.ppid,0),coalesce(r.cgroup_id,''),coalesce(r.payload,''),
+	coalesce(c.pid,0),coalesce(c.cgroup_id,''),coalesce(c.payload,'')
+	FROM graph_edges g
+	LEFT JOIN graph_edges p ON p.run_id=g.run_id AND p.edge_type='native_launch_parent' AND p.from_id='runtime_event/'||g.source_event_id AND p.id LIKE 'agent-native-launch-v1-%'
+	LEFT JOIN graph_edges d ON d.run_id=g.run_id AND d.edge_type='native_launch_declaration' AND d.from_id=g.from_id AND d.source_event_id=g.source_event_id AND d.id LIKE 'agent-native-launch-v1-%'
+	LEFT JOIN graph_edges i ON i.run_id=g.run_id AND i.edge_type='native_launch_input' AND i.from_id=d.to_id AND i.source_event_id=g.source_event_id AND i.id LIKE 'agent-native-launch-v1-%'
+	LEFT JOIN events r ON r.run_id=g.run_id AND r.id=g.source_event_id AND r.source='agentprov_ebpf' AND r.event_type='execve'
+	LEFT JOIN events c ON c.run_id=g.run_id AND c.id=substr(p.to_id,15) AND p.to_id='runtime_event/'||c.id AND c.source='agentprov_ebpf' AND c.event_type='execve'
+	LEFT JOIN events x ON x.run_id=g.run_id AND x.id=p.source_event_id AND x.source='agentprov_ebpf' AND x.event_type='execve'
+	LEFT JOIN provenance_objects o ON o.run_id=g.run_id AND o.hash=d.to_id AND o.object_type='agent_context'
+	LEFT JOIN provenance_objects m ON m.run_id=g.run_id AND m.hash=i.to_id AND m.object_type='text_content'
+	LEFT JOIN agent_context_entries a ON a.run_id=g.run_id AND a.object_hash=o.hash AND a.tool_call_id=g.from_id AND a.kind='tool_call'
+	WHERE g.run_id=? AND g.edge_type='native_launch_effect' AND g.id LIKE 'agent-native-launch-v1-%' AND g.to_id IN `

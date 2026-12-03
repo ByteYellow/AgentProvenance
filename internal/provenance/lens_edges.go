@@ -66,6 +66,17 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
 			}
 		}
+		if strings.HasPrefix(edge.ID, correlation.NativeLaunchPrefix) {
+			switch edge.EdgeType {
+			case correlation.LaunchEffect, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.LaunchParent:
+				edge.Derived, edge.DerivationRule = true, correlation.NativeLaunchRule
+				edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
+				ref := "runtime_event/" + edge.SourceEventID
+				if edge.SourceEventID != "" && !slices.Contains(edge.EvidenceRefs, ref) {
+					edge.EvidenceRefs = append(edge.EvidenceRefs, ref)
+				}
+			}
+		}
 		if edge.EdgeType == correlation.TerminalProofType && strings.HasPrefix(edge.ID, correlation.TerminalEdgePrefix+"ref-") {
 			edge.Derived, edge.DerivationRule = true, correlation.TerminalMethod
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
@@ -193,6 +204,10 @@ func isSecurityChainEdge(edgeType string) bool {
 }
 
 func edgeMatchesLens(lens, detail string, edge GraphLensEdge, nodes map[string]GraphLensNode, events map[string]lensEvent) bool {
+	// The raw lens carries physical launch proof; keep summary lenses uncluttered.
+	if edge.DerivationRule == correlation.NativeLaunchRule && detail != "raw" {
+		return false
+	}
 	from := nodes[edge.FromID]
 	to := nodes[edge.ToID]
 	fromEvent := events[edge.FromID]

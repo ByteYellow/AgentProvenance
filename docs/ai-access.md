@@ -60,6 +60,13 @@ It is returned when the event and its same-run scope edge agree. If either
 record is missing or conflicting, the field is omitted. A scope can span
 several physical launches; identifying a particular retry requires its launch record.
 
+For native Codex or Claude Bash commands, the optional `native_launch` field
+identifies the observed shell by host, boot, cgroup, PID and process generation.
+An `inferred` association cites the original tool input, client process and
+supporting exec event. Multiple plausible launches stay unresolved; the reader
+reports incomplete support if a saved claim loses its references. No retry
+number is inferred from the order in which events arrive.
+
 The optional [execution handoff API](execution-handoff.md) adds authenticated
 reads for execution attempts and signed delivery packages:
 `GET /v1/executions`, `GET /v1/executions/{id}`,
