@@ -272,7 +272,14 @@ paths:
     get:
       operationId: explain_correlations
       summary: how runtime events mapped to ToolCallScope bindings. agentprovenance.telemetry_correlations/v1
-      description: An optional native_launch item field identifies a physical shell generation inferred from its native tool declaration and kernel events. Its status is inferred, ambiguous, or support_incomplete. For an independently identified direct child, performing_process_instance_id identifies the process performing the operation; process_instance_id remains the shell generation. The recorded execution scope is separate; no retry ordinal is assigned.
+      description: >-
+        An optional native_launch item field identifies a physical shell generation inferred from its native tool declaration and kernel events.
+        Its status is inferred, ambiguous, or support_incomplete. For an independently identified direct child,
+        performing_process_instance_id identifies the process performing the operation; process_instance_id remains the shell generation.
+        A locally approved Codex observer can add native_launch.executor with registration_ref, receipt_file_sha256, the executor handle,
+        dispatch_object_refs and kernel_event_refs. executor_registrations lists available registrations; receiver_pin_required means the
+        recipient has not approved the supplied digest. A supported launch must agree with both the registered and current evidence.
+        The recorded execution scope is separate; no retry ordinal is assigned.
       parameters: [ { $ref: "#/components/parameters/run" }, { name: event, in: query, schema: { type: string } } ]
       responses:
         "200": { description: correlation evidence, content: { application/json: { schema: { $ref: "#/components/schemas/VersionedEnvelope" } } } }

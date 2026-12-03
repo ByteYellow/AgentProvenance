@@ -21,8 +21,15 @@ import (
 )
 
 type CodexExecutorRegistration struct {
-	Run, Session, Host, Cgroup, Observer, Path, SHA256, Event string
-	KernelArgumentsOnly                                       bool
+	Run                 string `json:"run_id"`
+	Session             string `json:"session_id"`
+	Host                string `json:"host_id"`
+	Cgroup              string `json:"cgroup_id"`
+	Observer            string `json:"observer_instance"`
+	Path                string `json:"executable_path"`
+	SHA256              string `json:"executable_sha256"`
+	Event               string `json:"-"`
+	KernelArgumentsOnly bool   `json:"-"`
 }
 type CodexExecutorEffect struct {
 	ID   string `json:"event_id"`
@@ -48,6 +55,7 @@ type CodexExecutorReport struct {
 	Observer            string                `json:"registered_observer_instance"`
 	ReceiptHash         string                `json:"receipt_file_sha256"`
 	KernelArgumentsOnly bool                  `json:"kernel_arguments_only,omitempty"`
+	RegistrationRef     string                `json:"registration_ref,omitempty"`
 	Launches            []CodexExecutorLaunch `json:"launches"`
 	Issues              []string              `json:"issues,omitempty"`
 }
@@ -55,6 +63,19 @@ type CodexExecutorReport struct {
 // The operator registers the session and supervisor out of band. A receipt by
 // itself never promotes a logical terminal number to an OS process identity.
 func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reader) (CodexExecutorReport, error) {
+	return (&codexRunRead{}).read(tx, reg, input)
+}
+
+// Scoped to one read transaction and one Run. Multiple registered sessions
+// share the kernel scan, and each session's dispatch records are read once.
+type codexRunRead struct {
+	loaded bool
+	events []correlationEvent
+	issue  string
+	routes map[string]map[string]agentcontext.CodexExecutionRoute
+}
+
+func (view *codexRunRead) read(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reader) (CodexExecutorReport, error) {
 	report := CodexExecutorReport{Rule: codexexec.Rule, Status: "unresolved", Run: reg.Run, Session: reg.Session, Observer: reg.Observer, Launches: []CodexExecutorLaunch{}}
 	report.KernelArgumentsOnly = reg.KernelArgumentsOnly
 	parts := strings.Split(reg.Observer, ":")
@@ -123,26 +144,45 @@ func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reade
 		report.Issues = []string{"no_executor_receipts"}
 		return report, nil
 	}
-	routes, err := agentcontext.ReadCodexExecutionRoutes(tx, reg.Run, reg.Session)
-	if err != nil {
-		return report, err
+	if !view.loaded {
+		view.events, view.issue, err = readExecutorKernel(tx, reg.Run)
+		if err != nil {
+			return report, err
+		}
+		view.loaded = true
+		view.routes = make(map[string]map[string]agentcontext.CodexExecutionRoute)
 	}
+	if view.issue != "" {
+		report.Issues = []string{view.issue}
+		return report, nil
+	}
+	routes, seen := view.routes[reg.Session]
+	if !seen {
+		routes, err = agentcontext.ReadCodexExecutionRoutes(tx, reg.Run, reg.Session)
+		if err != nil {
+			return report, err
+		}
+		view.routes[reg.Session] = routes
+	}
+	return matchCodexExecutor(reg, origin, receipts, routes, view.events, report), nil
+}
+
+func readExecutorKernel(tx *sql.Tx, run string) ([]correlationEvent, string, error) {
 	read := CorrelationReport{InputComplete: true}
 	const where = ` FROM events WHERE run_id=? AND source='agentprov_ebpf' AND event_type IN
 	('execve','process_observed','process_exit','file_open','file_write','file_unlink','file_rename','secret_path','network_connect','dns_query','metadata_ip','private_cidr','syscall_result')`
-	events, err := readProcessRows(tx, reg.Run, where, &read, true)
+	events, err := readProcessRows(tx, run, where, &read, true)
 	if err != nil {
-		return report, err
+		return nil, "", err
 	}
 	if !read.InputComplete || read.InvalidEvents > 0 || read.UnknownScopeEvents > 0 {
-		report.Issues = []string{"kernel_evidence_incomplete"}
-		return report, nil
+		return nil, "kernel_evidence_incomplete", nil
 	}
 	// Existing persisted call ownership is a veto as well, including derived edges
 	// that were not written into events.tool_call_id.
-	owners, err := tx.Query(`SELECT to_id,from_id FROM graph_edges WHERE run_id=? AND edge_type IN ('agent_syscall','runtime_tool_call_event') LIMIT ?`, reg.Run, maxCorrelationEvents+1)
+	owners, err := tx.Query(`SELECT to_id,from_id FROM graph_edges WHERE run_id=? AND edge_type IN ('agent_syscall','runtime_tool_call_event') LIMIT ?`, run, maxCorrelationEvents+1)
 	if err != nil {
-		return report, err
+		return nil, "", err
 	}
 	defer owners.Close()
 	byID := make(map[string]*correlationEvent, len(events))
@@ -153,12 +193,11 @@ func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reade
 	for owners.Next() {
 		var id, call string
 		if err := owners.Scan(&id, &call); err != nil {
-			return report, err
+			return nil, "", err
 		}
 		count++
 		if count > maxCorrelationEvents {
-			report.Issues = []string{"existing_claim_input_limit"}
-			return report, nil
+			return nil, "existing_claim_input_limit", nil
 		}
 		if e := byID[id]; e != nil {
 			if call == "" || (e.assignedCall != "" && e.assignedCall != call) {
@@ -169,9 +208,9 @@ func ReadCodexExecutor(tx *sql.Tx, reg CodexExecutorRegistration, input io.Reade
 		}
 	}
 	if err := owners.Err(); err != nil {
-		return report, err
+		return nil, "", err
 	}
-	return matchCodexExecutor(reg, origin, receipts, routes, events, report), nil
+	return events, "", nil
 }
 
 func matchCodexExecutor(reg CodexExecutorRegistration, origin string, receipts []codexexec.Receipt, routes map[string]agentcontext.CodexExecutionRoute, events []correlationEvent, report CodexExecutorReport) CodexExecutorReport {

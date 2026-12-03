@@ -13,18 +13,27 @@ import (
 )
 
 type CorrelationReportOptions struct {
-	RunID   string
-	EventID string
+	RunID               string
+	EventID             string
+	RegisteredExecutors func([]EventRecord, map[string]*NativeLaunchEvidence) ([]ExecutorRegistrationStatus, error) `json:"-"`
+}
+
+type ExecutorRegistrationStatus struct {
+	Run    string   `json:"run_id"`
+	Ref    string   `json:"registration_ref"`
+	Status string   `json:"status"`
+	Issues []string `json:"issues,omitempty"`
 }
 
 type CorrelationReport struct {
-	SchemaVersion string                `json:"schema_version"`
-	RunID         string                `json:"run_id,omitempty"`
-	EventID       string                `json:"event_id,omitempty"`
-	ResultSetID   string                `json:"result_set_id"`
-	PageHash      string                `json:"page_hash"`
-	Count         int                   `json:"count"`
-	Items         []CorrelationEvidence `json:"correlations"`
+	SchemaVersion         string                       `json:"schema_version"`
+	RunID                 string                       `json:"run_id,omitempty"`
+	EventID               string                       `json:"event_id,omitempty"`
+	ResultSetID           string                       `json:"result_set_id"`
+	PageHash              string                       `json:"page_hash"`
+	Count                 int                          `json:"count"`
+	Items                 []CorrelationEvidence        `json:"correlations"`
+	ExecutorRegistrations []ExecutorRegistrationStatus `json:"executor_registrations,omitempty"`
 }
 
 type CorrelationEvidence struct {
@@ -107,6 +116,13 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 	if err != nil {
 		return CorrelationReport{}, err
 	}
+	var registrations []ExecutorRegistrationStatus
+	if opts.RegisteredExecutors != nil {
+		registrations, err = opts.RegisteredExecutors(events, launches)
+		if err != nil {
+			return CorrelationReport{}, err
+		}
+	}
 	for _, event := range events {
 		item, err := buildCorrelationEvidence(db, event)
 		if err != nil {
@@ -116,11 +132,12 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 		items = append(items, item)
 	}
 	report := CorrelationReport{
-		SchemaVersion: "agentprovenance.telemetry_correlations/v1",
-		RunID:         opts.RunID,
-		EventID:       opts.EventID,
-		Count:         len(items),
-		Items:         items,
+		SchemaVersion:         "agentprovenance.telemetry_correlations/v1",
+		RunID:                 opts.RunID,
+		EventID:               opts.EventID,
+		Count:                 len(items),
+		Items:                 items,
+		ExecutorRegistrations: registrations,
 	}
 	resultSetID, pageHash, err := correlationReportIntegrity(report)
 	if err == nil {
@@ -346,12 +363,16 @@ func correlationDrilldowns(event EventRecord) []string {
 }
 
 func correlationReportIntegrity(report CorrelationReport) (string, string, error) {
-	resultSetID, err := digestCorrelation(map[string]any{
+	data := map[string]any{
 		"kind":     "telemetry_correlations_result_set",
 		"run_id":   report.RunID,
 		"event_id": report.EventID,
 		"items":    report.Items,
-	})
+	}
+	if len(report.ExecutorRegistrations) > 0 {
+		data["executor_registrations"] = report.ExecutorRegistrations
+	}
+	resultSetID, err := digestCorrelation(data)
 	if err != nil {
 		return "", "", err
 	}

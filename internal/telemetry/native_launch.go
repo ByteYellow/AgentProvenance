@@ -11,22 +11,38 @@ import (
 // kernel observed one physical process; ownership by the application call is
 // a versioned inference. No retry ordinal is manufactured from a single root.
 type NativeLaunchEvidence struct {
-	Status             string `json:"status"`
-	Rule               string `json:"rule_version"`
-	Harness            string `json:"harness,omitempty"`
-	Session            string `json:"session_id,omitempty"`
-	Call               string `json:"tool_call_id,omitempty"`
-	Host               string `json:"host_id,omitempty"`
-	Boot               string `json:"boot_id,omitempty"`
-	Cgroup             string `json:"cgroup_id,omitempty"`
-	PID                int64  `json:"pid,omitempty"`
-	Instance           string `json:"process_instance_id,omitempty"`
-	PerformingInstance string `json:"performing_process_instance_id,omitempty"`
-	Root               string `json:"root_event_id,omitempty"`
-	Client             string `json:"client_event_id,omitempty"`
-	Corroboration      string `json:"corroborating_event_id,omitempty"`
-	Declaration        string `json:"declaration_ref,omitempty"`
-	Input              string `json:"input_ref,omitempty"`
+	Status             string           `json:"status"`
+	Rule               string           `json:"rule_version"`
+	Harness            string           `json:"harness,omitempty"`
+	Session            string           `json:"session_id,omitempty"`
+	Call               string           `json:"tool_call_id,omitempty"`
+	Host               string           `json:"host_id,omitempty"`
+	Boot               string           `json:"boot_id,omitempty"`
+	Cgroup             string           `json:"cgroup_id,omitempty"`
+	PID                int64            `json:"pid,omitempty"`
+	Instance           string           `json:"process_instance_id,omitempty"`
+	PerformingInstance string           `json:"performing_process_instance_id,omitempty"`
+	Root               string           `json:"root_event_id,omitempty"`
+	Client             string           `json:"client_event_id,omitempty"`
+	Corroboration      string           `json:"corroborating_event_id,omitempty"`
+	Declaration        string           `json:"declaration_ref,omitempty"`
+	Input              string           `json:"input_ref,omitempty"`
+	ConflictRefs       []string         `json:"conflict_refs,omitempty"`
+	Executor           *ExecutorSupport `json:"executor,omitempty"`
+}
+
+type ExecutorSupport struct {
+	Rule         string   `json:"rule_version"`
+	Registration string   `json:"registration_ref"`
+	ReceiptHash  string   `json:"receipt_file_sha256"`
+	Observer     string   `json:"observer_instance"`
+	Worker       string   `json:"worker_instance"`
+	Handle       string   `json:"executor_handle"`
+	Terminal     string   `json:"terminal_handle"`
+	Turn         string   `json:"turn_id"`
+	ShellBasis   string   `json:"shell_launch_basis,omitempty"`
+	DispatchRefs []string `json:"dispatch_object_refs"`
+	KernelRefs   []string `json:"kernel_event_refs"`
 }
 
 type launchIdentity struct{ host, boot, instance, parent string }

@@ -23,6 +23,24 @@ agentprov telemetry codex-execution --run "$RUN" --session "$THREAD" \
 
 Add `--event EVENT_ID` to investigate a single file, network or process event. A supported launch includes its call, full native executor handle, physical launch process instance, application object references and kernel event IDs. It covers direct effects of that process, including a shell replacing itself with another executable. A launch identifies a physical execution; a retry number requires separate evidence.
 
+### Register once and share
+
+To use the regular event lookup, repeat the complete command above with `--store-evidence` and record the returned `registration_ref`. You can now look up an event without supplying the receipt file:
+
+```sh
+agentprov telemetry correlations --run "$RUN" --event "$EVENT_ID" --json
+```
+
+The same evidence is returned by `GET /v1/telemetry/correlations?run=…&event=…`. Read `native_launch.tool_call_id` and `process_instance_id` for the call and physical execution; `native_launch.executor` lists the native handle and the dispatch and kernel records supporting the link. The event's original execution context is preserved.
+
+A full signed forensic bundle carries the sealed metadata, not the sender's trust settings. After verifying and importing the bundle, the recipient sees `receiver_pin_required`. Confirm the complete registration digest independently with the operator, then approve that digest in the recipient's local store:
+
+```sh
+agentprov telemetry codex-execution accept --run "$RUN" --registration-ref "$EXPECTED_REF"
+```
+
+The lookup requires both the launch supported at registration and evidence still present in the recipient's store. Removing a competing record cannot add a launch. Later contradictory records can withdraw one; later effects of the same supported process can appear.
+
 For new receipts, `shell_launch_basis` explains how the shell was identified. `kernel_arguments` uses the observed arguments. `accepted_direct_request_and_kernel_image` uses the pinned executor's accepted noninteractive start and the exact shell path installed in the child when the kernel supplied no arguments. The worker marker also commits to that path and the shell mode; the receipt does not store the command, working directory or environment. Partial or conflicting arguments do not qualify for this alternative. Use `--kernel-arguments-only` to require kernel argument evidence. Older receipts keep their original rule.
 
 An imported exec event may display the executable path as its command when the sensor did not capture any arguments. New native imports label this display value `exec_arguments_source: image_display_fallback`. A historical one-argument record without the label is left as recorded.

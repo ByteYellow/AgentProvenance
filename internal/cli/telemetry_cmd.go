@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/daemon"
+	"github.com/byteyellow/agentprovenance/internal/hooksbridge"
 	securitymodel "github.com/byteyellow/agentprovenance/internal/security"
 	"github.com/byteyellow/agentprovenance/internal/store"
 	"github.com/byteyellow/agentprovenance/internal/telemetry"
@@ -267,7 +269,7 @@ func telemetryCorrelations(dataDir, daemonURL, runID, eventID string) (telemetry
 		return telemetry.CorrelationReport{}, err
 	}
 	defer db.Close()
-	return telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{
+	return hooksbridge.BuildEventCorrelationReport(context.Background(), db, telemetry.CorrelationReportOptions{
 		RunID:   runID,
 		EventID: eventID,
 	})

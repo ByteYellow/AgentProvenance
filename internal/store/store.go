@@ -14,7 +14,7 @@ import (
 )
 
 const DefaultDataDir = ".agentprov"
-const SchemaVersion = 28
+const SchemaVersion = 29
 
 type Paths struct {
 	Root       string
@@ -767,6 +767,16 @@ func ensureSchemaTx(db *sql.Tx) error {
 			size_bytes INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL
 		);`,
+		// Receiver authority is local. This table is never part of a portable
+		// forensics bundle or of a selective reading projection.
+		`CREATE TABLE IF NOT EXISTS local_codex_executor_pins (
+			host_id TEXT NOT NULL, observer_instance TEXT NOT NULL,
+			run_id TEXT NOT NULL, object_ref TEXT NOT NULL UNIQUE,
+			PRIMARY KEY(host_id, observer_instance)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_local_codex_executor_run ON local_codex_executor_pins(run_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_codex_executor_registration_run ON provenance_objects(run_id,hash)
+			WHERE object_type='codex_executor_registration';`,
 		// Unified graph-attached signal model (the infra contract).
 		// Every observability dimension - behavior, quality, security, and the
 		// cross-cutting cost dimension - lands here as one row type keyed to the
