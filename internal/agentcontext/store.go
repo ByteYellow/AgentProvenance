@@ -134,6 +134,7 @@ func (s Service) saveTx(ctx context.Context, tx *sql.Tx, runID string, src Sourc
 			NotebookRequest:  r.NotebookRequest,
 			Browser:          r.Browser,
 			BrowserOperation: r.BrowserOperation,
+			CodexTerminal:    r.codexTerminal,
 		}
 		if entry.AgentID == "" {
 			entry.AgentID = src.AgentID

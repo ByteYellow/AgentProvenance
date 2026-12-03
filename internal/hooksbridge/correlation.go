@@ -43,6 +43,7 @@ type CorrelationReport struct {
 	InheritedExecs     int      `json:"inherited_execs"`
 	GenerationEdges    int      `json:"native_generation_edges,omitempty"`
 	ClaudeLaunchEdges  int      `json:"claude_shell_launch_edges,omitempty"`
+	TerminalEdges      int      `json:"codex_terminal_edges,omitempty"`
 	AmbiguousExecs     int      `json:"ambiguous_execs"`
 	UnknownScopeEvents int      `json:"unknown_scope_events"`
 	InvalidEvents      int      `json:"invalid_events"`
@@ -137,11 +138,12 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 			AND (event_type='syscall_result' OR COALESCE(tool_call_id,'')!='')`
 		return readProcessRows(tx, runID, where, &r, true)
 	})
-	native, err := nativeGenerationLinks(calls, events, links, supplement, &r)
+	terminal := terminalEvidence{tx: tx, run: runID, used: map[string]terminalSupport{}}
+	native, err := nativeGenerationLinks(calls, events, links, supplement, &terminal, &r)
 	if err != nil {
 		return r, err
 	}
-	r.GenerationEdges = len(native)
+	r.GenerationEdges = len(native) - r.TerminalEdges
 	links = append(links, native...)
 	claude, proofs, err := claudeLaunchLinks(tx, runID, calls, events, links, supplement, &r)
 	if err != nil {
@@ -158,6 +160,9 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	}
 	defer stmt.Close()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := terminal.persist(stmt, now); err != nil {
+		return r, err
+	}
 	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND id LIKE ?", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%"); err != nil {
 		return r, err
 	}

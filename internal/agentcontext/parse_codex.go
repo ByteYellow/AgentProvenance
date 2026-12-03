@@ -41,10 +41,18 @@ func (p *parser) codex(top row) bool {
 			if text(v, "type") == "local_shell_call" {
 				name = "local_shell"
 			}
+			before := len(p.Records)
 			p.add("tool_call", stableKey("call", id, p.line), "assistant", id, name, "proposed", ts, content(v, "arguments", "input", "action"))
+			if text(v, "type") == "function_call" && len(p.Records) > before {
+				p.Records[before].setCodexTerminal()
+			}
 		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
 			status := codexResultStatus(v)
+			before := len(p.Records)
 			p.add("tool_result", stableKey("result", id, p.line), "tool", id, "", status, ts, v["output"])
+			if text(v, "type") == "function_call_output" && len(p.Records) > before {
+				p.Records[before].setCodexTerminal()
+			}
 			// Spawn returns a child identity, not the end of its execution. The
 			// child transcript remains a separate source with parent metadata.
 			if isSpawn(p.callNames[id]) {

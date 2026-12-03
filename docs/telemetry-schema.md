@@ -669,6 +669,16 @@ Open the relation to see the client, launcher and child exec records. A second
 plausible invocation, an intervening image or a reused PID interrupts this
 path. This inferred relation names the tool call, not a retry number.
 
+For Codex, a command can yield a terminal handle before its process exits.
+`agentprov.codex_terminal_continuation/v1` keeps the original call as owner
+only when its unique shell generation and a complete native receipt chain
+agree. Every poll must send an explicitly empty input and the final poll must
+report an exit. A new input, handle reuse, missing reply or incomplete source
+leaves later activity unassigned by this rule. Both capture presets retain
+the numeric handle and result header fields as metadata, without copying the
+terminal input or output into them. From the call, follow
+`native_terminal_receipt` to the saved dispatch, replies and polls.
+
 ### Runtime Process Graph Identity
 
 New ingests with a PID store `runtime_process_identity` at the outer payload

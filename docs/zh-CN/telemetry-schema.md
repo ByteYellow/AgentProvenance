@@ -455,6 +455,8 @@ Hook 到运行时的分析规则为 `agentprov.command_time_process/v3`。命令
 
 Claude Code 的原生 `Bash` 调用还可通过 `agentprov.claude_shell_launch/v1` 找回：即使 shell 包装脚本被截断，只要会话和调用唯一，采集器记录了客户端、shell 和实际执行程序的父子关系，且子程序的完整参数与声明一致，就能追到这次调用。打开关系可查看三条进程启动记录。出现竞争调用、进程换代或 PID 复用时放弃这条推断。这里显示工具调用，重试次数另看尝试证据。
 
+Codex 命令首次返回时，进程有时还在运行。`agentprov.codex_terminal_continuation/v1` 用同一进程的出生身份及终端会话回执追踪后续操作：每次轮询都须明确发送空输入，最后一次须收到退出结果。归属记在原始启动调用上；用户输入新内容、会话号复用、回执缺失或采集不完整时停止这条推断。两档采集均保留会话号和结果头里的状态，不在这些字段里复制终端输入或输出。从调用上的 `native_terminal_receipt` 关系可查看对应的启动、轮询和返回记录。
+
 ### 运行时进程图身份
 
 带 PID 的新摄取事件在最外层 payload 保存 `runtime_process_identity=agentprov.runtime_process/v3`，区分图节点身份、应用 `process_id` 与作用域绑定。

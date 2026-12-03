@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
@@ -13,7 +14,8 @@ import (
 
 func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	rows, err := db.Query(`SELECT e.id, e.from_id, e.to_id, e.edge_type, COALESCE(e.source_event_id,''), e.created_at,
-		COALESCE(d.rule_version,''), COALESCE(d.confidence,0), COALESCE(d.association,'{}'), COALESCE(ep.payload,'{}')
+		COALESCE(d.rule_version,''), COALESCE(d.confidence,0), COALESCE(d.association,'{}'), COALESCE(ep.payload,'{}'),
+		CASE WHEN e.edge_type='native_terminal_receipt' THEN EXISTS(SELECT 1 FROM provenance_objects o WHERE o.hash=e.to_id AND o.run_id=e.run_id AND o.object_type='agent_context') ELSE 0 END
 		FROM graph_edges e LEFT JOIN intent_diffs d ON d.run_id=e.run_id AND d.id=CASE e.edge_type
 			WHEN 'intent_contract' THEN e.to_id WHEN 'intent_diff_effect' THEN e.from_id ELSE '' END
 		LEFT JOIN events ep ON ep.run_id=e.run_id AND ep.id=e.source_event_id AND ep.source='endpoint_capture'
@@ -24,11 +26,14 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	defer rows.Close()
 	var edges []GraphLensEdge
 	proofs := make(map[string][]GraphLensEdge)
+	type terminalKey struct{ call, exec string }
+	receipts := map[terminalKey]map[string]bool{}
 	for rows.Next() {
 		var edge GraphLensEdge
 		var intentRule, associationJSON, endpointPayload string
 		var intentConfidence float64
-		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID, &edge.EdgeType, &edge.SourceEventID, &edge.CreatedAt, &intentRule, &intentConfidence, &associationJSON, &endpointPayload); err != nil {
+		var indexed bool
+		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID, &edge.EdgeType, &edge.SourceEventID, &edge.CreatedAt, &intentRule, &intentConfidence, &associationJSON, &endpointPayload, &indexed); err != nil {
 			return nil, err
 		}
 		if err := endpointEdgeMetadata(&edge, endpointPayload); err != nil {
@@ -61,15 +66,22 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
 			}
 		}
-		if edge.EdgeType == "agent_syscall" && (strings.HasPrefix(edge.ID, correlation.AppProcessEdgePrefix) || strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) || strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix) || strings.HasPrefix(edge.ID, "agent-correlation-v2-")) {
-			edge.Derived, edge.DerivationRule = true, correlation.AppProcessMethod
-			if strings.HasPrefix(edge.ID, "agent-correlation-v2-") {
-				edge.DerivationRule = "agentprov.command_time_process/v2"
-			} else if strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) {
-				edge.DerivationRule = correlation.NativeGenerationMethod
-			} else if strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix) {
-				edge.DerivationRule = correlation.ClaudeShellMethod
+		if edge.EdgeType == correlation.TerminalProofType && strings.HasPrefix(edge.ID, correlation.TerminalEdgePrefix+"ref-") {
+			edge.Derived, edge.DerivationRule = true, correlation.TerminalMethod
+			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
+			if edge.SourceEventID != "" {
+				edge.EvidenceRefs = append(edge.EvidenceRefs, "runtime_event/"+edge.SourceEventID)
 			}
+			if indexed {
+				k := terminalKey{edge.FromID, edge.SourceEventID}
+				if receipts[k] == nil {
+					receipts[k] = map[string]bool{}
+				}
+				receipts[k][edge.ToID] = true
+			}
+		}
+		if rule := correlation.AppProcessRule(edge.ID); edge.EdgeType == "agent_syscall" && rule != "" {
+			edge.Derived, edge.DerivationRule = true, rule
 			edge.Confidence = graphConfidence(correlation.AppProcessConfidence)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
 			if edge.SourceEventID != "" && edge.ToID != "runtime_event/"+edge.SourceEventID {
@@ -109,6 +121,18 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	}
 	for i := range edges {
 		e := &edges[i]
+		if e.EdgeType == "agent_syscall" && e.DerivationRule == correlation.TerminalMethod {
+			field, _, _ := strings.Cut(strings.TrimPrefix(e.ID, correlation.TerminalEdgePrefix), "-")
+			need, _ := strconv.Atoi(field)
+			have := len(receipts[terminalKey{e.FromID, e.SourceEventID}])
+			status := "receipt_chain_incomplete"
+			if need >= 4 && have == need {
+				status = "receipt_chain_indexed"
+			}
+			// The original call has one portable proof edge per retained record.
+			// Do not repeat all record hashes on every resulting syscall edge.
+			e.Data = map[string]any{"support_status": status, "expected_receipt_records": need, "indexed_receipt_records": have}
+		}
 		if e.EdgeType != "agent_syscall" || e.DerivationRule != correlation.ClaudeShellMethod {
 			continue
 		}

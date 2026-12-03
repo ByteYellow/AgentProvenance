@@ -1,11 +1,48 @@
 package provenance
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
+
+func TestNativeTerminalLensCountsOnlyIndexedReceipts(t *testing.T) {
+	db := newLensTestDB(t)
+	if _, err := db.Exec("INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at) VALUES (?,'run-lens','call','runtime_event/effect','agent_syscall','root','now')", correlation.TerminalEdgePrefix+"4-fixture"); err != nil {
+		t.Fatal(err)
+	}
+	for n := 0; n < 4; n++ {
+		ref := fmt.Sprintf("sha256:%064x", n+1)
+		if _, err := db.Exec("INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at) VALUES (?,'run-lens','call',?,?,'root','now')", correlation.TerminalEdgePrefix+"ref-"+ref, ref, correlation.TerminalProofType); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := 0; n <= 4; n++ {
+		if n > 0 {
+			if _, err := db.Exec("INSERT INTO provenance_objects(hash,object_type,source_id,run_id,path,size_bytes,created_at) VALUES (?,'agent_context','entry','run-lens','unused',1,'now')", fmt.Sprintf("sha256:%064x", n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		edges, err := graphLensEdges(db, "run-lens")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(edges, func(e GraphLensEdge) bool { return e.ToID == "runtime_event/effect" })
+		if i < 0 {
+			t.Fatal("call edge missing")
+		}
+		e := edges[i]
+		want := "receipt_chain_incomplete"
+		if n == 4 {
+			want = "receipt_chain_indexed"
+		}
+		if !e.Derived || e.DerivationRule != correlation.TerminalMethod || e.Data["support_status"] != want || e.Data["indexed_receipt_records"] != n {
+			t.Fatal(e)
+		}
+	}
+}
 
 func TestClaudeShellLensRequiresPersistedSupport(t *testing.T) {
 	db := newLensTestDB(t)

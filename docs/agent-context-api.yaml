@@ -98,6 +98,15 @@ components:
         tool_call_id based on timing; service-worker requests may have no frame.
         Raw content is a privacy projection without transport headers, cookies
         or POST bodies. Screenshot references use the existing attachment API.
+    CodexTerminalReceipt:
+      type: object
+      required: [schema_version, kind]
+      properties:
+        schema_version: {type: string, const: agentprov.codex_terminal/v1}
+        kind: {type: string, enum: [launch, poll, input, unknown_poll, running, exit, unknown_result]}
+        handle: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+        exit_code: {type: integer, format: int32}
+      description: Native Codex terminal invocation or result metadata. The handle is scoped to its native session. No input characters or output text are copied into the metadata.
     BrowserReceiptObservation:
       type: object
       required: [phase, origin, authentication, digest_status, receipt]
@@ -430,6 +439,7 @@ components:
         notebook: {$ref: '#/components/schemas/NotebookMessage'}
         notebook_request: {$ref: '#/components/schemas/NotebookRequest'}
         browser_operation: {$ref: '#/components/schemas/BrowserOperation'}
+        codex_terminal: {$ref: '#/components/schemas/CodexTerminalReceipt'}
         browser: {$ref: '#/components/schemas/BrowserEvent'}
         attachments: {type: array, maxItems: 32, items: {$ref: '#/components/schemas/AttachmentRef'}}
         missing_fields: {type: array, items: {type: string}}

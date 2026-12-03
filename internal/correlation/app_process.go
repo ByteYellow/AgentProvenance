@@ -1,5 +1,7 @@
 package correlation
 
+import "strings"
+
 // AppProcessMethod identifies derived app-to-runtime links, not kernel-proven
 // agent identity. Keep its version in the stored edge ID for portable readers.
 const (
@@ -11,4 +13,24 @@ const (
 	ClaudeShellMethod          = "agentprov.claude_shell_launch/v1"
 	ClaudeShellEdgePrefix      = "agent-claude-shell-v1-"
 	NativeShellProofType       = "native_shell_launch_proof"
+	TerminalMethod             = "agentprov.codex_terminal_continuation/v1"
+	TerminalEdgePrefix         = "agent-terminal-v1-"
+	TerminalProofType          = "native_terminal_receipt"
 )
+
+// Stored IDs distinguish generations without relabeling imported historical edges.
+func AppProcessRule(id string) string {
+	switch {
+	case strings.HasPrefix(id, AppProcessEdgePrefix):
+		return AppProcessMethod
+	case strings.HasPrefix(id, NativeGenerationEdgePrefix):
+		return NativeGenerationMethod
+	case strings.HasPrefix(id, ClaudeShellEdgePrefix):
+		return ClaudeShellMethod
+	case strings.HasPrefix(id, TerminalEdgePrefix):
+		return TerminalMethod
+	case strings.HasPrefix(id, "agent-correlation-v2-"):
+		return "agentprov.command_time_process/v2"
+	}
+	return ""
+}

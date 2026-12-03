@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
 
@@ -96,7 +97,7 @@ type nativeSeed struct {
 	conflict bool
 }
 
-func nativeGenerationLinks(calls []correlationCall, events []correlationEvent, known []correlationLink, supplement func() ([]correlationEvent, error), report *CorrelationReport) ([]correlationLink, error) {
+func nativeGenerationLinks(calls []correlationCall, events []correlationEvent, known []correlationLink, supplement func() ([]correlationEvent, error), terminal *terminalEvidence, report *CorrelationReport) ([]correlationLink, error) {
 	byCall := make(map[string]correlationCall, len(calls))
 	for _, c := range calls {
 		byCall[c.id] = c
@@ -131,6 +132,13 @@ func nativeGenerationLinks(calls []correlationCall, events []correlationEvent, k
 	if err != nil || !report.InputComplete {
 		return nil, err
 	}
+	spans, issue, err := agentcontext.ReadCodexTerminalSpans(terminal.tx, terminal.run)
+	if err != nil {
+		return nil, err
+	}
+	if issue != "" {
+		report.Issues = append(report.Issues, issue)
+	}
 
 	for _, rows := range [][]correlationEvent{events, extra} {
 		for _, e := range rows {
@@ -161,10 +169,20 @@ func nativeGenerationLinks(calls []correlationCall, events []correlationEvent, k
 			}
 			s := seeds[nativeGenerationKey{e.scope.origin, e.scope.instance}]
 			if s == nil || s.conflict || launches[s.call.id] != 1 || e.scope != s.root.scope || e.nativeTick <= s.root.nativeTick ||
-				(s.stop != 0 && e.nativeTick >= s.stop) || e.at.Before(s.root.at) || e.at.After(s.call.end) {
+				(s.stop != 0 && e.nativeTick >= s.stop) || e.at.Before(s.root.at) {
 				continue
 			}
-			out = append(out, correlationLink{call: s.call.id, event: e.id, anchor: s.root.id, prefix: correlation.NativeGenerationEdgePrefix})
+			prefix := correlation.NativeGenerationEdgePrefix
+			if e.at.After(s.call.end) {
+				span, ok := spans[s.call.id]
+				if !ok || !span.Begin.Equal(s.call.start) || !span.Yield.Equal(s.call.end) || e.at.After(span.End) {
+					continue
+				}
+				prefix = correlation.TerminalEdgePrefix + strconv.Itoa(len(span.Refs)) + "-"
+				terminal.used[s.call.id] = terminalSupport{root: s.root.id, refs: span.Refs}
+				report.TerminalEdges++
+			}
+			out = append(out, correlationLink{call: s.call.id, event: e.id, anchor: s.root.id, prefix: prefix})
 			if e.typ == "execve" {
 				report.MatchedExecs++
 			}
