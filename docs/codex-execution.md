@@ -60,3 +60,13 @@ For new receipts, `shell_launch_basis` explains how the shell was identified. `k
 An imported exec event may display the executable path as its command when the sensor did not capture any arguments. New native imports label this display value `exec_arguments_source: image_display_fallback`. A historical one-argument record without the label is left as recorded.
 
 The default ceiling is four dedicated workers over the lifetime of one connection. Extra starts, resumed sessions and non-execution requests use the original shared server. Missing captures, conflicting dispatch, terminal reuse, input while the process is running or an unsealed receipt log leave the affected ownership unresolved. Read-only monitoring and cleanup after confirmed exit preserve the launch. Store the closed receipt file with the evidence: its checksum detects incomplete transfers and is not a trust signature. This query is local; normal recording remains unchanged without the adapter.
+
+### Follow a recorded file open
+
+In the ARM64 host-receipt sample, two concurrent Codex calls opened `/work/note.txt`. An independent process accessed the same file. After importing the sample's signed bundle and approving its registration as above, query one of the recorded events:
+
+```sh
+agentprov telemetry correlations --run native-workers-host --event evt-cfbaff3cee00 --json
+```
+
+The event is a `file_open`. Its `native_launch` points to call `call_8fffd5dcae3e4c7783f0989181f63f0b` and kernel root event `evt-80601b536123`. The executor lists terminal handle `23482`, two dispatch records and five kernel records. Querying the other file open, `evt-aafb6a3a3d9d`, returns a different call and process generation for the same path. The two target opens were independently witnessed; none of the three external operations were attributed to either call. These event IDs belong to this sample. For a new recording, use its own run and event IDs.

@@ -59,3 +59,13 @@ agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "
 在 TOML 中用 `"--receipt-socket", "/bridge/executor.sock"` 替换目录参数。宿主机核验连接和数据包的发送进程、进程出生身份、程序摘要及父子关系；连接关闭后，一起保存 `host.json` 和 `receipts.jsonl`。接收器不可用时，原生命令继续执行，本次没有宿主机确认的回执。
 
 查询或使用 `--store-evidence` 时，用 `--host-receipt-dir "$SAVED_DIRECTORY" --host-receipt-sha256 "$EXPECTED_HOST_JSON_SHA256"` 替换手工指定的 `--receipts`、`--observer-instance`；从操作者独立获取 `host.json` 的摘要。在线和离线查询都会核对两个进程的内核记录和具体父子关系，身份缺失或冲突时保留未消解状态。
+
+### 从一条文件记录追到具体调用
+
+在 ARM64 宿主机回执案例中，两个并发的 Codex 调用都打开了 `/work/note.txt`，另一个独立进程也访问了同一文件。按上文验签、导入案例包并核对登记摘要后，查询其中一条记录：
+
+```sh
+agentprov telemetry correlations --run native-workers-host --event evt-cfbaff3cee00 --json
+```
+
+这是一条 `file_open` 记录。返回的 `native_launch` 指向工具调用 `call_8fffd5dcae3e4c7783f0989181f63f0b` 和内核启动事件 `evt-80601b536123`。`executor` 中列出了终端句柄 `23482`、两条应用派发记录和五条内核记录。把事件编号换成 `evt-aafb6a3a3d9d`：路径相同，调用和进程出生身份都不同。独立见证核对了这两次打开；外部进程的三条操作均未归给这两个调用。查询自己的记录时，使用相应的 Run 和事件编号。
