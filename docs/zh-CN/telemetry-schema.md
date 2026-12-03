@@ -451,6 +451,8 @@ agentprov telemetry ingest \
 
 Hook 到运行时的分析规则为 `agentprov.command_time_process/v3`。命令和时间匹配后，后续事件还须保持已采集的进程生命周期。原生子进程继承核对父进程的确切生命周期、主机、启动实例和出生先后。生命周期缺失或冲突时，不用复用的 PID 补齐。没有原生生命周期的来源继续使用受作用域和时间限制的启发式关联。
 
+原生 Linux 传感器使用 `agentprov.native_process_generation/v1` 跟踪一次性 shell：即使 shell 换成了另一个程序，只要启动记录唯一，且主机、内核启动批次、cgroup、PID 和进程出生身份一致，后续事件仍可追到原工具调用。图谱保留原有 v3 关系，并引用此次启动记录。遇到归属冲突、作用域变化、进程退出或工具返回时，停止继承。此规则给出调用级推断，执行尝试须有独立回执。
+
 ### 运行时进程图身份
 
 带 PID 的新摄取事件在最外层 payload 保存 `runtime_process_identity=agentprov.runtime_process/v3`，区分图节点身份、应用 `process_id` 与作用域绑定。

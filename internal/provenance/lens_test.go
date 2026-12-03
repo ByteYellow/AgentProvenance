@@ -39,6 +39,7 @@ func TestPriorCorrelationVersionsRemainDerived(t *testing.T) {
 	db := newLensTestDB(t)
 	for _, tc := range []struct{ prefix, kind, rule string }{
 		{"agent-correlation-v2-", "agent_syscall", "agentprov.command_time_process/v2"},
+		{"agent-generation-v1-", "agent_syscall", "agentprov.native_process_generation/v1"},
 		{"llm-command-v2-", "llm_caused", "agentprov.intent_command_scope/v2"},
 		{"tls-pair-v1-http1_serial-", "llm_call", "agentprov.tls_connection_exchange/v1"},
 	} {

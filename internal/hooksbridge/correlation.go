@@ -40,6 +40,7 @@ type CorrelationReport struct {
 	ExecEvents         int      `json:"exec_events"`
 	MatchedExecs       int      `json:"matched_execs"`
 	InheritedExecs     int      `json:"inherited_execs"`
+	GenerationEdges    int      `json:"native_generation_edges,omitempty"`
 	AmbiguousExecs     int      `json:"ambiguous_execs"`
 	UnknownScopeEvents int      `json:"unknown_scope_events"`
 	InvalidEvents      int      `json:"invalid_events"`
@@ -65,6 +66,11 @@ type correlationEvent struct {
 	ppid             int64
 	at               time.Time
 	truncated        bool
+	nativeTick       uint64
+	birthLower       time.Time
+	ambiguousExec    bool
+	oneShot, result  bool
+	assignedCall     string
 }
 
 type processOwner struct {
@@ -74,7 +80,7 @@ type processOwner struct {
 	depth  int
 }
 
-type correlationLink struct{ call, event, anchor string }
+type correlationLink struct{ call, event, anchor, prefix string }
 
 // CorrelateSyscalls retains the existing entry point. The detailed variant
 // exposes ambiguity and coverage without converting either into a guessed edge.
@@ -122,6 +128,12 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err != nil {
 		return r, err
 	}
+	native, err := nativeGenerationLinks(tx, runID, calls, events, links, &r)
+	if err != nil {
+		return r, err
+	}
+	r.GenerationEdges = len(native)
+	links = append(links, native...)
 	if _, err := tx.Exec(`DELETE FROM graph_edges WHERE run_id=? AND edge_type=?`, runID, EdgeAgentSyscall); err != nil {
 		return r, err
 	}
@@ -133,7 +145,7 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, link := range links {
 		sum := sha256.Sum256([]byte(runID + "\x00" + link.call + "\x00" + link.event + "\x00" + link.anchor))
-		id := correlation.AppProcessEdgePrefix + hex.EncodeToString(sum[:])
+		id := link.prefix + hex.EncodeToString(sum[:])
 		if _, err := stmt.Exec(id, runID, link.call, "runtime_event/"+link.event, EdgeAgentSyscall, link.anchor, now); err != nil {
 			return r, err
 		}
@@ -144,7 +156,7 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	} else if r.ToolCalls == 0 {
 		r.Status = "empty"
 	}
-	if r.UnclockedCalls+r.InvalidEvents+r.UnknownScopeEvents > 0 || r.MatchedExecs < r.ExecEvents {
+	if !r.InputComplete || r.UnclockedCalls+r.InvalidEvents+r.UnknownScopeEvents > 0 || r.MatchedExecs < r.ExecEvents {
 		r.Status = "partial"
 	}
 	if r.AmbiguousExecs > 0 {
@@ -209,10 +221,14 @@ func readCorrelationCalls(tx *sql.Tx, runID string, r *CorrelationReport) ([]cor
 }
 
 func readCorrelationEvents(tx *sql.Tx, runID string, r *CorrelationReport) ([]correlationEvent, error) {
-	rows, err := tx.Query(`SELECT id,event_type,source,COALESCE(cgroup_id,''),COALESCE(container_id,''),COALESCE(pid,0),COALESCE(ppid,0),created_at,substr(payload,1,65537)
+	const where = `
 		FROM events WHERE run_id=? AND source IN ('agentprov_ebpf','native_runtime','tetragon_jsonl','falco_jsonl','filtered_telemetry','wrapper_runtime','loongcollector_jsonl')
-		AND event_type IN ('execve','process_exit','secret_path','metadata_ip','private_cidr','network_connect','file_open','file_write','file_unlink','file_rename','dns_query')
-		ORDER BY id LIMIT ?`, runID, maxCorrelationEvents+1)
+		AND event_type IN ('execve','process_exit','secret_path','metadata_ip','private_cidr','network_connect','file_open','file_write','file_unlink','file_rename','dns_query')`
+	return readProcessRows(tx, runID, where, r, false)
+}
+
+func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supplemental bool) ([]correlationEvent, error) {
+	rows, err := tx.Query(`SELECT id,event_type,source,COALESCE(cgroup_id,''),COALESCE(container_id,''),COALESCE(pid,0),COALESCE(ppid,0),created_at,substr(payload,1,65537),COALESCE(tool_call_id,'')`+where+` ORDER BY id LIMIT ?`, runID, maxCorrelationEvents+1)
 	if err != nil {
 		return nil, err
 	}
@@ -223,26 +239,36 @@ func readCorrelationEvents(tx *sql.Tx, runID string, r *CorrelationReport) ([]co
 		pid    int64
 	}
 	unsafe := map[unsafePID]bool{}
-	bytes := 0
+	bytes, count := 0, 0
 	for rows.Next() {
 		var e correlationEvent
 		var ts, raw string
-		if err := rows.Scan(&e.id, &e.typ, &e.scope.source, &e.scope.cgroup, &e.scope.container, &e.scope.pid, &e.ppid, &ts, &raw); err != nil {
+		if err := rows.Scan(&e.id, &e.typ, &e.scope.source, &e.scope.cgroup, &e.scope.container, &e.scope.pid, &e.ppid, &ts, &raw, &e.assignedCall); err != nil {
 			return nil, err
 		}
-		r.RuntimeEvents++
-		if e.typ == "execve" {
+		count++
+		if !supplemental {
+			r.RuntimeEvents++
+		}
+		if !supplemental && e.typ == "execve" {
 			r.ExecEvents++
 		}
 		bytes += len(raw)
-		if r.RuntimeEvents > maxCorrelationEvents || bytes > maxCorrelationBytes || len(raw) > 65536 {
+		if count > maxCorrelationEvents || bytes > maxCorrelationBytes || len(raw) > 65536 {
+			if supplemental {
+				r.InputComplete = false
+				r.Issues = append(r.Issues, "native_generation_input_limit")
+				return nil, nil
+			}
 			return nil, fmt.Errorf("runtime correlation event-input limit exceeded")
 		}
 		var payload map[string]any
-		parseErr := json.Unmarshal([]byte(raw), &payload)
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.UseNumber()
+		parseErr := decoder.Decode(&payload)
 		e.at, err = time.Parse(time.RFC3339Nano, ts)
 		knownScope := e.scope.pid > 0 && (e.scope.cgroup != "" || e.scope.container != "")
-		if err != nil || parseErr != nil || !knownScope {
+		if err != nil || parseErr != nil || strings.TrimSpace(raw[decoder.InputOffset():]) != "" || !knownScope {
 			if !knownScope {
 				r.UnknownScopeEvents++
 			} else {
@@ -289,6 +315,9 @@ func readCorrelationEvents(tx *sql.Tx, runID string, r *CorrelationReport) ([]co
 				unsafe[unsafePID{e.scope.source, e.scope.pid}] = true
 			}
 			continue
+		}
+		if e.scope.source == "agentprov_ebpf" {
+			readNativeGeneration(&e, layers)
 		}
 		events = append(events, e)
 	}
@@ -338,18 +367,20 @@ func associateProcesses(calls []correlationCall, events []correlationEvent, r *C
 				delete(active, e.scope)
 			}
 		}
-		for _, e := range events[start:end] {
+		for i := start; i < end; i++ {
+			e := events[i]
 			key := identity{e.scope.source, e.scope.origin, e.scope.instance, e.scope.pid}
 			if e.typ == "process_exit" {
 				continue
 			}
 			if e.typ != "execve" {
 				if owner, ok := active[e.scope]; ok && boundaries[key] == 0 && owner.start.Before(e.at) && !e.at.After(owner.call.end) {
-					links = append(links, correlationLink{owner.call.id, e.id, owner.anchor})
+					links = append(links, correlationLink{owner.call.id, e.id, owner.anchor, correlation.AppProcessEdgePrefix})
 				}
 				continue
 			}
 			if boundaries[key] != 1 {
+				events[i].ambiguousExec = true
 				r.AmbiguousExecs++
 				continue
 			}
@@ -382,6 +413,7 @@ func associateProcesses(calls []correlationCall, events []correlationEvent, r *C
 				ambiguous = true
 			}
 			if ambiguous {
+				events[i].ambiguousExec = true
 				r.AmbiguousExecs++
 				continue
 			}
@@ -399,7 +431,7 @@ func associateProcesses(calls []correlationCall, events []correlationEvent, r *C
 			active[e.scope] = owner
 			scopes[identity{e.scope.source, e.scope.origin, e.scope.instance, e.scope.pid}] = e.scope
 			r.MatchedExecs++
-			links = append(links, correlationLink{owner.call.id, e.id, linkAnchor})
+			links = append(links, correlationLink{owner.call.id, e.id, linkAnchor, correlation.AppProcessEdgePrefix})
 		}
 		start = end
 	}

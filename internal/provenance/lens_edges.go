@@ -52,10 +52,12 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				}
 			}
 		}
-		if edge.EdgeType == "agent_syscall" && (strings.HasPrefix(edge.ID, correlation.AppProcessEdgePrefix) || strings.HasPrefix(edge.ID, "agent-correlation-v2-")) {
+		if edge.EdgeType == "agent_syscall" && (strings.HasPrefix(edge.ID, correlation.AppProcessEdgePrefix) || strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) || strings.HasPrefix(edge.ID, "agent-correlation-v2-")) {
 			edge.Derived, edge.DerivationRule = true, correlation.AppProcessMethod
 			if strings.HasPrefix(edge.ID, "agent-correlation-v2-") {
 				edge.DerivationRule = "agentprov.command_time_process/v2"
+			} else if strings.HasPrefix(edge.ID, correlation.NativeGenerationEdgePrefix) {
+				edge.DerivationRule = correlation.NativeGenerationMethod
 			}
 			edge.Confidence = graphConfidence(correlation.AppProcessConfidence)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}

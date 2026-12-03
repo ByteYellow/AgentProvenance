@@ -653,6 +653,14 @@ Native child inheritance checks the exact parent lifetime, boot, host and birth
 order. Missing or conflicting lifecycle evidence is not filled by a reused PID.
 Sources without native lifetimes retain the scoped, time-bounded heuristic.
 
+For the native Linux sensor, `agentprov.native_process_generation/v1` can
+follow a one-shot shell as it replaces itself with another program. The tool
+must have a unique recorded launch; the host, boot, cgroup, PID and birth
+identity must still agree. The graph links back to that launch, keeps the
+original v3 edges, and stops inheritance at a conflicting assignment, scope
+boundary, process exit or tool return. This is a derived **call** association,
+not an execution-attempt receipt.
+
 ### Runtime Process Graph Identity
 
 New ingests with a PID store `runtime_process_identity` at the outer payload
