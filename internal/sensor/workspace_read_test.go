@@ -1,6 +1,31 @@
 package sensor
 
-import "testing"
+import (
+	"flag"
+	"io"
+	"testing"
+)
+
+func TestWorkspaceReadWorkloadMountOption(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"--workspace-read-root-pid", "42", "--workspace-read-run", "test-run", "--workspace-read-cgroup", "/sys/fs/cgroup/task", "--workspace-read-root", "/work"}, true},
+		{[]string{"--workspace-read-root-pid", "42"}, false},
+		{[]string{"--workspace-read-root-pid", "0", "--workspace-read-run", "test-run", "--workspace-read-cgroup", "/sys/fs/cgroup/task", "--workspace-read-root", "/work"}, false},
+		{[]string{"--workspace-read-root-pid", "-1", "--workspace-read-run", "test-run", "--workspace-read-cgroup", "/sys/fs/cgroup/task", "--workspace-read-root", "/work"}, false},
+	} {
+		var opts WorkspaceReadOptions
+		flags := flag.NewFlagSet("capture", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		opts.RegisterFlags(flags)
+		err := flags.Parse(tc.args)
+		if ok := err == nil && opts.Validate() == nil; ok != tc.ok {
+			t.Errorf("args %v: valid=%v, want %v (parse: %v)", tc.args, ok, tc.ok, err)
+		}
+	}
+}
 
 func TestWorkspaceReadScopeAndLimits(t *testing.T) {
 	var off WorkspaceReadOptions

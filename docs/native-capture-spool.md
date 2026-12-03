@@ -30,6 +30,16 @@ object; a symlink to another directory outside the workspace is excluded. A
 replacement directory at the original path does not inherit capture. The
 display root is an operator label, not a current host pathname.
 
+For a container bind mount, select the directory **inside the workload**.
+For example, if the container sees `/work`, get its live host PID with
+`docker inspect --format '{{.State.Pid}}' "$container"`. Pass it as
+`--workspace-read-root-pid "$pid" --workspace-read-root /work`, along with
+the Run ID and its dedicated cgroup. A PID from another cgroup is rejected.
+The host source directory may have the same inode on a different mount;
+pointing to that source will miss container opens. Choose a real directory
+without symlink components. The PID is needed only at enrollment and is
+not evidence of ownership by a tool call. Re-enroll a replacement container.
+
 `file_open` reports a successful read-only open of a regular file or directory;
 it stores metadata, not the bytes read. The scope identifies a Run, and a
 specific Tool Call still needs its own binding. Built-in sensitive-path handling

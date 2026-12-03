@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,6 +14,7 @@ const WorkspaceOpenCoverageSchema = "agentprov.workspace_open_coverage/v1"
 
 type WorkspaceReadOptions struct {
 	RunID, Cgroup, Root, DisplayRoot string
+	RootPID                          int
 	Exclude                          []string
 	MaxEvents, MaxBytes              int
 }
@@ -25,7 +27,15 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 }) {
 	flags.StringVar(&w.RunID, "workspace-read-run", "", "Run ID for scoped read-only open metadata")
 	flags.StringVar(&w.Cgroup, "workspace-read-cgroup", "", "dedicated cgroup v2 directory for this Run")
-	flags.StringVar(&w.Root, "workspace-read-root", "", "workspace directory visible to the sensor")
+	flags.StringVar(&w.Root, "workspace-read-root", "", "workspace directory in the sensor or selected workload mount")
+	flags.Func("workspace-read-root-pid", "resolve the workspace in the mount of this host-visible workload PID in the selected cgroup", func(v string) error {
+		pid, err := strconv.ParseInt(v, 10, 32)
+		if err != nil || pid <= 0 {
+			return errors.New("expected a positive workload PID")
+		}
+		w.RootPID = int(pid)
+		return nil
+	})
 	flags.StringVar(&w.DisplayRoot, "workspace-read-display-root", "", "absolute workspace path as seen by the workload (defaults to the pinned root path)")
 	flags.Func("workspace-read-exclude", "omit a resolved workspace-relative file or subtree (repeatable)", func(v string) error { w.Exclude = append(w.Exclude, v); return nil })
 	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "workspace data records per capture (0 selects 16384)")
@@ -39,6 +49,7 @@ type WorkspaceReadCapability struct {
 	RootInode            string `json:"root_inode,omitempty"`
 	MountID              uint32 `json:"mount_id,omitempty"`
 	DisplayRoot          string `json:"display_root,omitempty"`
+	RootSource           string `json:"root_source,omitempty"`
 	MaxEvents            int    `json:"max_events,omitempty"`
 	MaxBytes             int    `json:"max_bytes,omitempty"`
 	KernelCandidateLimit uint64 `json:"kernel_candidate_limit,omitempty"`
@@ -49,7 +60,7 @@ var workspaceRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func ValidWorkspaceRunID(id string) bool { return workspaceRunID.MatchString(id) }
 
 func (w WorkspaceReadOptions) enabled() bool {
-	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0
+	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || w.RootPID != 0 || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0
 }
 
 func (w WorkspaceReadOptions) Validate() error {
@@ -58,6 +69,9 @@ func (w WorkspaceReadOptions) Validate() error {
 	}
 	if !ValidWorkspaceRunID(w.RunID) || !workspaceAbs(w.Cgroup) || !workspaceAbs(w.Root) {
 		return errors.New("workspace reads require a run ID, an absolute cgroup directory and an absolute workspace directory")
+	}
+	if w.RootPID < 0 || w.RootPID > 1<<31-1 {
+		return errors.New("workspace mount PID is outside the supported range")
 	}
 	if w.DisplayRoot != "" && !workspaceAbs(w.DisplayRoot) {
 		return errors.New("workspace display root must be a clean absolute directory other than /")

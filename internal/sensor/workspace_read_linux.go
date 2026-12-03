@@ -40,9 +40,14 @@ func pinWorkspaceDir(name string) (*os.File, unix.Statx_t, error) {
 	if err != nil {
 		return nil, stat, err
 	}
+	return inspectWorkspaceDir(fd, name)
+}
+
+func inspectWorkspaceDir(fd int, name string) (*os.File, unix.Statx_t, error) {
+	var stat unix.Statx_t
 	f := os.NewFile(uintptr(fd), name)
 	wanted := uint32(unix.STATX_INO | unix.STATX_MNT_ID)
-	if err = unix.Statx(fd, "", unix.AT_EMPTY_PATH, int(wanted), &stat); err != nil || stat.Mask&wanted != wanted || stat.Ino == 0 || stat.Mnt_id == 0 || stat.Mnt_id > 1<<31-1 {
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, int(wanted), &stat); err != nil || stat.Mask&wanted != wanted || stat.Ino == 0 || stat.Mnt_id == 0 || stat.Mnt_id > 1<<31-1 {
 		f.Close()
 		return nil, stat, fmt.Errorf("cannot pin directory inode and mount ID: %s", name)
 	}
@@ -72,9 +77,6 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 		}
 	}()
 	var rs, cs unix.Statx_t
-	if s.root, rs, err = pinWorkspaceDir(w.Root); err != nil {
-		return nil, err
-	}
 	if s.cg, cs, err = pinWorkspaceDir(w.Cgroup); err != nil {
 		return nil, err
 	}
@@ -86,6 +88,14 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 	if err = unix.Statx(int(s.cg.Fd()), "..", 0, unix.STATX_MNT_ID|unix.STATX_INO, &parent); err != nil || parent.Mnt_id != cs.Mnt_id || parent.Ino == cs.Ino {
 		return nil, errors.New("workspace capture cannot select the cgroup hierarchy root")
 	}
+	if w.RootPID != 0 {
+		s.root, rs, err = pinWorkloadWorkspace(w.RootPID, w.Root, s.cg)
+	} else {
+		s.root, rs, err = pinWorkspaceDir(w.Root)
+	}
+	if err != nil {
+		return nil, err
+	}
 	var system unix.Statx_t
 	if err = unix.Statx(unix.AT_FDCWD, "/", 0, unix.STATX_INO, &system); err != nil {
 		return nil, err
@@ -96,6 +106,9 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 	s.capability = WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: w.RunID, CgroupID: strconv.FormatUint(cs.Ino, 10),
 		RootInode: strconv.FormatUint(rs.Ino, 10), MountID: uint32(rs.Mnt_id), DisplayRoot: w.DisplayRoot,
 		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64}
+	if w.RootPID != 0 {
+		s.capability.RootSource = "workload_mount"
+	}
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(workspaceReadObject))
 	if err != nil {
 		return nil, err
