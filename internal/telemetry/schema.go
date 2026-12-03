@@ -67,7 +67,7 @@ func ValidateStoredPayload(eventType, payload string) error {
 //     without a host PID or application Tool Call join.
 //   - uncorrelated:     could not be resolved.
 func CorrelationClass(source, method, containerID string, confidence float64) string {
-	if (source == workspaceAccountingSource || source == "agentprov_ebpf") && method == "workspace_capture_scope" {
+	if (source == workspaceAccountingSource || source == "agentprov_ebpf") && method == WorkspaceScopeMethod {
 		return "runtime_scoped"
 	}
 	if source == "gvisor_seccheck" && method == "runtime_scope" {
@@ -148,7 +148,9 @@ func ExplainEventRecord(event EventRecord) EventExplanation {
 		CorrelationClass:      CorrelationClass(event.Source, event.CorrelationMethod, event.ContainerID, event.CorrelationConfidence),
 		CorrelationStatus:     "provided",
 	}
-	if strings.TrimSpace(event.CorrelationMethod) == "unresolved" || event.CorrelationConfidence == 0 {
+	if event.CorrelationMethod == WorkspaceScopeMethod {
+		explanation.CorrelationStatus = "scope_only"
+	} else if strings.TrimSpace(event.CorrelationMethod) == "unresolved" || event.CorrelationConfidence == 0 {
 		explanation.CorrelationStatus = "unresolved"
 	} else if strings.TrimSpace(event.CorrelationMethod) != "" && event.CorrelationMethod != "provided_context" {
 		explanation.CorrelationStatus = "resolved"
@@ -168,7 +170,7 @@ func receiverName(source string) string {
 		return "falco"
 	case "loongcollector_jsonl":
 		return "loongcollector"
-	case "agentprov_ebpf":
+	case "agentprov_ebpf", workspaceAccountingSource:
 		return "agentprov_sensor"
 	case "apparmor_audit", "seccomp_audit":
 		return "linux_audit"
@@ -188,7 +190,7 @@ func sourceFormat(source string) string {
 		return "seccheck_protobuf"
 	case "apparmor_audit", "seccomp_audit":
 		return "linux_audit"
-	case "tetragon_jsonl", "falco_jsonl", "loongcollector_jsonl", "agentprov_ebpf", "procfs_access_control":
+	case "tetragon_jsonl", "falco_jsonl", "loongcollector_jsonl", "agentprov_ebpf", workspaceAccountingSource, "procfs_access_control":
 		return "jsonl"
 	case "wrapper_runtime", "native_runtime", "record_file_diff", "record_process_sample", "filtered_telemetry", "audit_reader":
 		return "normalized"

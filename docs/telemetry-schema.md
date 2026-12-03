@@ -107,6 +107,11 @@ The current MVP validates these minimum event-specific fields:
 | `policy_verdict` | `decision` or `verdict` |
 | `resource_pressure` | `resource` or `signal` |
 
+For `workspace_capture_scope`, graph verification checks the native evidence,
+the receiver's Run, and the captured cgroup. The scope has no execution binding
+of its own. A stored Tool Call, attempt, or application process on this scope
+is a verification error, including after signed import.
+
 The following types carry these fields but currently have no strict
 required-body validation:
 

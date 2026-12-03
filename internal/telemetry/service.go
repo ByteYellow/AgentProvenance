@@ -389,6 +389,12 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 		if err := checkWorkspaceReceiver(event.RunID, workspaceRun); err != nil {
 			return "", err
 		}
+		if !positiveDecimal(event.CgroupID) || (event.EventType == workspaceCoverageEvent && body["cgroup_id"] != event.CgroupID) {
+			return "", fmt.Errorf("workspace capture requires its observed cgroup ID")
+		}
+		if event.EventType != workspaceCoverageEvent && event.Source != "agentprov_ebpf" {
+			return "", fmt.Errorf("workspace open requires a native sensor source")
+		}
 		if event.EventType == workspaceCoverageEvent {
 			event.Source = workspaceAccountingSource
 			event.RolloutID, event.AttemptID, event.SessionID, event.ToolCallID, event.ProcessID, event.SnapshotID = "", "", "", "", "", ""
@@ -413,7 +419,7 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 	if event.EventType == workspaceCoverageEvent {
 		// A summary describes the whole collection interval; the last process
 		// using this cgroup is not the owner of these counters.
-		method = "workspace_capture_scope"
+		method = WorkspaceScopeMethod
 		if event.RunID == "" {
 			method, confidence = "unresolved", 0
 		}
@@ -484,8 +490,9 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 				method = match.Method
 			}
 			confidence = 0
-			if workspaceRun != "" && event.RunID == workspaceRun && !match.Ambiguous && event.ToolCallID == "" && event.AttemptID == "" {
-				method, confidence = "workspace_capture_scope", 1
+			if workspaceRun != "" && event.RunID == workspaceRun && !match.Ambiguous && event.ToolCallID == "" && event.AttemptID == "" &&
+				event.SessionID == "" && event.ProcessID == "" && event.SnapshotID == "" && event.RolloutID == "" {
+				method, confidence = WorkspaceScopeMethod, 1
 				match = correlation.Match{Method: method, Confidence: confidence, ScopeOnly: true}
 				event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, true)
 			} else {

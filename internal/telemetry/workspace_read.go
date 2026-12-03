@@ -14,6 +14,7 @@ import (
 
 const workspaceCoverageEvent = "workspace_read_coverage"
 const workspaceAccountingSource = "agentprov_workspace_accounting"
+const WorkspaceScopeMethod = "workspace_capture_scope"
 
 var workspaceFileKeys = []string{"workspace_capture", "workspace_capture_run_id", "workspace_root_inode",
 	"workspace_mount_id", "workspace_file_inode", "workspace_relative_path", "workspace_object_type", "path_observation"}
@@ -93,4 +94,38 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// ValidateWorkspaceScope verifies a Run assignment, not a Tool Call join.
+// An execution binding remains mandatory for a claim below this boundary.
+func ValidateWorkspaceScope(e EventRecord) error {
+	if e.CorrelationMethod != WorkspaceScopeMethod || e.CorrelationConfidence != 1 || e.RunID == "" ||
+		e.ToolCallID != "" || e.SessionID != "" || e.ProcessID != "" || e.SnapshotID != "" || !positiveDecimal(e.CgroupID) {
+		return fmt.Errorf("workspace scope requires only a Run and captured cgroup")
+	}
+	raw, err := decodePayloadObject(e.Payload)
+	if err != nil {
+		return err
+	}
+	if e.EventType == workspaceCoverageEvent {
+		if e.Source != workspaceAccountingSource || e.PID != 0 || e.TGID != 0 || e.PPID != 0 || raw["cgroup_id"] != e.CgroupID || raw["workspace_capture_run_id"] != e.RunID {
+			return fmt.Errorf("workspace accounting Run or cgroup mismatch")
+		}
+		return validateWorkspaceCoverage(raw)
+	}
+	body, ok := raw["raw"].(map[string]any)
+	meta, _ := raw["correlation"].(map[string]any)
+	if e.Source != "agentprov_ebpf" || !ok || body["workspace_capture_run_id"] != e.RunID || meta["method"] != WorkspaceScopeMethod ||
+		meta["scope_only"] != true || meta["confidence"] != float64(1) || meta["binding_id"] != nil || len(meta) != 3 {
+		return fmt.Errorf("workspace file evidence requires its matching Run scope receipt")
+	}
+	for k := range raw {
+		if k != "raw" && k != "correlation" && k != "runtime_process_identity" {
+			return fmt.Errorf("unexpected workspace scope field %q", k)
+		}
+	}
+	if body["workspace_capture"] != sensor.WorkspaceOpenSchema {
+		return fmt.Errorf("workspace file schema is missing")
+	}
+	return validateRawBody(e.EventType, body)
 }

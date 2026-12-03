@@ -906,7 +906,8 @@ func verifyExecutionContextBindings(db *sql.DB, runID string, add issueAdder) er
 	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE run_id = ?
 		AND COALESCE(correlation_method, '') NOT IN ('', 'unresolved')
 		AND NOT (source='gvisor_seccheck' AND correlation_method='runtime_scope')
-		AND COALESCE(correlation_confidence, 0) > 0`, runID).Scan(&correlatedEvents); err != nil {
+		AND correlation_method != ?
+		AND COALESCE(correlation_confidence, 0) > 0`, runID, telemetry.WorkspaceScopeMethod).Scan(&correlatedEvents); err != nil {
 		return err
 	}
 	if correlatedEvents > 0 && bindings == 0 {
@@ -924,13 +925,16 @@ func verifyRuntimeCausality(db *sql.DB, runID string, add issueAdder) error {
 	type runtimeEvent struct {
 		id, toolCallID, processID, eventType, payload, correlationMethod, source string
 		sessionID, containerID, cgroupID, rawID, createdAt                       string
+		snapshotID                                                               string
+		confidence                                                               float64
 		pid, tgid, ppid                                                          int64
 	}
 	rows, err := db.Query(`SELECT id, COALESCE(tool_call_id, ''), COALESCE(process_id, ''), event_type, payload,
 		COALESCE(correlation_method, ''),
 		COALESCE(source, ''),
 		COALESCE(pid, 0), COALESCE(tgid, 0), COALESCE(ppid, 0),
-		COALESCE(session_id,''),container_id,cgroup_id,raw_event_id,created_at
+		COALESCE(session_id,''),container_id,cgroup_id,raw_event_id,created_at,
+		COALESCE(snapshot_id,''),COALESCE(correlation_confidence,0)
 		FROM events WHERE run_id = ?`, runID)
 	if err != nil {
 		return err
@@ -940,7 +944,7 @@ func verifyRuntimeCausality(db *sql.DB, runID string, add issueAdder) error {
 	toolCallIDs := map[string]struct{}{}
 	for rows.Next() {
 		var e runtimeEvent
-		if err := rows.Scan(&e.id, &e.toolCallID, &e.processID, &e.eventType, &e.payload, &e.correlationMethod, &e.source, &e.pid, &e.tgid, &e.ppid, &e.sessionID, &e.containerID, &e.cgroupID, &e.rawID, &e.createdAt); err != nil {
+		if err := rows.Scan(&e.id, &e.toolCallID, &e.processID, &e.eventType, &e.payload, &e.correlationMethod, &e.source, &e.pid, &e.tgid, &e.ppid, &e.sessionID, &e.containerID, &e.cgroupID, &e.rawID, &e.createdAt, &e.snapshotID, &e.confidence); err != nil {
 			rows.Close()
 			return err
 		}
@@ -971,6 +975,13 @@ func verifyRuntimeCausality(db *sql.DB, runID string, add issueAdder) error {
 
 	for _, e := range events {
 		id, toolCallID, processID, eventType, payload, correlationMethod, source := e.id, e.toolCallID, e.processID, e.eventType, e.payload, e.correlationMethod, e.source
+		if correlationMethod == telemetry.WorkspaceScopeMethod || eventType == "workspace_read_coverage" {
+			if err := telemetry.ValidateWorkspaceScope(telemetry.EventRecord{RunID: runID, Source: source, EventType: eventType, Payload: payload,
+				SessionID: e.sessionID, ToolCallID: toolCallID, ProcessID: processID, SnapshotID: e.snapshotID,
+				CgroupID: e.cgroupID, PID: e.pid, TGID: e.tgid, PPID: e.ppid, CorrelationMethod: correlationMethod, CorrelationConfidence: e.confidence}); err != nil {
+				add("error", "invalid_workspace_capture_scope", id, "%s", err)
+			}
+		}
 		identity := telemetry.ProcessGraphIdentity(telemetry.EventRecord{ID: id, Source: source, Payload: payload, PID: e.pid, TGID: e.tgid, PPID: e.ppid})
 		hasProcessEdge := func(fromID, toID, edgeType string) bool {
 			if identity.Version == "" {

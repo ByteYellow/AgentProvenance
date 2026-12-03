@@ -69,6 +69,8 @@ AgentProvenance 将应用上下文与运行时遥测关联。两类信息必须�
 | `policy_verdict` | `decision` 或 `verdict` |
 | `resource_pressure` | `resource` 或 `signal` |
 
+对 `workspace_capture_scope`，图谱校验会核对原生证据、接收方指定的 Run 和实际 cgroup。这类记录只归到 Run，不需要工具执行绑定。若记录额外声称属于某个工具调用、尝试或应用进程，校验会报错；签名导入后沿用同一规则。
+
 下列事件携带相应字段，但当前未实施上述严格的必填正文检查：
 
 | 事件类型 | 采集字段与含义 |
