@@ -108,11 +108,11 @@ func telemetryCmd(dataDir, daemonURL *string) *cobra.Command {
 				return enc.Encode(report)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, commandText(cmd, "EVENT\tTYPE\tSOURCE\tSTATUS\tMETHOD\tCONFIDENCE\tBINDING\tTOOL_CALL\tPROCESS\tMATCHED_KEYS\tREASON"))
+			fmt.Fprintln(w, commandText(cmd, "EVENT\tTYPE\tSOURCE\tSTATUS\tMETHOD\tCONFIDENCE\tBINDING\tTOOL_CALL\tATTEMPT\tPROCESS\tMATCHED_KEYS\tREASON"))
 			for _, item := range report.Items {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\t%s\t%s\t%s\t%s\t%s\n",
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					item.Event.ID, item.Event.Type, item.Event.Source, item.Match.Status, item.Match.Method, item.Match.Confidence,
-					item.Match.BindingID, item.ResolvedContext.ToolCallID, item.ResolvedContext.ProcessID,
+					item.Match.BindingID, item.ResolvedContext.ToolCallID, item.ResolvedContext.AttemptID, item.ResolvedContext.ProcessID,
 					fmt.Sprintf("%v", item.Match.MatchedKeys), item.Match.Reason)
 			}
 			return w.Flush()

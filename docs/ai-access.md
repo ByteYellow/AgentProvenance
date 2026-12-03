@@ -53,6 +53,12 @@ current MCP and provider catalogs expose a subset, listed in section 2.1.
 | get_audit_associations | GET /v1/telemetry/audit-associations?run= | telemetry audit-associations --run --json | agentprovenance.audit_associations/v1 |
 | health | GET /v1/health | (daemon) | agentprovenance.daemon_health/v1 |
 
+To see which execution attempt was recorded for one event, run
+`agentprov telemetry correlations --run RUN_ID --event EVENT_ID --json`.
+`resolved_context.attempt_id` is present when the saved event and its
+same-run attempt edge agree. A partial import or conflicting records leave
+the field empty; the tool call's latest attempt does not replace it.
+
 The optional [execution handoff API](execution-handoff.md) adds authenticated
 reads for execution attempts and signed delivery packages:
 `GET /v1/executions`, `GET /v1/executions/{id}`,

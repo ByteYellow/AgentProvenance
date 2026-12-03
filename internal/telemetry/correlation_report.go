@@ -193,6 +193,14 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 		CandidateBindingIDs: recorded.CandidateBindingIDs,
 		CandidateCount:      recorded.CandidateCount,
 	}
+	attemptID := ""
+	if match.Status == "resolved" || match.Status == "provided" {
+		var err error
+		attemptID, err = recordedEventAttempt(db, event)
+		if err != nil {
+			return CorrelationEvidence{}, err
+		}
+	}
 	if binding != nil {
 		match.TimeWindow = binding.StartedAt + ".." + binding.EndedAt
 	}
@@ -205,12 +213,35 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 			PID: event.PID, TGID: event.TGID, PPID: event.PPID, Keys: eventIdentityKeys(event),
 		},
 		ResolvedContext: CorrelationContext{
-			RunID: event.RunID, SessionID: event.SessionID, ToolCallID: event.ToolCallID, ProcessID: event.ProcessID, SnapshotID: event.SnapshotID,
+			RunID: event.RunID, SessionID: event.SessionID, AttemptID: attemptID, ToolCallID: event.ToolCallID, ProcessID: event.ProcessID, SnapshotID: event.SnapshotID,
 		},
 		Binding:    binding,
 		Match:      match,
 		Drilldowns: correlationDrilldowns(event),
 	}, nil
+}
+
+// Report the decision persisted for this event, not the current attempt of a
+// mutable tool call or binding. A partial import may retain only one half.
+func recordedEventAttempt(db *sql.DB, event EventRecord) (string, error) {
+	if event.RunID == "" || !strings.Contains(event.Payload, `"attempt_id"`) {
+		return "", nil
+	}
+	var envelope struct {
+		AttemptID string          `json:"attempt_id"`
+		RolloutID *string         `json:"rollout_id"`
+		Payload   json.RawMessage `json:"payload"`
+	}
+	if json.Unmarshal([]byte(event.Payload), &envelope) != nil || envelope.AttemptID == "" || envelope.RolloutID == nil || len(envelope.Payload) == 0 {
+		return "", nil
+	}
+	var backed bool
+	err := db.QueryRow(`SELECT COALESCE(min(from_id = ? AND source_event_id = ?),0) FROM graph_edges
+		WHERE run_id=? AND to_id=? AND edge_type='runtime_attempt_event'`, envelope.AttemptID, event.ID, event.RunID, "runtime_event/"+event.ID).Scan(&backed)
+	if err != nil || !backed {
+		return "", err
+	}
+	return envelope.AttemptID, nil
 }
 
 func bindingView(binding correlation.Binding) CorrelationBinding {

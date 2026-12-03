@@ -43,6 +43,11 @@
 
 表内命令省略了具体参数值，实际使用时需填写执行 ID 等信息。
 
+查看一条事件归到哪次执行尝试，可用
+`agentprov telemetry correlations --run RUN_ID --event EVENT_ID --json`。
+当事件记录与同一 Run 中的尝试关联一致时，结果会给出
+`resolved_context.attempt_id`。导入不全或记录冲突时，该字段留空，避免把较早的操作归到最近一次重试。
+
 [执行交接接口](execution-handoff.md)提供可选的执行尝试与签名证据包查询：
 `GET /v1/executions`、`GET /v1/executions/{id}`、
 `GET /v1/execution-deliveries/{id}` 和

@@ -76,3 +76,40 @@ func TestCorrelationReportPreservesHistoricalMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestCorrelationReportUsesTheRecordedAttemptForEachExecution(t *testing.T) {
+	db, _ := nativeTestStore(t)
+	record := func(attempt, payload string) string {
+		t.Helper()
+		id, err := IngestFiltered(db, IngestEvent{RunID: "r", SessionID: "s", ToolCallID: "same-call", ProcessID: "p", AttemptID: attempt, Source: "agentprov_ebpf", EventType: "file_open", Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := record("first", `{"path":"config.json"}`)
+	retry := record("retry", `{"path":"config.json"}`)
+	rawOnly := record("", `{"path":"config.json"}`)
+	// Simulate an incomplete historical import: envelope present, supporting edge absent.
+	if _, err := db.Exec(`UPDATE events SET payload='{"rollout_id":"","attempt_id":"unbacked","payload":{}}' WHERE id=?`, rawOnly); err != nil {
+		t.Fatal(err)
+	}
+	check := func(event, want string) {
+		t.Helper()
+		got, err := BuildCorrelationReport(db, CorrelationReportOptions{RunID: "r", EventID: event})
+		if err != nil || len(got.Items) != 1 {
+			t.Fatalf("report: %+v, %v", got, err)
+		}
+		if ctx := got.Items[0].ResolvedContext; ctx.AttemptID != want || ctx.ToolCallID != "same-call" {
+			t.Fatalf("resolved %+v, want attempt %q", ctx, want)
+		}
+	}
+	check(first, "first")
+	check(retry, "retry")
+	check(rawOnly, "")
+	if _, err := db.Exec(`UPDATE graph_edges SET from_id='first' WHERE run_id='r' AND source_event_id=? AND edge_type='runtime_attempt_event'`, retry); err != nil {
+		t.Fatal(err)
+	}
+	check(retry, "")
+	check(first, "first")
+}
