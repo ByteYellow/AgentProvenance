@@ -65,6 +65,14 @@ func (p *parser) codex(top row) bool {
 		return true
 	case "event_msg":
 		switch text(v, "type") {
+		case "patch_apply_end":
+			var success *bool
+			if json.Unmarshal(v["success"], &success) != nil || success == nil || obj(v["changes"]) == nil {
+				return false
+			}
+			// The client reports a patch outcome, not an independent file observation.
+			p.add("session", p.positionKey("file-change"), "", "", "", "source_file_change", ts, whole(v))
+			return true
 		case "thread_settings_applied":
 			settings := obj(v["thread_settings"])
 			if settings == nil {
