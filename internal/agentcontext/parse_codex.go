@@ -7,6 +7,15 @@ import (
 )
 
 func (p *parser) codex(top row) bool {
+	rpc := isCodexRPC(top)
+	if rpc != (p.Source.Channel == codexAppChannel) && (p.known != 0 || len(p.Records) != 0) {
+		p.unsupported = true
+		p.issue("mixed_codex_source_formats", "source")
+		return false
+	}
+	if rpc {
+		return p.codexRPC(top)
+	}
 	v, ts := obj(top["payload"]), eventTime(top)
 	switch text(top, "type") {
 	case "world_state":

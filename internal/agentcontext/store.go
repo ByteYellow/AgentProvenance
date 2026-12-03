@@ -135,6 +135,10 @@ func (s Service) saveTx(ctx context.Context, tx *sql.Tx, runID string, src Sourc
 			Browser:          r.Browser,
 			BrowserOperation: r.BrowserOperation,
 			CodexTerminal:    r.codexTerminal,
+			CodexDispatch:    r.codexDispatch,
+		}
+		if r.codexDispatch != nil {
+			entry.RawContent.Reason = "codex_routing_metadata_only"
 		}
 		if entry.AgentID == "" {
 			entry.AgentID = src.AgentID

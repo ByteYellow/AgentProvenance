@@ -149,6 +149,7 @@ type Entry struct {
 	Browser          *BrowserEvent         `json:"browser,omitempty"`
 	BrowserOperation *BrowserOperation     `json:"browser_operation,omitempty"`
 	CodexTerminal    *CodexTerminalReceipt `json:"codex_terminal,omitempty"`
+	CodexDispatch    *CodexDispatchReceipt `json:"codex_dispatch,omitempty"`
 	Attachments      []AttachmentRef       `json:"attachments,omitempty"`
 }
 
@@ -183,6 +184,7 @@ type Record struct {
 	rawProjection      string
 	hookCapture        *hookCaptureMetadata
 	codexTerminal      *CodexTerminalReceipt
+	codexDispatch      *CodexDispatchReceipt
 }
 
 type SaveResult struct {

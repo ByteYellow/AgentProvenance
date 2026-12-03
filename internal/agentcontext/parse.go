@@ -192,7 +192,7 @@ func Parse(ctx context.Context, r io.Reader, opts ParseOptions) (Parsed, error) 
 			}
 			rawBody := string(raw)
 			for i := start; i < len(p.Records); i++ {
-				if opts.Harness != "jupyter" && opts.Harness != "browser" {
+				if opts.Harness != "jupyter" && opts.Harness != "browser" && p.Source.Channel != codexAppChannel {
 					p.Records[i].RawBody = &rawBody
 				}
 				p.Records[i].hookCapture = p.hookCapture

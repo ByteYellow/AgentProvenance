@@ -25,6 +25,7 @@ type terminalSession struct {
 	source  string
 	blocked bool
 	calls   map[string]*terminalPair
+	routes  dispatchIndex
 }
 
 func (p terminalPair) ordered() bool {
@@ -81,6 +82,10 @@ func (s *terminalSession) spans(dest map[string]CodexTerminalSpan) {
 		refs := []string{p.begin.ref, p.result.ref}
 		ok := true
 		for _, r := range q {
+			if _, reportedAsLaunch := s.routes.calls[r.begin.call]; reportedAsLaunch {
+				ok = false
+				break
+			}
 			if closed || !r.ordered() || r.begin.seq <= end.seq || r.begin.at.Before(end.at) || r.begin.receipt.Kind != "poll" || r.result.receipt == nil {
 				ok = false
 				break
@@ -99,7 +104,7 @@ func (s *terminalSession) spans(dest map[string]CodexTerminalSpan) {
 			end = r.result
 			refs = append(refs, r.begin.ref, r.result.ref)
 		}
-		if ok && closed {
+		if ok && closed && s.routes.agrees(p.begin.call, h, *end.receipt.ExitCode) {
 			dest[p.begin.call] = CodexTerminalSpan{Begin: p.begin.at, Yield: p.result.at, End: end.at, Refs: refs}
 		}
 	}
@@ -111,16 +116,18 @@ func ReadCodexTerminalSpans(tx *sql.Tx, run string) (map[string]CodexTerminalSpa
 	const limit = 20000
 	rows, err := tx.Query(`SELECT e.id,e.source_id,e.session_id,e.tool_call_id,e.kind,e.tool_name,e.object_hash,e.source_sequence,e.recorded_at,
 		r.status,COALESCE(o.size_bytes,0),EXISTS(SELECT 1 FROM agent_context_entries x WHERE x.run_id=e.run_id
-		AND x.tool_call_id=e.tool_call_id AND (x.session_id!=e.session_id OR x.source_id!=e.source_id))
+		AND x.tool_call_id=e.tool_call_id AND (x.session_id!=e.session_id OR (x.source_id!=e.source_id AND NOT (
+			x.kind='session' AND x.parser_version=? AND x.status IN ('source_dispatch_started','source_dispatch_completed','source_dispatch_failed')))))
 		FROM agent_context_entries e JOIN agent_context_reports r ON r.source_id=e.source_id AND r.run_id=e.run_id AND r.harness='codex'
 		AND NOT EXISTS(SELECT 1 FROM agent_context_reports later WHERE later.run_id=r.run_id AND later.source_id=r.source_id
 		AND (later.created_at,later.id)>(r.created_at,r.id))
 		LEFT JOIN provenance_objects o ON o.run_id=e.run_id AND o.hash=e.object_hash
-		WHERE e.run_id=? AND e.kind IN ('tool_call','tool_result') AND e.tool_call_id!=''
+		WHERE e.run_id=? AND e.tool_call_id!=''
+		AND ((e.kind='session' AND e.parser_version=?) OR (e.kind IN ('tool_call','tool_result')
 		AND (e.tool_name IN ('exec_command','functions.exec_command','write_stdin','functions.write_stdin')
 		OR EXISTS(SELECT 1 FROM agent_context_entries orig WHERE orig.run_id=e.run_id AND orig.tool_call_id=e.tool_call_id
-		AND orig.tool_name IN ('exec_command','functions.exec_command','write_stdin','functions.write_stdin')))
-		ORDER BY e.source_id,e.source_sequence,e.source_ordinal,e.id LIMIT ?`, run, limit+1)
+		AND orig.tool_name IN ('exec_command','functions.exec_command','write_stdin','functions.write_stdin')))))
+		ORDER BY e.source_id,e.source_sequence,e.source_ordinal,e.id LIMIT ?`, codexAppParser, run, codexAppParser, limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -169,8 +176,21 @@ func ReadCodexTerminalSpans(tx *sql.Tx, run string) (map[string]CodexTerminalSpa
 		}
 		s := sessions[i.session]
 		if s == nil {
-			s = &terminalSession{source: i.src, calls: map[string]*terminalPair{}}
+			s = &terminalSession{calls: map[string]*terminalPair{}}
 			sessions[i.session] = s
+		}
+		if i.kind == "session" {
+			if e.Source.Channel != codexAppChannel || e.Source.ParserVersion != codexAppParser || !e.CodexDispatch.valid(e.Status) {
+				return nil, "codex_terminal_evidence_mismatch", nil
+			}
+			if e.ExecutionScope != CurrentExecution || i.session == "" || i.status != "ok" {
+				s.blocked = true
+			}
+			s.routes.observe(i.call, *e.CodexDispatch)
+			continue
+		}
+		if s.source == "" {
+			s.source = i.src
 		}
 		if e.ExecutionScope != CurrentExecution || i.session == "" || s.source != i.src || i.status != "ok" || i.conflict {
 			s.blocked = true

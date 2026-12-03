@@ -66,6 +66,23 @@ For native Notebook rasters, `--capture-attachments` independently controls imag
 retention; otherwise it follows tool results. Images use separate, bounded objects
 and retain visible pixels without OCR redaction. See [Notebook attachments](notebook-context.md#raster-attachments).
 
+**Two commands with the same text.** When your Codex integration already receives
+app-server notifications, save its server-to-client JSONL separately from the rollout.
+The following commands import the notifications and look up the receipts for one call:
+
+```sh
+agentprov context import --run RUN_ID --harness codex --file dispatch.jsonl
+agentprov context list --run RUN_ID --tool-call CALL_ID
+```
+
+For a native terminal launch, both retention presets keep the thread, turn, call ID,
+terminal handle and reported start or finish time; a finish also retains its exit code.
+They omit commands, output and RPC bodies from this source. Matching uses identifiers
+even when starts share a timestamp or completions arrive in reverse order. Each
+notification is a session record; an absent finish stays absent. A conflicting handle,
+owner or exit status prevents continuation attribution from the transcript. To identify
+the OS process or a particular retry, look for separate evidence from the executor.
+
 Settings are fixed per run and included in coverage and exported evidence.
 Appending context without capture flags reuses the saved policy. Changing the
 policy requires a new run; existing content and signed bundles are left intact.
