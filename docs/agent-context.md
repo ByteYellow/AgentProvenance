@@ -83,6 +83,11 @@ notification is a session record; an absent finish stays absent. A conflicting h
 owner or exit status prevents continuation attribution from the transcript. To identify
 the OS process or a particular retry, look for separate evidence from the executor.
 
+**Find the process behind a native Codex call (optional, Linux).** Two simultaneous
+commands can have the same text. A dedicated native executor gives each accepted
+start a separate worker. The local query joins the application receipts, the worker's
+receipt and the kernel fork/exec records. [Configuration and query](codex-execution.md).
+
 Settings are fixed per run and included in coverage and exported evidence.
 Appending context without capture flags reuses the saved policy. Changing the
 policy requires a new run; existing content and signed bundles are left intact.

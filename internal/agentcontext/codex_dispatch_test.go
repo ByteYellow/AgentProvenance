@@ -121,6 +121,42 @@ func TestCodexDispatchSeparateFragments(t *testing.T) {
 	}
 }
 
+func TestReadDedicatedExecutorRoutes(t *testing.T) {
+	begin, end := dispatchLine("session", "A", "17", "started"), dispatchLine("session", "A", "17", "completed")
+	for _, tc := range []struct {
+		name, rows, foreign string
+		want                bool
+	}{
+		{"exact", begin + end, "", true}, {"missing result", begin, "", false}, {"reversed", end + begin, "", false},
+		{"repeated source occurrence", begin + begin + end, "", false},
+		{"changed turn", begin + strings.Replace(end, "turn-1", "turn-2", 1), "", false},
+		{"another owner", begin + end + dispatchLine("session", "B", "17", "started"), "", false},
+		{"another native terminal", begin + end + dispatchLine("session", "A", "29", "started"), "", false},
+		{"another native thread", begin + end, dispatchLine("other", "Z", "17", "started"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testService(t)
+			saveForkTranscript(t, s, "run", "/work/native.jsonl", tc.rows)
+			if tc.foreign != "" {
+				saveForkTranscript(t, s, "run", "/work/other.jsonl", tc.foreign)
+			}
+			tx, err := s.DB.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			routes, err := ReadCodexExecutionRoutes(tx, "run", "session")
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, ok := routes["17"]
+			if ok != tc.want || ok && (v.Call != "A" || v.StartRef == "" || v.EndRef == "" || v.StartRef == v.EndRef) {
+				t.Fatalf("unexpected routes: %#v", routes)
+			}
+		})
+	}
+}
+
 func TestCodexDispatchDoesNotInvalidateTranscript(t *testing.T) {
 	src := `{"type":"session_meta","payload":{"id":"session"}}` + "\n" +
 		terminalSourceLine(1, "function_call", "exec_command", "A", map[string]string{"cmd": "sleep 1"}) +

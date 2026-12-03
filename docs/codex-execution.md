@@ -1,0 +1,26 @@
+# Look up a native Codex execution
+
+Use this optional Linux adapter when you operate the Codex app-server and its local execution environment. Start with a trusted native Codex executable (tested with 0.143.0), app-server notifications, and kernel fork and exec collection for the target cgroup. The adapter uses the installed execution server; it does not change the user's command, permissions, working directory or terminal output.
+
+Build `./cmd/agentprov-codex-observer` for the Linux execution host. Register the pinned native executable on a read-only path and provision a private receipt directory (0700) **outside the workload's write access**. Configure the local stdio transport in `$CODEX_HOME/environments.toml` (replace example paths and digest):
+
+```toml
+default = "observed"
+include_local = false
+[[environments]]
+id = "observed"
+program = "/opt/agentprov/agentprov-codex-observer"
+args = ["--codex", "/opt/codex", "--sha256", "REGISTERED_SHA256", "--receipt-dir", "/var/lib/agentprov/executor-receipts"]
+```
+
+Record the run, native thread, kernel host/cgroup and observer process instance at registration. Import its app-server notifications and ingest the native sensor stream. After the connection closes, query the local store with the values from that registration:
+
+```sh
+agentprov telemetry codex-execution --run "$RUN" --session "$THREAD" \
+  --host "$HOST_ID" --cgroup "$CGROUP" --observer-instance "$OBSERVER_INSTANCE" \
+  --exec-path /opt/codex --exec-sha256 "$CODEX_SHA256" --receipts "$RECEIPT_FILE"
+```
+
+Add `--event EVENT_ID` to investigate a single file, network or process event. A supported launch includes its call, full native executor handle, physical launch process instance, application object references and kernel event IDs. It covers direct effects of that process, including a shell replacing itself with another executable. A launch identifies a physical execution; a retry number requires separate evidence.
+
+The default ceiling is four dedicated workers over the lifetime of one connection. Extra starts, resumed sessions and non-execution requests use the original shared server. Missing captures, conflicting dispatch, terminal reuse, input while the process is running or an unsealed receipt log leave the affected ownership unresolved. Read-only monitoring and cleanup after confirmed exit preserve the launch. Store the closed receipt file with the evidence: its checksum detects incomplete transfers and is not a trust signature. This query is local; normal recording remains unchanged without the adapter.

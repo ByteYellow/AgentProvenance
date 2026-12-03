@@ -46,6 +46,8 @@ func readNativeGeneration(e *correlationEvent, layers []map[string]any) {
 			return
 		}
 		e.nativeTick = tick
+		e.kernelFork = e.typ == "process_observed" && strArg(r, "observation") == "kernel_fork" &&
+			correlation.RelatedProcessLifetime(e.parentInstance, e.scope.instance)
 		e.syscallStart, _ = nativeUint(r["syscall_start_ns"])
 		if e.typ == "execve" {
 			precision := uint64(1)

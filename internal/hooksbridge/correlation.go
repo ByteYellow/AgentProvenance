@@ -76,6 +76,7 @@ type correlationEvent struct {
 	birthLower       time.Time
 	ambiguousExec    bool
 	oneShot, result  bool
+	kernelFork       bool
 	assignedCall     string
 	image            *nativeImage
 }
