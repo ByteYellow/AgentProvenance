@@ -1319,6 +1319,7 @@
   "registered kernel host ID": "已登记的内核主机标识",
   "registered observer boot:host-PID:birth identity": "已登记的观测器进程身份（启动标识:主机 PID:出生时间）",
   "one trusted local executor receipt file": "受信任的本地执行器回执文件",
+  "require observed kernel arguments for the shell launch; ignore the direct-start substitute": "只按内核记录的启动参数确认 shell，不使用执行器回执补充归属",
   "registered run ID": "已登记的运行编号",
   "registered native Codex thread ID": "已登记的原生 Codex 会话编号",
   "show telemetry producer queue, drop, and correlation coverage health": "查看采集队列、丢失数量与关联覆盖情况",
