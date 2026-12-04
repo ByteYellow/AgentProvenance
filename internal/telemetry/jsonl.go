@@ -731,7 +731,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		return event, false, err
 	}
 	for _, key := range []string{
-		"host_id", "host_identity_source", "realtime_coarse_resolution_ns",
+		"host_id", "host_identity_source", "realtime_coarse_resolution_ns", "timestamp_source", "clock_sample_span_ns",
 		"process_instance_id", "parent_process_instance_id", "thread_group_instance_id",
 		"boot_id", "tid", "thread_instance_id", "thread_start_ns", "process_start_ns", "monotonic_ns",
 		"procfs_pid", "procfs_tid", "procfs_pid_namespace",

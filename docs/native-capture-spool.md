@@ -169,6 +169,14 @@ new cgroup for the whole run. Both architectures retain kernel capture time
 rather than the time userspace drains the event. Older events without these
 fields retain their existing correlation behavior.
 
+For native sensor events, `monotonic_ns` is the kernel observation on that boot.
+To display a wall time, the sensor brackets a clock reading with two monotonic
+readings. It retries a sample wider than 1 microsecond, up to five samples. If
+all usable samples are wide, the event reports `kernel_monotonic_wide_sample`
+in `timestamp_source` and the narrowest `clock_sample_span_ns`. If no sample
+is available, `userspace_observation` identifies the time of observation instead.
+The span describes the clock reading, not the duration of the syscall.
+
 Fork records read the child's cgroup rather than the parent's current cgroup.
 This matters when `clone3(CLONE_INTO_CGROUP)` places a child in another cgroup
 at birth. A later migration changes the observed cgroup ID, not the process's

@@ -52,17 +52,38 @@ var sensorBootID = sync.OnceValue(func() string {
 	return strings.TrimSpace(string(raw))
 })
 
-func eventTimestamp(e sensorbpfSensorEvent) string {
+// This is the clock conversion's precision target, not a correlation window.
+const clockSampleTarget = int64(time.Microsecond)
+
+type wallSample struct {
+	at   time.Time
+	span int64 // nanoseconds between monotonic reads; -1 for observation time
+}
+
+func captureWallSample(e sensorbpfSensorEvent) wallSample {
 	return eventWallTime(e.KtimeNs, time.Now, func() (int64, error) {
 		var monotonic unix.Timespec
 		err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &monotonic)
 		return monotonic.Nano(), err
-	}).UTC().Format(time.RFC3339Nano)
+	})
 }
 
-func eventWallTime(ktime uint64, wallNow func() time.Time, monoNow func() (int64, error)) time.Time {
+func (s wallSample) timestamp() string { return s.at.UTC().Format(time.RFC3339Nano) }
+
+func (s wallSample) writeTo(ev map[string]any) {
+	ev["timestamp"] = s.timestamp()
+	switch {
+	case s.span < 0:
+		ev["timestamp_source"] = "userspace_observation"
+	case s.span > clockSampleTarget:
+		ev["timestamp_source"] = "kernel_monotonic_wide_sample"
+		ev["clock_sample_span_ns"] = s.span
+	}
+}
+
+func eventWallTime(ktime uint64, wallNow func() time.Time, monoNow func() (int64, error)) wallSample {
 	if ktime == 0 {
-		return wallNow()
+		return wallSample{wallNow(), -1}
 	}
 	// Bracket the wall-clock read so scheduling between the two clocks cannot
 	// silently become a per-event offset. A slow sample is retried; the narrowest
@@ -86,14 +107,14 @@ func eventWallTime(ktime uint64, wallNow func() time.Time, monoNow func() (int64
 		if best.IsZero() || span < width {
 			best, width = wall.Add(time.Duration(int64(ktime)-(before+span/2))), span
 		}
-		if span <= int64(100*time.Microsecond) {
+		if span <= clockSampleTarget {
 			break
 		}
 	}
 	if best.IsZero() {
-		return wallNow()
+		return wallSample{wallNow(), -1}
 	}
-	return best
+	return wallSample{best, width}
 }
 
 func processInstance(pid uint32, start uint64) string {

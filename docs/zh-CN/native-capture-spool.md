@@ -98,6 +98,12 @@ agentprov sensor stream --workspace-read-run run-42 \
 cgroup 整体归入当前运行。两个架构都保留内核采集时间，不用用户态排空队列的时间替代。
 缺少这些字段的旧事件继续沿用原关联行为。
 
+原生事件的 `monotonic_ns` 是本次内核启动后的观测时间。为显示日历时间，采集器在读取系统
+时间的前后各读一次单调时钟。两次读数相差超过 1 微秒时重新采样，最多采五次。如果所有
+有效样本都偏宽，事件的 `timestamp_source` 为 `kernel_monotonic_wide_sample`，并用
+`clock_sample_span_ns` 记录最窄样本的跨度。如果没有有效样本，则用
+`userspace_observation` 标明这里只保留了用户态观测时间。采样跨度与系统调用耗时分别记录。
+
 fork 记录读取子进程自己的 cgroup，而不是父进程当前的 cgroup。
 `clone3(CLONE_INTO_CGROUP)` 可让子进程出生时就位于另一个 cgroup。
 后续迁移改变观测到的 cgroup ID，不改变进程的启动 ID/PID/出生时间身份或既有 run 绑定。
