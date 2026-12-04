@@ -50,6 +50,16 @@ is independent. Exclusions apply to this additional stream. The default limits
 per sensor invocation are 16,384 records and 16 MiB of JSONL data, plus the
 accounting record. Split invocations have separate budgets.
 
+For a long job with a busy startup, add `--workspace-read-spread-over 2m` to leave
+capacity for later opens. A quarter of the record and byte allowances is available
+at the first eligible open. The rest becomes available evenly over the duration;
+unused capacity carries forward. The two hard limits stay the same. Use the
+default (zero) to keep early records in arrival order. Spreading trades some early
+records for later coverage; it does not buffer skipped records. Its final v2
+coverage receipt adds `spread_budget_excluded` and `budget_spread_ms`. Kernel
+buffer loss and hard-limit exclusions still have their own counters. Readers that
+only accept v1 receipts should leave this option off until upgraded.
+
 On graceful shutdown, query `workspace_read_coverage` for policy exclusions,
 ring loss, unresolved objects, failed opens, and pending operations. A failed
 open without a verified object contributes to a counter for the entire cgroup,

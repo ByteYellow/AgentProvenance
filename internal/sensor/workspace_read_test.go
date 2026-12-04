@@ -27,6 +27,36 @@ func TestWorkspaceReadWorkloadMountOption(t *testing.T) {
 	}
 }
 
+func TestWorkspaceBudgetSpreadFlag(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"0", true}, {"2m", true}, {"1s", true}, {"24h", true},
+		{"999ms", false}, {"1000.1ms", false}, {"25h", false}, {"-1s", false},
+	} {
+		var w WorkspaceReadOptions
+		f := flag.NewFlagSet("capture", flag.ContinueOnError)
+		f.SetOutput(io.Discard)
+		w.RegisterFlags(f)
+		err := f.Parse([]string{"--workspace-read-run", "a", "--workspace-read-root", "/work", "--workspace-read-cgroup", "/cg/a", "--workspace-read-spread-over", tc.value})
+		if ok := err == nil && w.Validate() == nil; ok != tc.valid {
+			t.Errorf("spread %q: valid=%v, want %v", tc.value, ok, tc.valid)
+		}
+	}
+}
+
+func TestWorkspaceAllowance(t *testing.T) {
+	for _, tc := range []struct{ cap, elapsedMS, horizonMS, want uint64 }{
+		{16, 0, 0, 16}, {16, 0, 1000, 4}, {16, 500, 1000, 10}, {16, 1000, 1000, 16},
+		{16, 2001, 1000, 16}, {1, 0, 1000, 1}, {3, 0, 1000, 1}, {256 << 20, 43200000, 86400000, 160 << 20},
+	} {
+		if got := workspaceAllowance(tc.cap, tc.elapsedMS, tc.horizonMS); got != tc.want {
+			t.Errorf("%+v: got %d", tc, got)
+		}
+	}
+}
+
 func TestWorkspaceReadScopeAndLimits(t *testing.T) {
 	var off WorkspaceReadOptions
 	if off.enabled() || off.Validate() != nil {

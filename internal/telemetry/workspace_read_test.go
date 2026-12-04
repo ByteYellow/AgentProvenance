@@ -106,6 +106,48 @@ func TestWorkspaceScopePersistsAfterPendingBindingsExpire(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSpreadCoverageIsVersionedAndScoped(t *testing.T) {
+	base := map[string]any{"source": "agentprov_ebpf", "event_type": "workspace_read_coverage",
+		"schema_version": "agentprov.workspace_open_coverage/v2", "workspace_capture_run_id": "run-spread",
+		"workspace_root_inode": "41", "workspace_mount_id": 7, "cgroup_id": "17",
+		"spread_budget_excluded": 5, "budget_spread_ms": 2000, "private_debug_path": "/never-export"}
+	for _, key := range workspaceCoverageCounters {
+		base[key] = 0
+	}
+	mapped := func(row map[string]any) (IngestEvent, error) {
+		b, _ := json.Marshal(row)
+		var decoded map[string]any
+		if err := json.Unmarshal(b, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		e, _, err := mapJSONLEvent(JSONLIngestOptions{Format: "native", RunID: "run-spread", ToolCallID: "not-an-owner"}, decoded, 1)
+		return e, err
+	}
+	ev, err := mapped(base)
+	if err != nil || ev.ToolCallID != "" || !strings.Contains(ev.Payload, `"spread_budget_excluded":5`) ||
+		strings.Contains(ev.Payload, "never-export") {
+		t.Fatalf("spread receipt: %+v %v", ev, err)
+	}
+	db, _ := nativeTestStore(t)
+	id, err := IngestFiltered(db, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run, method, call, payload string
+	if err := db.QueryRow("SELECT run_id,correlation_method,COALESCE(tool_call_id,''),payload FROM events WHERE id=?", id).Scan(&run, &method, &call, &payload); err != nil ||
+		run != "run-spread" || method != WorkspaceScopeMethod || call != "" || !strings.Contains(payload, `"budget_spread_ms":2000`) {
+		t.Fatalf("stored spread coverage: %v %s %s %s", err, run, method, call)
+	}
+	for _, bad := range []map[string]any{{"budget_spread_ms": 0}, {"spread_budget_excluded": nil}, {"budget_spread_ms": 86400001},
+		{"spread_budget_excluded": -1}, {"schema_version": "agentprov.workspace_open_coverage/v1"}} {
+		row := maps.Clone(base)
+		maps.Copy(row, bad)
+		if _, err := mapped(row); err == nil {
+			t.Fatalf("accepted invalid spread metadata: %v", bad)
+		}
+	}
+}
+
 func TestWorkspaceOpenSchemaRejectsUnsupportedClaims(t *testing.T) {
 	unrelated := map[string]any{"source": "agentprov_ebpf", "event_type": "execve", "command": "true",
 		"workspace_capture": "unrelated", "workspace_capture_run_id": "run-scope"}

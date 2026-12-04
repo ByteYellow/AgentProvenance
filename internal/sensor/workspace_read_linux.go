@@ -32,6 +32,7 @@ type workspaceReadCapture struct {
 	objects                                                  *ebpf.Collection
 	links                                                    []link.Link
 	kept, bytes, privacy, eventBudget, byteBudget, malformed uint64
+	spreadStartNS, spreadExcluded                            uint64
 }
 
 func pinWorkspaceDir(name string) (*os.File, unix.Statx_t, error) {
@@ -105,7 +106,7 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 	}
 	s.capability = WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: w.RunID, CgroupID: strconv.FormatUint(cs.Ino, 10),
 		RootInode: strconv.FormatUint(rs.Ino, 10), MountID: uint32(rs.Mnt_id), DisplayRoot: w.DisplayRoot,
-		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64}
+		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64, BudgetSpreadMS: w.SpreadOver.Milliseconds()}
 	if w.RootPID != 0 {
 		s.capability.RootSource = "workload_mount"
 	}
@@ -232,6 +233,20 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		s.byteBudget++
 		return nil
 	}
+	if ms := uint64(s.capability.BudgetSpreadMS); ms != 0 {
+		if s.spreadStartNS == 0 {
+			s.spreadStartNS = e.KtimeNs
+		}
+		var elapsed uint64
+		if e.KtimeNs > s.spreadStartNS {
+			elapsed = (e.KtimeNs - s.spreadStartNS) / uint64(time.Millisecond)
+		}
+		if s.kept+1 > workspaceAllowance(uint64(s.config.MaxEvents), elapsed, ms) ||
+			s.bytes+size > workspaceAllowance(uint64(s.config.MaxBytes), elapsed, ms) {
+			s.spreadExcluded++
+			return nil
+		}
+	}
 	s.kept++
 	s.bytes += size
 	return encoded
@@ -264,6 +279,10 @@ func (s *workspaceReadCapture) coverage() (map[string]any, error) {
 		"workspace_mount_id": s.capability.MountID, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
 		"records_emitted": s.kept, "data_bytes": s.bytes, "privacy_excluded": s.privacy, "event_budget_excluded": s.eventBudget,
 		"byte_budget_excluded": s.byteBudget, "invalid_record": s.malformed, "unfinished_at_shutdown": unfinished}
+	if s.capability.BudgetSpreadMS != 0 {
+		m["schema_version"] = WorkspaceSpreadCoverageSchema
+		m["budget_spread_ms"], m["spread_budget_excluded"] = s.capability.BudgetSpreadMS, s.spreadExcluded
+	}
 	if host := sensorHostID(); host != "" {
 		m["host_id"] = host
 	}

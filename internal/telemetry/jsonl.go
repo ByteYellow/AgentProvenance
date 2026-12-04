@@ -549,6 +549,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		fields := make(map[string]any)
 		copyWorkspaceFields(fields, raw, workspaceCoverageKeys)
 		copyWorkspaceFields(fields, raw, workspaceCoverageCounters)
+		copyWorkspaceFields(fields, raw, workspaceSpreadKeys)
 		event.Payload = mustJSON(fields)
 		event.WorkspaceCaptureRun = stringField(fields, "workspace_capture_run_id")
 		return event, true, ValidateRawPayload(event.EventType, event.Payload)

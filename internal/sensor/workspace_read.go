@@ -6,17 +6,20 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 const WorkspaceOpenSchema = "agentprov.workspace_open/v1"
 const WorkspaceOpenCoverageSchema = "agentprov.workspace_open_coverage/v1"
+const WorkspaceSpreadCoverageSchema = "agentprov.workspace_open_coverage/v2"
 
 type WorkspaceReadOptions struct {
 	RunID, Cgroup, Root, DisplayRoot string
 	RootPID                          int
 	Exclude                          []string
 	MaxEvents, MaxBytes              int
+	SpreadOver                       time.Duration
 }
 
 // Both the standalone sensor and the durable supervisor accept the same scope.
@@ -40,6 +43,14 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 	flags.Func("workspace-read-exclude", "omit a resolved workspace-relative file or subtree (repeatable)", func(v string) error { w.Exclude = append(w.Exclude, v); return nil })
 	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "workspace data records per capture (0 selects 16384)")
 	flags.IntVar(&w.MaxBytes, "workspace-read-max-bytes", 0, "workspace JSONL data bytes per capture (0 selects 16 MiB)")
+	flags.Func("workspace-read-spread-over", "spread the existing workspace record and byte budgets over this duration (0: first come, first served)", func(v string) error {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return err
+		}
+		w.SpreadOver = d
+		return nil
+	})
 }
 
 type WorkspaceReadCapability struct {
@@ -53,6 +64,7 @@ type WorkspaceReadCapability struct {
 	MaxEvents            int    `json:"max_events,omitempty"`
 	MaxBytes             int    `json:"max_bytes,omitempty"`
 	KernelCandidateLimit uint64 `json:"kernel_candidate_limit,omitempty"`
+	BudgetSpreadMS       int64  `json:"budget_spread_ms,omitempty"`
 }
 
 var workspaceRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -60,7 +72,7 @@ var workspaceRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func ValidWorkspaceRunID(id string) bool { return workspaceRunID.MatchString(id) }
 
 func (w WorkspaceReadOptions) enabled() bool {
-	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || w.RootPID != 0 || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0
+	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || w.RootPID != 0 || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0 || w.SpreadOver != 0
 }
 
 func (w WorkspaceReadOptions) Validate() error {
@@ -79,6 +91,9 @@ func (w WorkspaceReadOptions) Validate() error {
 	if w.MaxEvents < 0 || w.MaxEvents > 1000000 || w.MaxBytes < 0 || w.MaxBytes > 256<<20 {
 		return errors.New("workspace read limits exceed the supported range")
 	}
+	if w.SpreadOver != 0 && (w.SpreadOver < time.Second || w.SpreadOver > 24*time.Hour || w.SpreadOver%time.Millisecond != 0) {
+		return errors.New("workspace budget spread must be zero or a whole number of milliseconds from one second to 24 hours")
+	}
 	if len(w.Exclude) > 64 {
 		return errors.New("at most 64 workspace exclusion paths are allowed")
 	}
@@ -88,6 +103,17 @@ func (w WorkspaceReadOptions) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Open a quarter of the budget immediately. Unused capacity carries forward;
+// late delivery never advances the allowance beyond the captured kernel time.
+func workspaceAllowance(limit, elapsedMS, horizonMS uint64) uint64 {
+	if horizonMS == 0 || elapsedMS >= horizonMS {
+		return limit
+	}
+	first := (limit + 3) / 4
+	// MaxBytes <= 256 MiB and the validated horizon is at most 86,400,000 ms.
+	return first + (limit-first)*elapsedMS/horizonMS
 }
 
 func workspaceText(s string) bool {

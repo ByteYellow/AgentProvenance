@@ -20,6 +20,7 @@ var workspaceFileKeys = []string{"workspace_capture", "workspace_capture_run_id"
 	"workspace_mount_id", "workspace_file_inode", "workspace_relative_path", "workspace_object_type", "path_observation"}
 var workspaceCoverageKeys = []string{"schema_version", "workspace_capture_run_id", "workspace_root_inode", "workspace_mount_id",
 	"cgroup_id", "host_id", "boot_id"}
+var workspaceSpreadKeys = []string{"budget_spread_ms", "spread_budget_excluded"}
 var workspaceCoverageCounters = []string{"scoped_read_entries", "outside_workspace", "object_not_verified", "failed_without_verified_object",
 	"context_loss", "kernel_candidates", "kernel_budget_excluded", "ring_loss", "fd_result_mismatch", "submitted",
 	"unfinished_at_task_exit", "scope_changed", "unfinished_at_shutdown", "records_emitted", "data_bytes", "privacy_excluded", "event_budget_excluded", "byte_budget_excluded", "invalid_record"}
@@ -91,12 +92,21 @@ func validateWorkspaceCoverage(body map[string]any) error {
 	if err := validateWorkspaceIdentity(body); err != nil {
 		return err
 	}
-	if body["schema_version"] != sensor.WorkspaceOpenCoverageSchema || !positiveDecimal(body["cgroup_id"]) {
+	schema, _ := body["schema_version"].(string)
+	spread := schema == sensor.WorkspaceSpreadCoverageSchema
+	if (!spread && schema != sensor.WorkspaceOpenCoverageSchema) || !positiveDecimal(body["cgroup_id"]) {
 		return fmt.Errorf("workspace read coverage requires its schema and pinned cgroup ID")
 	}
 	for k := range body {
-		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) {
+		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) && !(spread && slices.Contains(workspaceSpreadKeys, k)) {
 			return fmt.Errorf("unexpected workspace read coverage field %q", k)
+		}
+	}
+	if spread {
+		ms, okMS := numberField(body, "budget_spread_ms")
+		n, okCount := numberField(body, "spread_budget_excluded")
+		if !okMS || ms != math.Trunc(ms) || ms < 1000 || ms > 86400000 || !okCount || n != math.Trunc(n) || n < 0 || n > 1<<53-1 {
+			return fmt.Errorf("workspace budget spread requires its duration and excluded count")
 		}
 	}
 	for _, k := range workspaceCoverageCounters {
