@@ -354,6 +354,10 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 			if e.command == "" {
 				e.command = strArg(layer, "command", "cmdline")
 				if e.command != "" {
+					if observed, ok := layer["command"].(string); ok && e.typ == "execve" && e.scope.source == "agentprov_ebpf" && strings.TrimSpace(observed) != "" {
+						// Native generation checks compare the captured command with argv byte for byte.
+						e.command = observed
+					}
 					e.truncated, _ = layer["argv_truncated"].(bool)
 				}
 			}

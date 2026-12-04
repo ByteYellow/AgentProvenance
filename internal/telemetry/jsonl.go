@@ -582,6 +582,11 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		command := stringAt(raw, "command")
 		var argv []string
 		if values, ok := raw["argv"].([]any); ok {
+			// The native sensor joins its argument slots verbatim. A capped
+			// argument can end in whitespace; it is part of the observation.
+			if joined, ok := raw["command"].(string); ok && command != "" && len(values) > 0 {
+				command = joined
+			}
 			for _, value := range values {
 				arg, ok := value.(string)
 				if !ok {

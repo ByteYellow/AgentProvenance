@@ -42,6 +42,20 @@ func TestNativeShellDisplayFallbackIsNotObservedArgv(t *testing.T) {
 	}
 }
 
+func TestNativeExecRetainsTheObservedCommandBytes(t *testing.T) {
+	for _, suffix := range []string{" ", "\t", "\n"} {
+		arg := strings.Repeat("x", 30) + suffix
+		joined := "/bin/bash -lc " + arg
+		e, ok, err := mapNative(map[string]any{"event_type": "execve", "source": "agentprov_ebpf", "pid": 101,
+			"path": "/bin/bash", "argv": []any{"/bin/bash", "-lc", arg}, "command": joined, "argv_truncated": true})
+		var data map[string]any
+		if err != nil || !ok || json.Unmarshal([]byte(e.Payload), &data) != nil ||
+			data["command"] != joined || data["argv_truncated"] != true {
+			t.Errorf("changed captured command with suffix %q: %q", suffix, data["command"])
+		}
+	}
+}
+
 func TestIngestJSONLMapsSubstrateEvents(t *testing.T) {
 	root := t.TempDir()
 	paths, err := store.Init(filepath.Join(root, ".agentprov"))

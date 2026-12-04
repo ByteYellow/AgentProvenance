@@ -59,6 +59,8 @@ For new receipts, `shell_launch_basis` explains how the shell was identified. `k
 
 An imported exec event may display the executable path as its command when the sensor did not capture any arguments. New native imports label this display value `exec_arguments_source: image_display_fallback`. A historical one-argument record without the label is left as recorded.
 
+When a captured shell argument ends at the sensor's byte limit, even the last space belongs to the evidence. The reader compares the stored text with the actual argument slots without trimming them. A supported launch can identify the shell and its call while the command body remains truncated; consult `argv_truncated` before quoting the command.
+
 The default ceiling is four dedicated workers over the lifetime of one connection. Extra starts, resumed sessions and non-execution requests use the original shared server. Missing captures, conflicting dispatch, terminal reuse, input while the process is running or an unsealed receipt log leave the affected ownership unresolved. Read-only monitoring and cleanup after confirmed exit preserve the launch. Store the closed receipt file with the evidence: its checksum detects incomplete transfers and is not a trust signature. This query is local; normal recording remains unchanged without the adapter.
 
 ### Follow a recorded file open

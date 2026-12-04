@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/byteyellow/agentprovenance/internal/codexexec"
 )
 
 const generationBoot = "01234567-89ab-cdef-0123-456789abcdef"
@@ -81,6 +83,40 @@ func generationEdges(t *testing.T, db *sql.DB) map[string]string {
 		t.Fatal(err)
 	}
 	return got
+}
+
+func TestNativeObservedShellPrefixKeepsTrailingWhitespace(t *testing.T) {
+	arg := strings.Repeat("x", 30) + " "
+	joined := "/bin/bash -lc " + arg
+	for _, tc := range []struct {
+		name, observed string
+		want           bool
+	}{
+		{"matching truncated capture", joined, true},
+		{"different terminal byte", strings.TrimSuffix(joined, " ") + "\t", false},
+		{"different inner argument", strings.Replace(joined, "-lc", "-ic", 1), false},
+		{"joined evidence already trimmed", strings.TrimSpace(joined), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := openTestStore(t)
+			putGenerationFixture(t, db, generationFixture{id: "root", kind: "execve", sec: 1, tick: 510, program: "shell",
+				fields: map[string]any{"argv": []string{"/bin/bash", "-lc", arg}, "command": tc.observed, "argv_truncated": true}})
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			records, err := readCorrelationEvents(tx, "run", &CorrelationReport{})
+			if err != nil || len(records) != 1 {
+				t.Fatalf("read capture: %v, %d rows", err, len(records))
+			}
+			rec := codexexec.Receipt{Schema: codexexec.Schema, Shell: &codexexec.ShellLaunch{Program: "/bin/bash", Mode: "-lc"}}
+			e := &records[0]
+			if e.image == nil || e.image.complete || e.command != tc.observed || (executorShellBasis(e, rec, true) == "kernel_arguments") != tc.want {
+				t.Fatalf("capture=%q, read=%q, basis=%q, want shell evidence=%t", tc.observed, e.command, executorShellBasis(e, rec, true), tc.want)
+			}
+		})
+	}
 }
 
 func TestNativeGenerationRetainsOneShotOwnerAcrossExec(t *testing.T) {
