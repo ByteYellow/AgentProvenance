@@ -198,3 +198,63 @@ func TestWorkspaceOpenFlagsMatchTheClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceMissingLookupIsAFailedResultNotAFile(t *testing.T) {
+	raw := workspaceFileFixture()
+	delete(raw, "workspace_object_type")
+	delete(raw, "workspace_file_inode")
+	maps.Copy(raw, map[string]any{"event_type": "syscall_result", "operation": "file_open", "observation_stage": "result",
+		"workspace_capture": "agentprov.workspace_missing_lookup/v1", "workspace_parent_inode": "33", "path_observation": "failed_final_lookup_verified_parent",
+		"syscall_outcome": "failure", "syscall_result": float64(-2), "errno": float64(2), "open_flags": "0"})
+	opts := JSONLIngestOptions{Format: "native", WorkspaceReadRunID: "run-scope"}
+	ev, ok, err := mapJSONLEvent(opts, raw, 1)
+	if err != nil || !ok || ev.EventType != "syscall_result" || ev.WorkspaceCaptureRun != "run-scope" || !strings.Contains(ev.Payload, "workspace_parent_inode") {
+		t.Fatalf("missing failed lookup scope: %+v %v", ev, err)
+	}
+	db, _ := nativeTestStore(t)
+	id, err := IngestFiltered(db, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run, method, payload string
+	if err = db.QueryRow("SELECT run_id,correlation_method,payload FROM events WHERE id=? AND COALESCE(tool_call_id,'')=''", id).Scan(&run, &method, &payload); err != nil ||
+		run != "run-scope" || method != WorkspaceScopeMethod || strings.Contains(payload, "workspace_file_inode") {
+		t.Fatalf("stored failure: %v %s %s %s", err, run, method, payload)
+	}
+	if err = ValidateWorkspaceScope(EventRecord{EventType: ev.EventType, Source: ev.Source, CgroupID: ev.CgroupID, RunID: run, CorrelationMethod: method, CorrelationConfidence: 1, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []map[string]any{{"syscall_result": float64(0)}, {"errno": float64(13)}, {"event_type": "file_open"}, {"operation": "network_connect"},
+		{"workspace_file_inode": "44"}, {"workspace_object_type": "regular_file"}, {"workspace_parent_inode": "0"}, {"observation_stage": "attempt"},
+		{"workspace_relative_path": "."}, {"workspace_relative_path": "../outside"}, {"open_flags": "1"}, {"open_flags": nil}} {
+		bad := maps.Clone(raw)
+		maps.Copy(bad, change)
+		if _, _, err := mapJSONLEvent(opts, bad, 1); err == nil {
+			t.Errorf("accepted false claim: %v", change)
+		}
+	}
+}
+
+func TestWorkspaceMissingCoverageUsesSeparateBudget(t *testing.T) {
+	base := map[string]any{"schema_version": "agentprov.workspace_open_coverage/v3", "workspace_capture_run_id": "run", "workspace_root_inode": "7", "workspace_mount_id": float64(3), "cgroup_id": "9"}
+	for _, keys := range [][]string{workspaceCoverageCounters, workspaceMissingCounters} {
+		for _, key := range keys {
+			base[key] = float64(0)
+		}
+	}
+	maps.Copy(base, map[string]any{"missing_lookup_max_events": float64(8), "missing_lookup_max_bytes": float64(8192), "missing_lookup_submitted": float64(2), "missing_lookup_records": float64(2), "missing_lookup_bytes": float64(3070)})
+	if err := validateWorkspaceCoverage(base); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []map[string]any{{"missing_lookup_bytes": float64(8193)}, {"missing_lookup_records": float64(3)}, {"missing_lookup_submitted": nil}, {"missing_lookup_max_bytes": float64(0)}, {"schema_version": "agentprov.workspace_open_coverage/v2"}, {"spread_budget_excluded": float64(0)}} {
+		row := maps.Clone(base)
+		maps.Copy(row, change)
+		if err := validateWorkspaceCoverage(row); err == nil {
+			t.Errorf("accepted invalid accounting: %v", change)
+		}
+	}
+	base["budget_spread_ms"], base["spread_budget_excluded"] = float64(1000), float64(3)
+	if err := validateWorkspaceCoverage(base); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -57,10 +57,10 @@ AgentProvenance 将应用上下文与运行时遥测关联。两类信息必须�
 |---|---|
 | `execve` | 非空字符串数组 `argv`，或 `command` |
 | `process_exit` / `thread_exit` | 数值型 `exit_code`，或 1 到 64 之间的整数 `exit_signal` |
-| `syscall_result` | `operation` 和数值型 `syscall_result` |
+| `syscall_result` | `operation` 和数值型 `syscall_result`。工作区内的 `agentprov.workspace_missing_lookup/v1` 要求有 `ENOENT`、经核实的父目录 inode 和查找的最后一个名称。 |
 | `access_control` | 审计 schema 版本、`mechanism`（`apparmor` 或 `seccomp`）、`audit_id` 和 `decision` |
 | `access_control_state` | `agentprovenance.access_control_state/v1`、观测区间、任务身份及独立的 `apparmor`／`seccomp` 状态 |
-| `workspace_read_coverage` | `agentprov.workspace_open_coverage/v1`、采集 Run、固定的 cgroup、根目录 inode、挂载 ID 及计数。[采集范围与限额](native-capture-spool.md#记录一个工作区的普通文件打开操作)。 |
+| `workspace_read_coverage` | 采集 Run、固定的 cgroup、根目录 inode、挂载 ID 及计数。v2 增加分期预算，v3 增加独立的失败查找预算。[采集范围与限额](native-capture-spool.md#记录一个工作区的普通文件打开操作)。 |
 | `access_control_collection` | `agentprovenance.audit_collection/v1`、采集器标识、来源范围、状态、断点和计数 |
 | `process_observed` | 数值型 `pid` |
 | `file_open` / `file_write` / `secret_path` | 非空且不含 NUL 的 `path` 或 `file`，允许主机绝对路径 |

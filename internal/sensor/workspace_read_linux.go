@@ -26,13 +26,14 @@ var workspaceReadObject []byte
 const eventWorkspaceOpen = 19
 
 type workspaceReadCapture struct {
-	config                                                   WorkspaceReadOptions
-	capability                                               WorkspaceReadCapability
-	root, cg                                                 *os.File
-	objects                                                  *ebpf.Collection
-	links                                                    []link.Link
-	kept, bytes, privacy, eventBudget, byteBudget, malformed uint64
-	spreadStartNS, spreadExcluded                            uint64
+	config                                                           WorkspaceReadOptions
+	capability                                                       WorkspaceReadCapability
+	root, cg                                                         *os.File
+	objects                                                          *ebpf.Collection
+	links                                                            []link.Link
+	kept, bytes, privacy, eventBudget, byteBudget, malformed         uint64
+	spreadStartNS, spreadExcluded                                    uint64
+	missingKept, missingBytes, missingEventBudget, missingByteBudget uint64
 }
 
 func pinWorkspaceDir(name string) (*os.File, unix.Statx_t, error) {
@@ -106,7 +107,7 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 	}
 	s.capability = WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: w.RunID, CgroupID: strconv.FormatUint(cs.Ino, 10),
 		RootInode: strconv.FormatUint(rs.Ino, 10), MountID: uint32(rs.Mnt_id), DisplayRoot: w.DisplayRoot,
-		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64, BudgetSpreadMS: w.SpreadOver.Milliseconds()}
+		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64, BudgetSpreadMS: w.SpreadOver.Milliseconds(), MissingMaxBytes: w.MissingMaxBytes}
 	if w.RootPID != 0 {
 		s.capability.RootSource = "workload_mount"
 	}
@@ -120,7 +121,15 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 	if err = unix.Stat("/proc/thread-self/ns/pid", &namespace); err != nil {
 		return nil, fmt.Errorf("resolve sensor PID namespace: %w", err)
 	}
-	for k, val := range map[string]any{"ws_cgroup": cs.Ino, "ws_mount": uint32(rs.Mnt_id), "ws_inode": rs.Ino, "ws_limit": s.capability.KernelCandidateLimit,
+	var missingLimit uint64
+	if w.MissingMaxBytes != 0 {
+		missingLimit = s.capability.KernelCandidateLimit
+	} else {
+		// Old kernels do not need the optional VFS hook or its BTF type.
+		delete(spec.Programs, "ws_lookup_in")
+		delete(spec.Programs, "ws_lookup_out")
+	}
+	for k, val := range map[string]any{"ws_cgroup": cs.Ino, "ws_mount": uint32(rs.Mnt_id), "ws_inode": rs.Ino, "ws_limit": s.capability.KernelCandidateLimit, "ws_missing_limit": missingLimit,
 		"ws_pidns_dev": uint64(namespace.Dev), "ws_pidns_ino": namespace.Ino, "ws_setup_tid": uint32(unix.Gettid()), "ws_root_fd": uint32(s.root.Fd())} {
 		if err = setSensorVariable(spec, k, val); err != nil {
 			return nil, err
@@ -139,6 +148,15 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 		return nil, fmt.Errorf("attach workspace fd_install: %w", err)
 	}
 	s.links = append(s.links, l)
+	if w.MissingMaxBytes != 0 {
+		for _, name := range []string{"ws_lookup_out", "ws_lookup_in"} {
+			l, err := link.AttachTracing(link.TracingOptions{Program: s.objects.Programs[name]})
+			if err != nil {
+				return nil, fmt.Errorf("attach workspace missing lookup %s: %w", name, err)
+			}
+			s.links = append(s.links, l)
+		}
+	}
 	for _, p := range [][3]string{{"sched", "sched_process_exit", "ws_exit"}, {"syscalls", "sys_exit_openat", "ws_return"}, {"syscalls", "sys_exit_openat2", "ws_return2"}, {"syscalls", "sys_enter_openat", "ws_open"}, {"syscalls", "sys_enter_openat2", "ws_open2"}} {
 		l, err = link.Tracepoint(p[0], p[1], s.objects.Programs[p[2]], nil)
 		if err != nil {
@@ -181,8 +199,9 @@ func (s *workspaceReadCapture) close() {
 }
 
 func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, task procTaskIDs) json.RawMessage {
+	missing := e.SyscallResult == -int64(unix.ENOENT) && s.config.MissingMaxBytes > 0 && e.RawExitStatus == unix.S_IFDIR
 	if strconv.FormatUint(e.CgroupId, 10) != s.capability.CgroupID || e.ScopeId != s.capability.MountID || e.Conn == 0 ||
-		e.SyscallStartNs == 0 || e.SyscallResult < 0 || e.ThreadStartNs == 0 || e.ProcessStartNs == 0 || e.KtimeNs < e.SyscallStartNs {
+		e.SyscallStartNs == 0 || (e.SyscallResult < 0 && !missing) || e.ThreadStartNs == 0 || e.ProcessStartNs == 0 || e.KtimeNs < e.SyscallStartNs {
 		s.malformed++
 		return nil
 	}
@@ -191,37 +210,53 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		s.malformed++
 		return nil
 	}
-	display := path.Join(s.config.DisplayRoot, rel)
 	raw := cstr(e.Path[:])
 	if raw == "" || !workspaceText(raw) {
 		s.malformed++
 		return nil
 	}
-	// The raw argument is used only to avoid duplicating sensitive-path evidence.
-	// Retain the verified resolved path, never the argument bytes or file bodies.
+	if missing {
+		leaf := path.Base(raw)
+		if leaf == "." || leaf == ".." || leaf == "/" || strings.HasSuffix(raw, "/") || len(path.Join(rel, leaf)) > 512 {
+			s.malformed++
+			return nil
+		}
+		rel = path.Join(rel, leaf)
+	}
+	display := path.Join(s.config.DisplayRoot, rel)
+	// Only retain the verified scope-relative evidence, never the raw argument or file bodies.
 	if s.config.excluded(rel) || sensitiveReadPath(strings.ToLower(display)) || sensitiveReadPath(strings.ToLower(raw)) {
 		s.privacy++
 		return nil
 	}
-	if s.kept >= uint64(s.config.MaxEvents) {
+	if missing && s.missingKept >= uint64(s.config.MaxEvents) {
+		s.missingEventBudget++
+		return nil
+	}
+	if !missing && s.kept >= uint64(s.config.MaxEvents) {
 		s.eventBudget++
 		return nil
 	}
 	m := normalize(e, r, task)
 	addSyscallResult(m, e)
-	m["event_type"], m["observation_stage"], m["mode"] = "file_open", "attempt_and_result", "read"
-	m["path"], m["workspace_relative_path"], m["workspace_capture"] = display, rel, WorkspaceOpenSchema
-	m["path_observation"], m["workspace_capture_run_id"] = "installed_file_verified_ancestry", s.capability.RunID
-	m["workspace_root_inode"], m["workspace_mount_id"], m["workspace_file_inode"] = s.capability.RootInode, e.ScopeId, strconv.FormatUint(e.Conn, 10)
+	m["mode"], m["path"], m["workspace_relative_path"], m["workspace_capture_run_id"] = "read", display, rel, s.capability.RunID
+	m["workspace_root_inode"], m["workspace_mount_id"] = s.capability.RootInode, e.ScopeId
 	m["open_flags"], m["dirfd"] = strconv.FormatUint(e.OpFlags, 10), e.Dirfd
-	switch e.RawExitStatus {
-	case unix.S_IFDIR:
-		m["workspace_object_type"] = "directory"
-	case unix.S_IFREG:
-		m["workspace_object_type"] = "regular_file"
-	default:
-		s.malformed++
-		return nil
+	if missing {
+		m["event_type"], m["workspace_capture"] = "syscall_result", WorkspaceMissingSchema
+		m["workspace_parent_inode"], m["path_observation"] = strconv.FormatUint(e.Conn, 10), "failed_final_lookup_verified_parent"
+	} else {
+		m["event_type"], m["observation_stage"], m["workspace_capture"] = "file_open", "attempt_and_result", WorkspaceOpenSchema
+		m["workspace_file_inode"], m["path_observation"] = strconv.FormatUint(e.Conn, 10), "installed_file_verified_ancestry"
+		switch e.RawExitStatus {
+		case unix.S_IFDIR:
+			m["workspace_object_type"] = "directory"
+		case unix.S_IFREG:
+			m["workspace_object_type"] = "regular_file"
+		default:
+			s.malformed++
+			return nil
+		}
 	}
 	encoded, err := json.Marshal(m)
 	if err != nil {
@@ -229,6 +264,15 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		return nil
 	}
 	size := uint64(len(encoded) + 1)
+	if missing {
+		if s.missingBytes+size > uint64(s.config.MissingMaxBytes) {
+			s.missingByteBudget++
+			return nil
+		}
+		s.missingKept++
+		s.missingBytes += size
+		return encoded
+	}
 	if s.bytes+size > uint64(s.config.MaxBytes) {
 		s.byteBudget++
 		return nil
@@ -282,6 +326,13 @@ func (s *workspaceReadCapture) coverage() (map[string]any, error) {
 	if s.capability.BudgetSpreadMS != 0 {
 		m["schema_version"] = WorkspaceSpreadCoverageSchema
 		m["budget_spread_ms"], m["spread_budget_excluded"] = s.capability.BudgetSpreadMS, s.spreadExcluded
+	}
+	if s.config.MissingMaxBytes != 0 {
+		m["schema_version"] = WorkspaceMissingCoverageSchema
+		m["missing_lookup_records"], m["missing_lookup_bytes"] = s.missingKept, s.missingBytes
+		m["missing_lookup_max_bytes"], m["missing_lookup_max_events"] = s.config.MissingMaxBytes, s.config.MaxEvents
+		m["missing_lookup_event_budget_excluded"], m["missing_lookup_byte_budget_excluded"] = s.missingEventBudget, s.missingByteBudget
+		names = append(names, "missing_lookup_candidates", "missing_lookup_kernel_budget_excluded", "missing_lookup_ring_loss", "missing_lookup_submitted")
 	}
 	if host := sensorHostID(); host != "" {
 		m["host_id"] = host

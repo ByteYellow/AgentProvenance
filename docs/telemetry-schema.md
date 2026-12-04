@@ -95,12 +95,12 @@ The current MVP validates these minimum event-specific fields:
 | --- | --- |
 | `execve` | `argv` as a non-empty string array, or `command` |
 | `process_exit` / `thread_exit` | numeric `exit_code`, or an integer `exit_signal` from 1 to 64 |
-| `syscall_result` | `operation` and numeric `syscall_result` |
+| `syscall_result` | `operation` and numeric `syscall_result`. A scoped `agentprov.workspace_missing_lookup/v1` requires `ENOENT`, a verified parent inode and the requested final name. |
 | `access_control` | audit schema version, `mechanism` (`apparmor` or `seccomp`), `audit_id` and `decision` |
 | `access_control_state` | `agentprovenance.access_control_state/v1`, observation interval, task identity and independent `apparmor` / `seccomp` states |
 | `access_control_collection` | `agentprovenance.audit_collection/v1`, reader identity, source-only coverage, status, checkpoint and counters |
 | `process_observed` | numeric `pid` |
-| `workspace_read_coverage` | `agentprov.workspace_open_coverage/v1`, capture Run, pinned cgroup, root inode, mount ID and counters. [Collection scope and limits](native-capture-spool.md#record-ordinary-opens-in-one-workspace). |
+| `workspace_read_coverage` | Capture Run, pinned cgroup, root inode, mount ID and counters. v2 adds the time-spread budget; v3 adds the independent failed-lookup budget. [Collection scope and limits](native-capture-spool.md#record-ordinary-opens-in-one-workspace). |
 | `file_open` / `file_write` / `secret_path` | nonempty `path` or `file` without NUL; absolute host paths are accepted |
 | `network_connect` / `metadata_ip` / `private_cidr` | `dst`, `dst_ip`, or `host` |
 | `abnormal_process_tree` | numeric `pid` or `command` |

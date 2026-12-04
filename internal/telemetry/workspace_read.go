@@ -17,10 +17,13 @@ const workspaceAccountingSource = "agentprov_workspace_accounting"
 const WorkspaceScopeMethod = "workspace_capture_scope"
 
 var workspaceFileKeys = []string{"workspace_capture", "workspace_capture_run_id", "workspace_root_inode",
-	"workspace_mount_id", "workspace_file_inode", "workspace_relative_path", "workspace_object_type", "path_observation"}
+	"workspace_mount_id", "workspace_file_inode", "workspace_parent_inode", "workspace_relative_path", "workspace_object_type", "path_observation"}
 var workspaceCoverageKeys = []string{"schema_version", "workspace_capture_run_id", "workspace_root_inode", "workspace_mount_id",
 	"cgroup_id", "host_id", "boot_id"}
 var workspaceSpreadKeys = []string{"budget_spread_ms", "spread_budget_excluded"}
+var workspaceMissingCounters = []string{"missing_lookup_records", "missing_lookup_bytes", "missing_lookup_max_bytes", "missing_lookup_max_events",
+	"missing_lookup_event_budget_excluded", "missing_lookup_byte_budget_excluded", "missing_lookup_candidates",
+	"missing_lookup_kernel_budget_excluded", "missing_lookup_ring_loss", "missing_lookup_submitted"}
 var workspaceCoverageCounters = []string{"scoped_read_entries", "outside_workspace", "object_not_verified", "failed_without_verified_object",
 	"context_loss", "kernel_candidates", "kernel_budget_excluded", "ring_loss", "fd_result_mismatch", "submitted",
 	"unfinished_at_task_exit", "scope_changed", "unfinished_at_shutdown", "records_emitted", "data_bytes", "privacy_excluded", "event_budget_excluded", "byte_budget_excluded", "invalid_record"}
@@ -59,7 +62,8 @@ func validateWorkspaceOpen(eventType string, body map[string]any) error {
 	if err := validateWorkspaceIdentity(body); err != nil {
 		return err
 	}
-	if v, present := body["open_flags"]; present {
+	missing := body["workspace_capture"] == sensor.WorkspaceMissingSchema
+	if v, present := body["open_flags"]; present || missing {
 		// These are Linux syscall flags even when verifying a bundle on macOS.
 		const incompatible = 0o3 | 0o100 | 0o1000 | 0o10000000 // access mode, O_CREAT, O_TRUNC, O_PATH
 		text, _ := v.(string)
@@ -72,10 +76,19 @@ func validateWorkspaceOpen(eventType string, body map[string]any) error {
 		}
 	}
 	fd, ok := numberField(body, "syscall_result")
-	if (eventType != "file_open" && eventType != "secret_path") || body["workspace_capture"] != sensor.WorkspaceOpenSchema ||
+	if missing {
+		errno, number := numberField(body, "errno")
+		_, file := body["workspace_file_inode"]
+		_, typ := body["workspace_object_type"]
+		if eventType != "syscall_result" || body["operation"] != "file_open" || body["mode"] != "read" ||
+			body["path_observation"] != "failed_final_lookup_verified_parent" || body["observation_stage"] != "result" ||
+			body["syscall_outcome"] != "failure" || !ok || fd != -2 || !number || errno != 2 || file || typ || !positiveDecimal(body["workspace_parent_inode"]) {
+			return fmt.Errorf("workspace missing lookup requires ENOENT at a verified parent, without an opened file")
+		}
+	} else if (eventType != "file_open" && eventType != "secret_path") || body["workspace_capture"] != sensor.WorkspaceOpenSchema ||
 		body["path_observation"] != "installed_file_verified_ancestry" || body["mode"] != "read" ||
 		body["syscall_outcome"] != "success" || !ok || fd < 0 || fd > math.MaxInt32 || fd != math.Trunc(fd) ||
-		!positiveDecimal(body["workspace_file_inode"]) || (body["workspace_object_type"] != "regular_file" && body["workspace_object_type"] != "directory") {
+		body["workspace_parent_inode"] != nil || !positiveDecimal(body["workspace_file_inode"]) || (body["workspace_object_type"] != "regular_file" && body["workspace_object_type"] != "directory") {
 		return fmt.Errorf("workspace open requires a verified installed file and successful read-only open")
 	}
 	rel, _ := body["workspace_relative_path"].(string)
@@ -93,12 +106,14 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		return err
 	}
 	schema, _ := body["schema_version"].(string)
-	spread := schema == sensor.WorkspaceSpreadCoverageSchema
-	if (!spread && schema != sensor.WorkspaceOpenCoverageSchema) || !positiveDecimal(body["cgroup_id"]) {
+	missing := schema == sensor.WorkspaceMissingCoverageSchema
+	_, hasSpread := body["budget_spread_ms"]
+	spread := schema == sensor.WorkspaceSpreadCoverageSchema || missing && hasSpread
+	if (!missing && !spread && schema != sensor.WorkspaceOpenCoverageSchema) || !positiveDecimal(body["cgroup_id"]) {
 		return fmt.Errorf("workspace read coverage requires its schema and pinned cgroup ID")
 	}
 	for k := range body {
-		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) && !(spread && slices.Contains(workspaceSpreadKeys, k)) {
+		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) && !(spread && slices.Contains(workspaceSpreadKeys, k)) && !(missing && slices.Contains(workspaceMissingCounters, k)) {
 			return fmt.Errorf("unexpected workspace read coverage field %q", k)
 		}
 	}
@@ -113,6 +128,22 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		v, ok := numberField(body, k)
 		if !ok || v < 0 || v > 1<<53-1 || v != math.Trunc(v) {
 			return fmt.Errorf("workspace read coverage field %q must be a nonnegative integer", k)
+		}
+	}
+	if missing {
+		for _, k := range workspaceMissingCounters {
+			v, ok := numberField(body, k)
+			if !ok || v != math.Trunc(v) || v < 0 || v > 1<<53-1 {
+				return fmt.Errorf("invalid workspace missing lookup counter %q", k)
+			}
+		}
+		bytes, _ := numberField(body, "missing_lookup_bytes")
+		maxBytes, _ := numberField(body, "missing_lookup_max_bytes")
+		n, _ := numberField(body, "missing_lookup_records")
+		maxN, _ := numberField(body, "missing_lookup_max_events")
+		submitted, _ := numberField(body, "missing_lookup_submitted")
+		if maxBytes < 1 || maxBytes > 16<<20 || bytes > maxBytes || maxN < 1 || maxN > 1000000 || n > maxN || n > submitted {
+			return fmt.Errorf("invalid workspace missing lookup budget accounting")
 		}
 	}
 	return nil
@@ -146,7 +177,7 @@ func ValidateWorkspaceScope(e EventRecord) error {
 			return fmt.Errorf("unexpected workspace scope field %q", k)
 		}
 	}
-	if body["workspace_capture"] != sensor.WorkspaceOpenSchema {
+	if body["workspace_capture"] != sensor.WorkspaceOpenSchema && body["workspace_capture"] != sensor.WorkspaceMissingSchema {
 		return fmt.Errorf("workspace file schema is missing")
 	}
 	return validateRawBody(e.EventType, body)

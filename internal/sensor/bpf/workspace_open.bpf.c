@@ -6,20 +6,23 @@
 #include "../sensor_wire.h"
 
 char LICENSE[] SEC("license") = "GPL";
-const volatile __u64 ws_cgroup, ws_inode, ws_limit;
+const volatile __u64 ws_cgroup, ws_inode, ws_limit, ws_missing_limit;
 const volatile __u32 ws_mount;
 const volatile __u64 ws_pidns_dev, ws_pidns_ino;
 const volatile __u32 ws_setup_tid, ws_root_fd;
 #define DEPTH 32
 #define NAMEBUF 512
 enum { STARTED, OUTSIDE, UNVERIFIED, FAILED_UNRESOLVED, CONTEXT_LOSS,
-       CANDIDATES, KERNEL_BUDGET, RING_LOSS, AMBIGUOUS, SENT, TASK_EXIT, MOVED_SCOPE, STAT_COUNT };
+       CANDIDATES, KERNEL_BUDGET, RING_LOSS, AMBIGUOUS, SENT, TASK_EXIT, MOVED_SCOPE,
+       MISS_CANDIDATES, MISS_BUDGET, MISS_RING_LOSS, MISS_SENT, STAT_COUNT };
 enum { UNSEEN, VERIFIED, EXCLUDED, UNKNOWN };
 struct enter_ctx { __u64 header; __s32 nr; __u32 pad; __u64 args[6]; };
 struct call {
     __u64 birth, start, flags, resolve, object, user_name;
     __s32 nr, dirfd, installed_fd;
     __u32 visits, status, used, depth, mode;
+    __u64 lookup_nd, lookup_dir, lookup_mnt;
+    __u32 lookup_seq, missing;
     // The verifier bounds the helper's offset and length independently.
     // Only the first NAMEBUF bytes are valid or ever exported.
     char raw[256], names[NAMEBUF+255];
@@ -97,7 +100,12 @@ static __always_inline int begin(struct enter_ctx *ctx, int two) {
     inc(STARTED);
     __u32 k=CANDIDATES;
     __u64 *spent=bpf_map_lookup_elem(&ws_stats,&k);
-    if (!spent || *spent>=ws_limit) { inc(KERNEL_BUDGET); return 0; }
+    if (!spent || *spent>=ws_limit) {
+        if (!ws_missing_limit) { inc(KERNEL_BUDGET); return 0; }
+        __u32 mk=MISS_CANDIDATES;
+        __u64 *miss=bpf_map_lookup_elem(&ws_stats,&mk);
+        if (!miss || *miss>=ws_missing_limit) { inc(KERNEL_BUDGET); return 0; }
+    }
     if (bpf_map_update_elem(&ws_pending,&id,&empty_call,BPF_NOEXIST)) { inc(CONTEXT_LOSS); return 0; }
     struct call *c=bpf_map_lookup_elem(&ws_pending,&id);
     if (!c) return 0;
@@ -114,14 +122,13 @@ SEC("tp/syscalls/sys_enter_openat2") int ws_open2(struct enter_ctx *ctx) { retur
 
 // Confirm the actual mount and the pinned workspace inode. Snapshot every
 // dentry's rename sequence and verify the chain again after reading its names.
-static __noinline int capture_path(struct call *c,struct file *file) {
+static __noinline int capture_path(struct call *c,struct vfsmount *v,struct dentry *d) {
     __u32 zero=0, pos=0, depth=0;
     struct root_ref *root=bpf_map_lookup_elem(&ws_root,&zero);
     if (!root || !root->dentry || !root->mount) return UNKNOWN;
-    struct vfsmount *v=BPF_CORE_READ(file,f_path.mnt);
     if (!v) return UNKNOWN;
     if ((__u64)v!=root->mount) return EXCLUDED;
-    struct dentry *limit=BPF_CORE_READ(v,mnt_root), *d=BPF_CORE_READ(file,f_path.dentry);
+    struct dentry *limit=BPF_CORE_READ(v,mnt_root);
     struct walk *w=bpf_map_lookup_elem(&ws_walk,&zero);
     if (!w || !limit || !d) return UNKNOWN;
     int found=0;
@@ -168,7 +175,8 @@ SEC("fentry/fd_install") int ws_install(__u64 *ctx) {
     if (!c->birth || c->birth!=BPF_CORE_READ(t,start_time)) return 0;
     if (++c->visits!=1) { c->status=UNKNOWN; return 0; }
     c->installed_fd=(__s32)ctx[0];
-    c->status=capture_path(c,(struct file *)ctx[1]);
+    struct file *f=(struct file *)ctx[1];
+    c->status=capture_path(c,BPF_CORE_READ(f,f_path.mnt),BPF_CORE_READ(f,f_path.dentry));
     if (c->status!=VERIFIED) return 0;
     // Both programs observed this very syscall on the same live task. Keep
     // the ordinary sensor's operation ID when that path was instrumented.
@@ -181,6 +189,51 @@ SEC("fentry/fd_install") int ws_install(__u64 *ctx) {
     }
     return 0;
 }
+
+// Pin the identity of the final lookup, not the user's lexical path. The
+// kernel may restart a lookup or follow a symlink; a later lookup supersedes
+// an earlier sample. Nested/internal filenames cannot identify this syscall.
+SEC("fentry/open_last_lookups") int ws_lookup_in(__u64 *ctx) {
+    __u64 id=bpf_get_current_pid_tgid();
+    if (bpf_get_current_cgroup_id()!=ws_cgroup) return left_scope(id);
+    struct call *c=bpf_map_lookup_elem(&ws_pending,&id);
+    if (!c) return 0;
+    c->missing=0; c->lookup_nd=0;
+    struct nameidata *nd=(void *)ctx[0];
+    if (!nd || BPF_CORE_READ(nd,last_type)!=0 || BPF_CORE_READ(nd,dfd)!=c->dirfd ||
+        (__u64)BPF_CORE_READ(nd,name,uptr)!=c->user_name) return 0;
+    struct dentry *d=BPF_CORE_READ(nd,path.dentry);
+    __u32 seq;
+    if (!d || bpf_core_read(&seq,sizeof(seq),&d->d_seq.seqcount.sequence) || (seq&1)) return 0;
+    c->lookup_dir=(__u64)d; c->lookup_mnt=(__u64)BPF_CORE_READ(nd,path.mnt);
+    c->lookup_seq=seq; c->lookup_nd=(__u64)nd;
+    return 0;
+}
+SEC("fexit/open_last_lookups") int ws_lookup_out(__u64 *ctx) {
+    __u64 id=bpf_get_current_pid_tgid();
+    if (bpf_get_current_cgroup_id()!=ws_cgroup) return left_scope(id);
+    if ((__s64)ctx[3]!=-2) return 0;
+    struct call *c=bpf_map_lookup_elem(&ws_pending,&id);
+    struct nameidata *nd=(void *)ctx[0];
+    if (!c || !nd || c->lookup_nd!=(__u64)nd || c->visits) return 0;
+    struct dentry *d=BPF_CORE_READ(nd,path.dentry);
+    struct vfsmount *m=BPF_CORE_READ(nd,path.mnt);
+    __u32 seq;
+    if (!d || (__u64)d!=c->lookup_dir || (__u64)m!=c->lookup_mnt ||
+        bpf_core_read(&seq,sizeof(seq),&d->d_seq.seqcount.sequence) || seq!=c->lookup_seq) return 0;
+    struct qstr leaf={};
+    if (bpf_core_read(&leaf,sizeof(leaf),&nd->last) || !leaf.name || !leaf.len || leaf.len>255) return 0;
+    const char *original=BPF_CORE_READ(nd,name,name);
+    long n=bpf_probe_read_kernel_str(c->raw,sizeof(c->raw),original);
+    // Only the original final component: a symlink expansion's buffer is not
+    // the syscall's filename. Require an exact, untruncated kernel string.
+    if (n<=1 || n>=sizeof(c->raw) || leaf.len>=n ||
+        (__u64)leaf.name!=(__u64)original+n-1-leaf.len) return 0;
+    if (capture_path(c,m,d)!=VERIFIED || c->mode!=0040000) return 0;
+    if (bpf_core_read(&seq,sizeof(seq),&d->d_seq.seqcount.sequence) || seq!=c->lookup_seq) return 0;
+    c->missing=1;
+    return 0;
+}
 static __always_inline int finish(struct trace_event_raw_sys_exit *ctx) {
     __u64 id=bpf_get_current_pid_tgid();
     if (bpf_get_current_cgroup_id()!=ws_cgroup) return left_scope(id);
@@ -188,14 +241,19 @@ static __always_inline int finish(struct trace_event_raw_sys_exit *ctx) {
     if (!c) return 0;
     struct task_struct *t=(void *)bpf_get_current_task();
     if (!c->birth || c->birth!=BPF_CORE_READ(t,start_time) || c->nr!=(__s32)ctx->id) inc(CONTEXT_LOSS);
-    else if (ctx->ret<0) inc(FAILED_UNRESOLVED);
-    else if (c->visits!=1 || c->installed_fd!=ctx->ret) inc(AMBIGUOUS);
-    else if (c->status==EXCLUDED) inc(OUTSIDE);
-    else if (c->status!=VERIFIED) inc(UNVERIFIED);
-    else if (inc(CANDIDATES)>=ws_limit) inc(KERNEL_BUDGET);
     else {
+        int missing=ctx->ret<0;
+        if (missing) {
+            if (!ws_missing_limit || ctx->ret!=-2 || !c->missing || c->visits) { inc(FAILED_UNRESOLVED); goto done; }
+            if (inc(MISS_CANDIDATES)>=ws_missing_limit) { inc(MISS_BUDGET); goto done; }
+        } else {
+            if (c->visits!=1 || c->installed_fd!=ctx->ret) { inc(AMBIGUOUS); goto done; }
+            if (c->status==EXCLUDED) { inc(OUTSIDE); goto done; }
+            if (c->status!=VERIFIED) { inc(UNVERIFIED); goto done; }
+            if (inc(CANDIDATES)>=ws_limit) { inc(KERNEL_BUDGET); goto done; }
+        }
         struct sensor_event *e=bpf_ringbuf_reserve(&events,sizeof(*e),0);
-        if (!e) inc(RING_LOSS);
+        if (!e) inc(missing?MISS_RING_LOSS:RING_LOSS);
         else {
             __builtin_memset(e,0,sizeof(*e));
             e->kind=19; e->pid=id>>32; e->tid=(__u32)id; e->ppid=BPF_CORE_READ(t,real_parent,tgid);
@@ -207,9 +265,10 @@ static __always_inline int finish(struct trace_event_raw_sys_exit *ctx) {
             e->scope_id=ws_mount; e->conn=c->object; e->raw_exit_status=c->mode;
             e->daddr=c->used; e->dport=c->depth;
             __builtin_memcpy(e->args,c->names,NAMEBUF); __builtin_memcpy(e->path,c->raw,sizeof(e->path));
-            bpf_ringbuf_submit(e,0); inc(SENT);
+            bpf_ringbuf_submit(e,0); inc(missing?MISS_SENT:SENT);
         }
     }
+done:
     bpf_map_delete_elem(&ws_pending,&id);
     return 0;
 }

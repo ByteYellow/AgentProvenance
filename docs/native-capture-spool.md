@@ -60,10 +60,24 @@ coverage receipt adds `spread_budget_excluded` and `budget_spread_ms`. Kernel
 buffer loss and hard-limit exclusions still have their own counters. Readers that
 only accept v1 receipts should leave this option off until upgraded.
 
-On graceful shutdown, query `workspace_read_coverage` for policy exclusions,
-ring loss, unresolved objects, failed opens, and pending operations. A failed
-open without a verified object contributes to a counter for the entire cgroup,
-not to a per-file finding. After an abrupt stop the final counters are unknown.
+To investigate missing files, add `--workspace-read-missing-max-bytes 1048576`
+for a **separate 1 MiB budget**. The default is off; the maximum is 16 MiB.
+A `syscall_result` with `workspace_capture=agentprov.workspace_missing_lookup/v1`
+means that Linux resolved the parent directory inside the pinned workspace,
+looked up the original final name, and the read-only open returned `ENOENT`.
+It records the requested path, parent inode and error. There is no opened file,
+file inode or file content. An unresolved intermediate directory, expansion of a
+final symlink, unverified name, or out-of-scope parent does not qualify. Privacy
+exclusions apply. A kernel without the required VFS tracing hook reports an
+error when this option is requested; successful-open capture works independently.
+
+On graceful shutdown, query `workspace_read_coverage` for exclusions, ring loss,
+unresolved operations and pending work. With missing-file capture enabled, the
+v3 receipt reports its separate bytes, record count, limits and drops under
+`missing_lookup_*`. The event limit for this extra stream equals the configured
+successful-open event limit; its rows do not consume the successful-open byte or
+event allowance. Both use the same kernel ring. Other failed opens produce only
+a cgroup-level count. An abrupt stop leaves final counters unknown.
 
 ### Queue limits
 

@@ -71,6 +71,7 @@ func TestWorkspaceReadScopeAndLimits(t *testing.T) {
 		func(w *WorkspaceReadOptions) { w.Root = "/" }, func(w *WorkspaceReadOptions) { w.Root = "/work/../tmp" },
 		func(w *WorkspaceReadOptions) { w.DisplayRoot = "/work\nunsafe" }, func(w *WorkspaceReadOptions) { w.Exclude = []string{"../private"} },
 		func(w *WorkspaceReadOptions) { w.MaxBytes = 257 << 20 }, func(w *WorkspaceReadOptions) { w.MaxEvents = -1 },
+		func(w *WorkspaceReadOptions) { w.MissingMaxBytes = -1 }, func(w *WorkspaceReadOptions) { w.MissingMaxBytes = (16 << 20) + 1 },
 	} {
 		w := base
 		change(&w)

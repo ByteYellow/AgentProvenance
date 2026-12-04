@@ -3304,6 +3304,7 @@
   "workspace data records per capture (0 selects 16384)": "本次采集最多保留的工作区操作数，0 表示 16384",
   "workspace JSONL data bytes per capture (0 selects 16 MiB)": "本次采集最多保留的工作区 JSONL 操作记录字节数，0 表示 16 MiB",
   "spread the existing workspace record and byte budgets over this duration (0: first come, first served)": "在指定时长内分期开立现有工作区记录与字节额度；0 表示按到达顺序保留",
+  "additional JSONL budget for verified final-component ENOENT results (0: off; maximum 16 MiB)": "为已核实父目录的文件名查找失败（ENOENT）设置独立的 JSONL 字节额度；0 为关闭，上限 16 MiB",
   "workspace budget spread must be zero or a whole number of milliseconds from one second to 24 hours": "预算分期时长应为 0，或 1 秒至 24 小时之间的整数毫秒",
   "workspace reads require a run ID, an absolute cgroup directory and an absolute workspace directory": "请同时指定运行 ID、cgroup 目录绝对路径和工作区绝对路径",
   "workspace exclusions must be clean relative paths": "排除项应填写工作区内的规范相对路径",

@@ -13,12 +13,15 @@ import (
 const WorkspaceOpenSchema = "agentprov.workspace_open/v1"
 const WorkspaceOpenCoverageSchema = "agentprov.workspace_open_coverage/v1"
 const WorkspaceSpreadCoverageSchema = "agentprov.workspace_open_coverage/v2"
+const WorkspaceMissingSchema = "agentprov.workspace_missing_lookup/v1"
+const WorkspaceMissingCoverageSchema = "agentprov.workspace_open_coverage/v3"
 
 type WorkspaceReadOptions struct {
 	RunID, Cgroup, Root, DisplayRoot string
 	RootPID                          int
 	Exclude                          []string
 	MaxEvents, MaxBytes              int
+	MissingMaxBytes                  int
 	SpreadOver                       time.Duration
 }
 
@@ -43,6 +46,7 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 	flags.Func("workspace-read-exclude", "omit a resolved workspace-relative file or subtree (repeatable)", func(v string) error { w.Exclude = append(w.Exclude, v); return nil })
 	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "workspace data records per capture (0 selects 16384)")
 	flags.IntVar(&w.MaxBytes, "workspace-read-max-bytes", 0, "workspace JSONL data bytes per capture (0 selects 16 MiB)")
+	flags.IntVar(&w.MissingMaxBytes, "workspace-read-missing-max-bytes", 0, "additional JSONL budget for verified final-component ENOENT results (0: off; maximum 16 MiB)")
 	flags.Func("workspace-read-spread-over", "spread the existing workspace record and byte budgets over this duration (0: first come, first served)", func(v string) error {
 		d, err := time.ParseDuration(v)
 		if err != nil {
@@ -65,6 +69,7 @@ type WorkspaceReadCapability struct {
 	MaxBytes             int    `json:"max_bytes,omitempty"`
 	KernelCandidateLimit uint64 `json:"kernel_candidate_limit,omitempty"`
 	BudgetSpreadMS       int64  `json:"budget_spread_ms,omitempty"`
+	MissingMaxBytes      int    `json:"missing_lookup_max_bytes,omitempty"`
 }
 
 var workspaceRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -72,7 +77,7 @@ var workspaceRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func ValidWorkspaceRunID(id string) bool { return workspaceRunID.MatchString(id) }
 
 func (w WorkspaceReadOptions) enabled() bool {
-	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || w.RootPID != 0 || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0 || w.SpreadOver != 0
+	return w.RunID != "" || w.Cgroup != "" || w.Root != "" || w.DisplayRoot != "" || w.RootPID != 0 || len(w.Exclude) > 0 || w.MaxEvents != 0 || w.MaxBytes != 0 || w.SpreadOver != 0 || w.MissingMaxBytes != 0
 }
 
 func (w WorkspaceReadOptions) Validate() error {
@@ -90,6 +95,9 @@ func (w WorkspaceReadOptions) Validate() error {
 	}
 	if w.MaxEvents < 0 || w.MaxEvents > 1000000 || w.MaxBytes < 0 || w.MaxBytes > 256<<20 {
 		return errors.New("workspace read limits exceed the supported range")
+	}
+	if w.MissingMaxBytes < 0 || w.MissingMaxBytes > 16<<20 {
+		return errors.New("workspace missing lookup byte limit must be between zero and 16 MiB")
 	}
 	if w.SpreadOver != 0 && (w.SpreadOver < time.Second || w.SpreadOver > 24*time.Hour || w.SpreadOver%time.Millisecond != 0) {
 		return errors.New("workspace budget spread must be zero or a whole number of milliseconds from one second to 24 hours")

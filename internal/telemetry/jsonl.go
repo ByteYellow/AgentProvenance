@@ -550,6 +550,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		copyWorkspaceFields(fields, raw, workspaceCoverageKeys)
 		copyWorkspaceFields(fields, raw, workspaceCoverageCounters)
 		copyWorkspaceFields(fields, raw, workspaceSpreadKeys)
+		copyWorkspaceFields(fields, raw, workspaceMissingCounters)
 		event.Payload = mustJSON(fields)
 		event.WorkspaceCaptureRun = stringField(fields, "workspace_capture_run_id")
 		return event, true, ValidateRawPayload(event.EventType, event.Payload)
@@ -674,6 +675,9 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 			if value, ok := raw[key]; ok {
 				payload[key] = value
 			}
+		}
+		if _, present := raw["workspace_capture"]; present {
+			copyWorkspaceFields(payload, raw, workspaceFileKeys)
 		}
 		event.Payload = mustJSON(payload)
 	case "process_exit", "exit", "thread_exit":
