@@ -636,6 +636,14 @@ or application process ID disables bare-PID fallback. Container/cgroup matches
 retain the common run, session and attempt; tool-call and application-process
 IDs require more specific evidence.
 
+A launch in a shared cgroup or container describes that process. An unrelated
+native lifetime (or a different PID for an attempt-bound launch) retains the
+candidate IDs without joining its run. An observed child can inherit an explicit
+control-plane call through its active parent lifetime, unless a separate launch
+conflicts. Workload registrations such as a dedicated record cgroup and a
+Kubernetes mapping still cover the workload. Queries without a process and
+older producers without both a lifetime and an attempt keep scope-only lookup.
+
 Overlapping bindings are evaluated together. Conflicting candidates retain only
 their common execution scope; conflicting runs remain unresolved. The saved
 correlation envelope and `telemetry correlations` report include `scope_only`,

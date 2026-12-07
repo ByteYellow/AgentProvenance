@@ -333,15 +333,12 @@ func Resolve(db Queryer, raw RawIdentity) (Match, bool, error) {
 	}
 	if raw.CgroupID != "" {
 		match, ok, err := resolveByCgroup(db, raw, at)
-		if err != nil || ok || match.Ambiguous {
+		if err != nil || ok || match.Ambiguous || match.CandidateCount != 0 {
 			return match, ok, err
 		}
 	}
 	if raw.ContainerID != "" {
-		match, ok, err := resolveByContainer(db, raw, at)
-		if err != nil || ok || match.Ambiguous {
-			return match, ok, err
-		}
+		return resolveByContainer(db, raw, at)
 	}
 	return Match{}, false, nil
 }
@@ -352,7 +349,11 @@ func resolveByProcess(db Queryer, raw RawIdentity, at string) (Match, bool, erro
 		source = "run_id+" + source
 	}
 	expr, args := bindingScopePredicate(raw, false)
-	return resolveWindow(db, raw.RunID, "process_id", source, "process_id = ?"+expr, 1, at, false, append([]any{raw.ProcessID}, args...)...)
+	if raw.ProcessInstanceID != "" && raw.PID > 0 {
+		expr += " AND (pid = 0 OR pid = ?)"
+		args = append(args, raw.PID)
+	}
+	return resolveWindow(db, raw, "process_id", source, "process_id = ?"+expr, 1, at, false, append([]any{raw.ProcessID}, args...)...)
 }
 
 // MaxOpenBindingAge bounds how long a binding left open (ended_at = "") is
@@ -385,7 +386,8 @@ const bindingColumns = `id, run_id, session_id, attempt_id, tool_call_id, proces
 // cgroup_id are specific keys, and a long-lived open anchor on them (e.g. an
 // external-telemetry bind with a far-past start meant to match all events for a
 // container) is a legitimate, intentional pattern that must keep resolving.
-func resolveWindow(db Queryer, runID, method, source, matchExpr string, confidence float64, at string, boundOpen bool, matchArgs ...any) (Match, bool, error) {
+func resolveWindow(db Queryer, raw RawIdentity, method, source, matchExpr string, confidence float64, at string, boundOpen bool, matchArgs ...any) (Match, bool, error) {
+	runID := raw.RunID
 	var sb strings.Builder
 	args := make([]any, 0, len(matchArgs)+4)
 	sb.WriteString("SELECT " + bindingColumns + " FROM execution_context_bindings WHERE ")
@@ -441,7 +443,10 @@ func resolveWindow(db Queryer, runID, method, source, matchExpr string, confiden
 		return Match{}, false, nil
 	}
 	match := Match{Binding: best, Method: method + ":" + source, Confidence: confidence}
+	outer := method == "cgroup_time_window" || method == "container_time_window"
+	owned := false
 	for _, item := range candidates {
+		owned = owned || coversWorkload(item, raw)
 		if math.IsNaN(item.Confidence) || math.IsInf(item.Confidence, 0) || item.Confidence < 0 || item.Confidence > 1 {
 			return Match{}, false, fmt.Errorf("binding %s has invalid confidence", item.ID)
 		}
@@ -451,7 +456,7 @@ func resolveWindow(db Queryer, runID, method, source, matchExpr string, confiden
 		if item.RunID != best.RunID || item.SessionID != best.SessionID || item.AttemptID != best.AttemptID || item.ToolCallID != best.ToolCallID || item.ProcessID != best.ProcessID {
 			match.Ambiguous = true
 		}
-		if len(candidates) > 1 {
+		if len(candidates) > 1 || (outer && !owned) {
 			match.CandidateBindingIDs = append(match.CandidateBindingIDs, item.ID)
 		}
 	}
@@ -467,17 +472,35 @@ func resolveWindow(db Queryer, runID, method, source, matchExpr string, confiden
 		// binding is not evidence that an older concurrent call has finished.
 		match.Binding = commonBindingScope(candidates)
 	}
-	match.ScopeOnly = match.Ambiguous || method == "cgroup_time_window" || method == "container_time_window" || (match.ToolCallID == "" && match.ProcessID == "")
+	match.ScopeOnly = match.Ambiguous || outer || (match.ToolCallID == "" && match.ProcessID == "")
 	if match.ScopeOnly {
 		match.ToolCallID, match.ProcessID = "", ""
 		match.PID, match.RootPID = 0, 0
 	}
-	if match.Ambiguous && match.RunID == "" {
+	if (outer && !owned) || (match.Ambiguous && match.RunID == "") {
 		match.Binding = Binding{}
 		match.Confidence = 0
 		return match, false, nil
 	}
 	return match, true, nil
+}
+
+// A launcher reports its outer namespace for disambiguation. That is not
+// ownership of every process in it. Preserve legacy scope-only joins for
+// producers with neither an attempt nor a kernel lifetime.
+func coversWorkload(b Binding, raw RawIdentity) bool {
+	if raw.PID == 0 && raw.TGID == 0 && raw.ProcessInstanceID == "" && raw.ProcessID == "" {
+		// A scope query has no process whose membership is at issue.
+		return true
+	}
+	switch b.BindingSource {
+	case BindingSourceK8sCgroup, "zero_sdk_record", "external_telemetry":
+		return true
+	}
+	if b.PID == 0 && b.RootPID == 0 {
+		return true
+	}
+	return b.AttemptID == "" && raw.ProcessInstanceID == ""
 }
 
 func commonBindingScope(candidates []Binding) Binding {
@@ -537,7 +560,7 @@ func resolveByCgroup(db Queryer, raw RawIdentity, at string) (Match, bool, error
 		source = "run_id+cgroup_id+time"
 	}
 	expr, args := bindingScopePredicate(raw, false)
-	return resolveWindow(db, raw.RunID, "cgroup_time_window", source, "cgroup_id = ?"+expr, 0.98, at, false, append([]any{raw.CgroupID}, args...)...)
+	return resolveWindow(db, raw, "cgroup_time_window", source, "cgroup_id = ?"+expr, 0.98, at, false, append([]any{raw.CgroupID}, args...)...)
 }
 
 func resolveByContainer(db Queryer, raw RawIdentity, at string) (Match, bool, error) {
@@ -546,7 +569,7 @@ func resolveByContainer(db Queryer, raw RawIdentity, at string) (Match, bool, er
 		source = "run_id+container_id+time"
 	}
 	expr, args := bindingScopePredicate(raw, false)
-	return resolveWindow(db, raw.RunID, "container_time_window", source, "container_id = ?"+expr, 0.92, at, false, append([]any{raw.ContainerID}, args...)...)
+	return resolveWindow(db, raw, "container_time_window", source, "container_id = ?"+expr, 0.92, at, false, append([]any{raw.ContainerID}, args...)...)
 }
 
 func resolveByPID(db Queryer, raw RawIdentity, at string) (Match, bool, error) {
@@ -555,7 +578,7 @@ func resolveByPID(db Queryer, raw RawIdentity, at string) (Match, bool, error) {
 		source = "run_id+pid+time"
 	}
 	expr, args := bindingScopePredicate(raw, true)
-	match, ok, err := resolveWindow(db, raw.RunID, "pid_time_window", source, "id NOT LIKE 'bind-native-%' AND (pid = ? OR (pid = 0 AND root_pid = ? AND binding_source != 'zero_sdk_record_descendant'))"+expr, 0.85, at, true, append([]any{raw.PID, raw.PID}, args...)...)
+	match, ok, err := resolveWindow(db, raw, "pid_time_window", source, "id NOT LIKE 'bind-native-%' AND (pid = ? OR (pid = 0 AND root_pid = ? AND binding_source != 'zero_sdk_record_descendant'))"+expr, 0.85, at, true, append([]any{raw.PID, raw.PID}, args...)...)
 	if raw.CgroupID != "" && match.CgroupID == raw.CgroupID {
 		match.Method += "+cgroup_id"
 	}

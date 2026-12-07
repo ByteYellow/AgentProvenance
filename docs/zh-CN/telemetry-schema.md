@@ -446,6 +446,8 @@ agentprov telemetry ingest \
 
 关联器依次检查应用进程 ID、内核进程生命周期 ID、作用域相容的 PID，最后回退到 cgroup／容器作用域。各层均使用事件的采集时间校验绑定窗口；提供了应用进程 ID 或生命周期 ID 时，跳过裸 PID 回退。cgroup／容器匹配保留共同的 Run、Session 和 Attempt，工具调用及应用进程身份通过更精确的证据关联。
 
+在共享 cgroup 或容器中登记一次进程启动，只覆盖该进程。其他原生进程，或与该次尝试不符的 PID，只保留候选绑定 ID，不归入该 Run。有内核父子身份记录的子进程可继承有效父进程的控制面调用，另有派单冲突时除外。专属的 `record` cgroup 和 Kubernetes 工作负载登记仍覆盖整个范围。纯范围查询及同时缺少生命周期和尝试标识的旧版输入保留原有范围查询语义。
+
 时间重叠的绑定一起参与判断。有冲突时只保留共同的执行作用域；Run 也冲突时保持未归属。事件保存的关联信息和 `telemetry correlations` 报告按需包含 `scope_only`、`ambiguous`、`candidate_count`，以及最多 32 个按 ID 排序的 `candidate_binding_ids`。即使诊断列表被缩短，全部有效候选仍参与判断。报告状态区分 `scope_only`（仅作用域）、`ambiguous`（有歧义）、`resolved`（已关联）、`provided`（直接提供）和 `unresolved`（未关联）。
 
 关联结果随事件保存，后续修改绑定不会在打开报告时替换当时的结果。已有事件和签名 Bundle 保留原来的关联信息。

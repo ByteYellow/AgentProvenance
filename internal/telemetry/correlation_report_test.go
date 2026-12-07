@@ -7,6 +7,30 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
 
+func TestSharedLaunchDoesNotAdmitExternalProcess(t *testing.T) {
+	db, _ := nativeTestStore(t)
+	if _, err := correlation.RecordBinding(db, correlation.Binding{ID: "launch", RunID: "target", SessionID: "s", AttemptID: "a", ProcessID: "p", ToolCallID: "call",
+		PID: 101, CgroupID: "314", BindingSource: "control_plane", StartedAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, payload := range []string{`{"dst":"127.0.0.1","host_id":"lab","process_instance_id":"00000000-0000-4000-8000-000000000001:303:100"}`, `{"dst":"127.0.0.1"}`} {
+		id, err := IngestFiltered(db, IngestEvent{Source: "agentprov_ebpf", EventType: "network_connect", PID: 303, TGID: 303, CgroupID: "314",
+			Timestamp: "2026-01-01T00:00:02Z", Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := BuildCorrelationReport(db, CorrelationReportOptions{EventID: id})
+		if err != nil || len(report.Items) != 1 {
+			t.Fatalf("event %s: %+v %v", id, report, err)
+		}
+		got := report.Items[0]
+		if got.ResolvedContext.RunID != "" || got.ResolvedContext.AttemptID != "" || got.ResolvedContext.ToolCallID != "" ||
+			got.Match.Confidence != 0 || !reflect.DeepEqual(got.Match.CandidateBindingIDs, []string{"launch"}) {
+			t.Fatalf("expected rejected candidate without execution attribution: %+v", got)
+		}
+	}
+}
+
 func TestIngestOverlappingBindingsPreservesAmbiguity(t *testing.T) {
 	for _, sameRun := range []bool{true, false} {
 		db, _ := nativeTestStore(t)
