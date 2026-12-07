@@ -2,14 +2,46 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
+	"strings"
 	"time"
+
+	"github.com/byteyellow/agentprovenance/internal/codexexec"
 )
 
 const maxReceiptPacket = 64 << 10
+
+// Reserve space before creating a worker. A late invalidation must never push
+// the already observed launches or the closing digest out of the host packet.
+type receiptBudget struct {
+	bytes, records int
+}
+
+func newReceiptBudget(base observation) receiptBudget {
+	base.State = "connection_closed"
+	base.Records = codexexec.MaxRecords
+	base.RecordsHash = strings.Repeat("0", 64)
+	footer, _ := json.Marshal(base)
+	return receiptBudget{maxReceiptPacket - len(footer) - 1, codexexec.MaxRecords}
+}
+
+func (b *receiptBudget) reserve(r observation) bool {
+	r.PID, r.Ticks = math.MaxInt, math.MaxUint64
+	r.State = "execution_modified" // longest of the start and invalidation states
+	body, err := json.Marshal(r)
+	need := 2 * (len(body) + 1)
+	if err != nil || b.bytes < need || b.records < 2 {
+		return false
+	}
+	b.bytes -= need
+	b.records -= 2
+	return true
+}
 
 type receiptBuffer struct {
 	data bytes.Buffer

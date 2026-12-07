@@ -5,9 +5,38 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+func TestSealedConnectionAdmitsSequentialLaunchesWithinReaderBudget(t *testing.T) {
+	base := Receipt{Schema: Schema, Boot: "boot", PIDNamespace: "pid:[123]", Binary: strings.Repeat("a", 64), Connection: "AAAAAAAAAAAAAAAAAAAAAA"}
+	var starts bytes.Buffer
+	for i := 1; i <= 129; i++ {
+		r := base
+		r.Handle = strconv.Itoa(i)
+		r.Terminal = r.Handle
+		r.Marker = r.ExpectedMarker()
+		r.PID, r.Ticks, r.State = 100+i, 42, "start_accepted"
+		if err := json.NewEncoder(&starts).Encode(r); err != nil {
+			t.Fatal(err)
+		}
+		if i != 33 && i != 128 && i != 129 {
+			continue
+		}
+		end := base
+		end.State, end.Records = "connection_closed", i
+		end.RecordsHash = fmt.Sprintf("%x", sha256.Sum256(starts.Bytes()))
+		packet := bytes.NewBuffer(bytes.Clone(starts.Bytes()))
+		if err := json.NewEncoder(packet).Encode(end); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SealedConnection(packet.Bytes(), base.Boot, base.PIDNamespace, base.Binary); (err == nil) != (i <= 128) {
+			t.Errorf("%d records: %v", i, err)
+		}
+	}
+}
 
 func TestHostReceiptRequiresCanonicalSealedScope(t *testing.T) {
 	r := Receipt{Schema: Schema, Boot: "boot", PIDNamespace: "pid:[123]", Binary: strings.Repeat("a", 64), Connection: "AAAAAAAAAAAAAAAAAAAAAA"}

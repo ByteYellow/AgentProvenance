@@ -8,14 +8,41 @@ import (
 func TestCleanupOnlyAfterConfirmedNativeExit(t *testing.T) {
 	w := &worker{receipt: observation{Handle: "21"}}
 	for _, input := range []string{`{"method":"process/exited","params":{"processId":"22","seq":5,"exitCode":0}}`, `{"method":"process/exited","params":{"processId":"21","seq":5}}`, `{"method":"process/exited","id":2,"params":{"processId":"21","seq":3,"exitCode":0}}`} {
-		if observedExit(w, []byte(input)) {
+		if exit, closed := terminalNotice(w, []byte(input)); exit != 0 || closed != 0 {
 			t.Fatal("unconfirmed exit")
 		}
 	}
-	done := observedExit(w, []byte(`{"method":"process/exited","params":{"processId":"21","seq":4,"exitCode":0}}`))
+	exit, closed := terminalNotice(w, []byte(`{"method":"process/exited","params":{"processId":"21","seq":4,"exitCode":0}}`))
+	done := exit == 4 && closed == 0
 	if !done || invalidation("process/terminate", false, done) != "" || invalidation("process/write", false, false) != "execution_modified" ||
 		invalidation("process/start", true, done) != "handle_reused" || invalidation("process/read", false, false) != "" {
 		t.Fatal("lost execution boundary")
+	}
+}
+
+func TestClosedSlotsPreserveLateReadsAndSharedRoutes(t *testing.T) {
+	r := routes{workers: map[string]*worker{}, limit: 1, ready: true}
+	send := func(method, h string) *worker {
+		w, _, _ := r.pick(method, h, json.RawMessage("1"), func(string, json.RawMessage) (*worker, error) {
+			return &worker{receipt: observation{Handle: h}}, nil
+		})
+		return w
+	}
+	first := send("process/start", "10")
+	first.exited.Store(true)
+	if send("process/start", "11") != nil {
+		t.Fatal("exit with pending output prematurely released the slot")
+	}
+	if a, b := terminalNotice(first, []byte(`{"method":"process/closed","params":{"processId":"11","seq":3}}`)); a != 0 || b != 0 {
+		t.Fatal("other handle closed the slot")
+	}
+	first.finished.Store(true)
+	if send("process/start", "11") != nil {
+		t.Fatal("a previously shared handle switched owners")
+	}
+	next := send("process/start", "12")
+	if next == nil || next == first || send("process/read", "10") != first || send("process/read", "12") != next {
+		t.Fatal("a late read lost its original owner")
 	}
 }
 

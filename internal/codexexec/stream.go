@@ -10,6 +10,9 @@ import (
 	"regexp"
 )
 
+// MaxRecords is the portable reader's limit, independent of live worker slots.
+const MaxRecords = 128
+
 var pidNamespace = regexp.MustCompile(`^pid:\[[1-9][0-9]{0,19}\]$`)
 
 // CheckCanonicalStream refuses fields that the observer never emits. In
@@ -76,7 +79,7 @@ func SealedConnection(data []byte, boot, namespace, binary string) (string, erro
 			return nil
 		}
 		terminal, valid := LogicalHandle(r.Handle)
-		if !valid || r.Terminal != terminal || r.PID <= 0 || r.Ticks == 0 || r.Marker == "" || r.Marker != r.ExpectedMarker() || n >= 32 {
+		if !valid || r.Terminal != terminal || r.PID <= 0 || r.Ticks == 0 || r.Marker == "" || r.Marker != r.ExpectedMarker() || n >= MaxRecords {
 			return errors.New("invalid native execution identity")
 		}
 		n++

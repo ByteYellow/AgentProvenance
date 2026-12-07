@@ -161,7 +161,7 @@ func (view *codexRunRead) read(tx *sql.Tx, reg CodexExecutorRegistration, input 
 			closed = true
 			continue
 		}
-		if len(receipts) >= 128 || r.Handle == "" || r.PID <= 0 || r.Ticks == 0 || r.PIDNamespace == "" {
+		if len(receipts) >= codexexec.MaxRecords || r.Handle == "" || r.PID <= 0 || r.Ticks == 0 || r.PIDNamespace == "" {
 			return report, errors.New("invalid executor start receipt")
 		}
 		t, ok := codexexec.LogicalHandle(r.Handle)
@@ -327,6 +327,9 @@ func matchCodexExecutor(reg CodexExecutorRegistration, origin string, receipts [
 	}
 	for _, r := range receipts {
 		if count[r.Handle] != 1 || r.State != "start_accepted" {
+			if r.State == "execution_modified" {
+				issue("execution_modified")
+			}
 			issue("unconfirmed_or_reused_handle")
 			continue
 		}

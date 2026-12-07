@@ -122,7 +122,7 @@ func registrationReasons(issues []string) []c.Diagnostic {
 			code = c.MissingDispatch
 		case "dedicated_worker_not_unique", "launch_child_not_unique":
 			code = c.MultipleCandidates
-		case "conflicting_process_ownership":
+		case "conflicting_process_ownership", "execution_modified":
 			code = c.LifecycleConflict
 		default:
 			code = c.Degraded

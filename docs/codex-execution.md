@@ -61,7 +61,9 @@ An imported exec event may display the executable path as its command when the s
 
 When a captured shell argument ends at the sensor's byte limit, even the last space belongs to the evidence. The reader compares the stored text with the actual argument slots without trimming them. A supported launch can identify the shell and its call while the command body remains truncated; consult `argv_truncated` before quoting the command.
 
-The default ceiling is four dedicated workers over the lifetime of one connection. Extra starts, resumed sessions and non-execution requests use the original shared server. Missing captures, conflicting dispatch, terminal reuse, input while the process is running or an unsealed receipt log leave the affected ownership unresolved. Read-only monitoring and cleanup after confirmed exit preserve the launch. Store the closed receipt file with the evidence: its checksum detects incomplete transfers and is not a trust signature. This query is local; normal recording remains unchanged without the adapter.
+By default, up to four starts can run concurrently on dedicated workers. A slot becomes available after the matching start reply, exit and output closure. Late reads still reach the original worker, which stays alive until disconnection. For each worker the observer reserves space for the launch and a possible invalidation within the 64 KiB receipt packet and the reader's 128-record limit. Once this space runs out, further starts use the shared server. Excess concurrent starts, resumed sessions and non-execution requests also use that server.
+
+Missing captures, conflicting dispatch, terminal reuse, input during execution or an unsealed receipt log leave ownership unresolved. Read-only checks and cleanup after exit preserve the launch. If termination races with exit, only a matching reply with `running: false` confirms that cleanup did not stop a running process. Keep the closed receipt file with the evidence: its checksum detects incomplete transfers, and the recipient configures trust separately. This lookup is local; recording without the adapter is unchanged.
 
 ### Follow a recorded file open
 

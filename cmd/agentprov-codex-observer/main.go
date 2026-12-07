@@ -58,6 +58,7 @@ func frame(r *bufio.Reader) ([]byte, error) {
 
 type routes struct {
 	workers    map[string]*worker
+	shared     map[string]bool
 	limit      int
 	ready      bool
 	sharedOnly bool
@@ -69,13 +70,36 @@ func (r *routes) pick(method, handle string, id json.RawMessage, spawn func(stri
 		return nil, false, false
 	}
 	if w := r.workers[handle]; w != nil {
+		if method == "process/start" {
+			// The original peer owns any duplicate, even after closure.
+			w.reused = true
+		}
 		return w, false, method == "process/start"
 	}
 	_, valid := logicalHandle(handle)
 	if method == "process/start" && valid && (!r.ready || len(id) == 0) {
 		r.sharedOnly = true
 	}
-	if r.sharedOnly || !r.ready || method != "process/start" || !valid || len(id) == 0 || len(r.workers) >= r.limit {
+	if r.sharedOnly || !r.ready || method != "process/start" || !valid || len(id) == 0 || r.shared[handle] {
+		return nil, false, false
+	}
+	// A closed process frees its execution slot. Retain the original peer for
+	// late output reads; never send an unrelated start to that identity.
+	active := 0
+	for _, w := range r.workers {
+		if w.reused || !w.finished.Load() {
+			active++
+		}
+	}
+	if active >= r.limit {
+		if r.shared == nil {
+			r.shared = make(map[string]bool)
+		}
+		if len(r.shared) < codexexec.MaxRecords {
+			r.shared[handle] = true
+		} else {
+			r.sharedOnly = true
+		}
 		return nil, false, false
 	}
 	w, err := spawn(handle, id)
@@ -94,8 +118,12 @@ type worker struct {
 	out         *bufio.Reader
 	receipt     observation
 	firstID     string
-	invalidated bool // Set only by the input loop, before forwarding a mutating request.
+	reused      bool // input loop only
+	mu          sync.Mutex
+	terminateID string
+	invalidated bool
 	exited      atomic.Bool
+	finished    atomic.Bool
 }
 
 func invalidation(method string, duplicate, exited bool) string {
@@ -108,9 +136,54 @@ func invalidation(method string, duplicate, exited bool) string {
 	return ""
 }
 
-func observedExit(w *worker, line []byte) bool {
-	if w.receipt.Handle == "" || !bytes.Contains(line, []byte(`"process/exited"`)) {
+func (w *worker) before(req envelope, duplicate bool) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.invalidated {
+		return ""
+	}
+	state := invalidation(req.Method, duplicate, w.exited.Load())
+	id := string(req.ID)
+	if w.terminateID != "" && w.terminateID == id {
+		state = "execution_modified" // overlapping IDs cannot prove a no-op
+	} else if state != "" && req.Method == "process/terminate" && w.terminateID == "" &&
+		id != "" && id != "null" && id != w.firstID {
+		w.terminateID = id
+		return ""
+	}
+	if state != "" {
+		w.terminateID = ""
+		w.invalidated = true
+	}
+	return state
+}
+
+// A terminate can race a natural exit. Keep the launch only on the matching
+// stock no-op reply. A later exit notification alone cannot clear the veto.
+func (w *worker) terminationFailed(line []byte) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.terminateID == "" {
 		return false
+	}
+	var reply envelope
+	if line != nil && (json.Unmarshal(line, &reply) != nil || reply.Method != "" || string(reply.ID) != w.terminateID) {
+		return false
+	}
+	w.terminateID = ""
+	var result struct {
+		Running *bool `json:"running"`
+	}
+	if len(reply.Error) == 0 && json.Unmarshal(reply.Result, &result) == nil && result.Running != nil && !*result.Running {
+		return false
+	}
+	w.invalidated = true
+	return true
+}
+
+func terminalNotice(w *worker, line []byte) (exit, closed uint64) {
+	if w.receipt.Handle == "" || (!bytes.Contains(line, []byte(`"process/exited"`)) && !bytes.Contains(line, []byte(`"process/closed"`))) {
+		return 0, 0
 	}
 	var n struct {
 		Method string
@@ -121,8 +194,16 @@ func observedExit(w *worker, line []byte) bool {
 			Seq       *uint64
 		}
 	}
-	return json.Unmarshal(line, &n) == nil && n.Method == "process/exited" && len(n.ID) == 0 &&
-		n.Params.ProcessID == w.receipt.Handle && n.Params.ExitCode != nil && n.Params.Seq != nil
+	if json.Unmarshal(line, &n) != nil || len(n.ID) != 0 || n.Params.ProcessID != w.receipt.Handle || n.Params.Seq == nil {
+		return 0, 0
+	}
+	if n.Method == "process/exited" && n.Params.ExitCode != nil {
+		return *n.Params.Seq, 0
+	}
+	if n.Method == "process/closed" {
+		return 0, *n.Params.Seq
+	}
+	return 0, 0
 }
 
 type observation = codexexec.Receipt
@@ -230,7 +311,12 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 		go func() {
 			defer pumps.Done()
 			first := w.firstID
+			var exitSeq, closedSeq uint64
+			accepted := false
 			defer func() {
+				if w.terminationFailed(nil) {
+					record(w.receipt, "execution_modified")
+				}
 				if first != "" {
 					record(w.receipt, "start_unconfirmed")
 				}
@@ -254,13 +340,25 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 						state := "start_unconfirmed"
 						if len(msg.Error) == 0 && json.Unmarshal(msg.Result, &result) == nil && result.ProcessID == w.receipt.Handle {
 							state = "start_accepted"
+							accepted = true
 						}
 						record(w.receipt, state)
 						first = ""
 					}
 				}
-				if observedExit(w, line) {
+				if w.terminationFailed(line) {
+					record(w.receipt, "execution_modified")
+				}
+				exited, closed := terminalNotice(w, line)
+				if exited != 0 {
+					exitSeq = exited
 					w.exited.Store(true)
+				}
+				if closed != 0 {
+					closedSeq = closed
+				}
+				if accepted && exitSeq != 0 && closedSeq > exitSeq {
+					w.finished.Store(true)
 				}
 				writers.Lock()
 				_, e = output.Write(line)
@@ -274,6 +372,7 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 	}
 	pump(primary)
 	r := routes{workers: map[string]*worker{}, limit: n}
+	budget := newReceiptBudget(base)
 	var init, initialized []byte
 	var initID json.RawMessage
 	firstInit := true
@@ -286,6 +385,11 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 		m := o.ExpectedMarker()
 		if m == "" {
 			return nil, errors.New("invalid native start identity")
+		}
+		o.Marker = m
+		if !budget.reserve(o) {
+			fmt.Fprintln(os.Stderr, "executor receipt budget exhausted; further starts use the shared server")
+			return nil, errors.New("executor receipt budget exhausted")
 		}
 		w, e := start(ctx, binary, m)
 		if e != nil {
@@ -319,7 +423,6 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 			return nil, e
 		}
 		o.PID = w.cmd.Process.Pid
-		o.Marker = m
 		o.Ticks, e = birth(o.PID)
 		if e != nil || o.Ticks == 0 {
 			return nil, errors.New("worker identity unavailable")
@@ -369,10 +472,9 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 					target, _, duplicate = r.pick(msg.Method, par.ProcessID, msg.ID, func(h string, id json.RawMessage) (*worker, error) {
 						return spawn(h, id, msg.Params)
 					})
-					if target != nil && !target.invalidated {
-						if state := invalidation(msg.Method, duplicate, target.exited.Load()); state != "" {
+					if target != nil {
+						if state := target.before(msg, duplicate); state != "" {
 							record(target.receipt, state)
-							target.invalidated = true
 						}
 					}
 				}
@@ -396,7 +498,7 @@ func run() error {
 	pin := flag.String("sha256", "", "required SHA-256 of the installed Codex CLI")
 	dir := flag.String("receipt-dir", "", "existing private operator directory, outside workload access")
 	socket := flag.String("receipt-socket", "", "operator-owned Linux receipt socket (alternative to --receipt-dir)")
-	max := flag.Int("dedicated", 4, "maximum dedicated native workers per stdio connection (1-16)")
+	max := flag.Int("dedicated", 4, "maximum concurrent dedicated starts per stdio connection (1-16)")
 	flag.Parse()
 	if runtime.GOOS != "linux" || !filepath.IsAbs(*bin) || (*dir == "") == (*socket == "") ||
 		(*dir != "" && !filepath.IsAbs(*dir)) || (*socket != "" && !filepath.IsAbs(*socket)) ||
