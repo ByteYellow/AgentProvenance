@@ -109,10 +109,16 @@ ordinary record and byte budgets. Once two workers with the same observed
 parent lifetime scan directories, their family stops adding directory rows
 at half of either budget. Earlier rows remain in place. This accounting
 tracks up to 1,024 parents and is independent of tool attribution.
-In each stream (opens and failed lookups),
-the last eighth is available only to the first 32 retained operations per
-process lifetime. The sensor tracks up to 1,024 lifetimes per stream.
-This protects later tools during scans and may leave some capacity unused.
+
+Each stream (opens and failed lookups) reserves the last eighth of its
+budget for the first 32 retained operations of each process lifetime.
+For successful opens, a parent lifetime first observed in that reserve
+can share its first half with other new families. A family can use up to
+1/32 of the total budget under this rule, including its initial reads.
+The final 1/16 stays exclusive to the first 32 operations. Failed lookups
+keep the entire reserve for those initial operations.
+The sensor tracks up to 1,024 process lifetimes per stream. Sharing can
+leave less room for later arrivals; unused space can still remain.
 Record and byte budget counters include these exclusions. Limits below
 256 records or 256 KiB skip these reservations.
 

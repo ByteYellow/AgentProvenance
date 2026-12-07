@@ -20,7 +20,7 @@ type readReserve struct {
 
 type familyUsage struct {
 	first        readProcess
-	shared       bool
+	shared, late bool
 	count, bytes uint64
 }
 
@@ -44,27 +44,36 @@ func (r *readReserve) admitFamily(key, parent readProcess, directory bool, usedC
 	// Repeated directory walks by sibling workers must not fill the whole
 	// directory allowance before a later job starts. Parentage affects only
 	// admission. It never assigns an event to a tool call.
-	tracked := directory && parent.pid != 0 && parent.pid != key.pid && parent.birth != 0 && parent.birth < key.birth
+	sharedCount, sharedBytes := maxCount*7/8, maxBytes*7/8
+	tracked := parent.pid != 0 && parent.pid != key.pid && parent.birth != 0 && parent.birth < key.birth
 	var group familyUsage
 	if tracked {
 		var found bool
 		group, found = r.families[parent]
 		if !found {
 			tracked = len(r.families) < readReserveMaxProcesses
+			group.late = usedCount >= sharedCount || usedBytes+size > sharedBytes
+		}
+		if directory && group.first.pid == 0 {
 			group.first = key
-		} else if !group.shared && group.first != key {
+		} else if directory && !group.shared && group.first != key {
 			group.shared = true
 			r.families[parent] = group
 		}
+		// Families first seen in the reserve share its first half, at
+		// most a quarter per parent. The last half remains prefix-only.
+		if tracked && group.late && known && group.count < maxCount/32 && group.bytes+size <= maxBytes/32 {
+			sharedCount, sharedBytes = maxCount*15/16, maxBytes*15/16
+		}
 	}
-	sibling := tracked && group.shared
+	sibling := directory && group.shared
 
 	// Charge only directories to the 3/4 ceiling. As with the hard checks,
 	// report just one denial reason, with record count taking precedence.
-	if (directory && r.dirCount >= maxCount*3/4) || (sibling && group.count >= maxCount/2) || (!initial && usedCount >= maxCount*7/8) {
+	if (directory && r.dirCount >= maxCount*3/4) || (sibling && group.count >= maxCount/2) || (!initial && usedCount >= sharedCount) {
 		return true, false
 	}
-	if (directory && r.dirBytes+size > maxBytes*3/4) || (sibling && group.bytes+size > maxBytes/2) || (!initial && usedBytes+size > maxBytes*7/8) {
+	if (directory && r.dirBytes+size > maxBytes*3/4) || (sibling && group.bytes+size > maxBytes/2) || (!initial && usedBytes+size > sharedBytes) {
 		return false, true
 	}
 
@@ -76,8 +85,11 @@ func (r *readReserve) admitFamily(key, parent readProcess, directory bool, usedC
 		if r.families == nil {
 			r.families = make(map[readProcess]familyUsage)
 		}
-		group.count++
-		group.bytes += size
+		// Early families share a directory quota; late ones share all reads.
+		if directory || group.late {
+			group.count++
+			group.bytes += size
+		}
 		r.families[parent] = group
 	}
 	if initial {
