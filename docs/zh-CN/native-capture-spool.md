@@ -41,7 +41,7 @@ agentprov sensor stream --workspace-read-run run-42 \
 
 ### 核对被截断的命令参数
 
-在独占的工作区中，可选用 `--workspace-argv-commitment`。系统调用入口的参数读取失败或被截断时，采集器会在指定 cgroup 内核对程序启动成功后的参数，最多 8 项，含分隔符在内共 256 字节。能读到的入口片段必须一一吻合。补回的参数标注为 `exec_arguments_source=installed_vector`。每项仍最多显示 31 字节。如果显示内容有截断，采集器会保存绑定进程生命周期的 SHA-256 摘要（`installed-v1`）。接收者可以用摘要核对猜测值，命令行含密钥时请保持关闭。
+登记独占工作区后，默认档 `balanced` 自动核对命令参数。其他档位需要显式启用 `--workspace-argv-commitment`。系统调用入口的参数读取失败或被截断时，采集器会在指定 cgroup 内核对程序启动成功后的参数，最多 8 项，含分隔符在内共 256 字节。能读到的入口片段必须一一吻合。补回的参数标注为 `exec_arguments_source=installed_vector`。每项仍最多显示 31 字节。如果显示内容有截断，采集器会保存绑定进程生命周期的 SHA-256 摘要（`installed-v1`）。接收者可以用摘要核对猜测值，命令行含敏感参数时，可用 `--workspace-argv-commitment=false` 关闭额外核验。原有入口采集仍会记录可见前缀。
 
 关联 Claude Bash 调用时，系统核对字面参数、Shell 和客户端的进程生命周期、cgroup 以及其他活跃调用。摘要冲突会阻止前缀匹配。缺少证据、参数需要 Shell 展开或存在竞争调用时，操作可能只归属到运行。推断关系保留规则版本，历史记录仍按原版本解释。
 

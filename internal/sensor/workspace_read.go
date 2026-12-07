@@ -34,6 +34,9 @@ func (w WorkspaceReadOptions) WithDefaults() WorkspaceReadOptions {
 	if w.Profile == "" && w.enabled() {
 		w.Profile = WorkspaceBalanced
 	}
+	if w.Profile == WorkspaceBalanced && w.enabled() && !w.argvConfigured {
+		w.ArgvCommitment = true
+	}
 	if w.Profile == WorkspaceBalanced && w.enabled() && !w.missingConfigured && w.MissingMaxBytes == 0 {
 		w.MissingMaxBytes = 4 << 20
 		w.implicitMissing = true
@@ -76,6 +79,7 @@ func sensitiveReadPath(p string) bool {
 type WorkspaceReadOptions struct {
 	Profile                          string
 	ArgvCommitment                   bool
+	argvConfigured                   bool
 	RunID, Cgroup, Root, DisplayRoot string
 	RootPID                          int
 	Exclude                          []string
@@ -88,14 +92,21 @@ type WorkspaceReadOptions struct {
 
 // Both the standalone sensor and the durable supervisor accept the same scope.
 func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
-	BoolVar(*bool, string, bool, string)
+	BoolFunc(string, string, func(string) error)
 	StringVar(*string, string, string, string)
 	IntVar(*int, string, int, string)
 	Func(string, string, func(string) error)
 }) {
 	flags.StringVar(&w.RunID, "workspace-read-run", "", "Run ID for scoped read-only open metadata")
 	flags.StringVar(&w.Profile, "workspace-read-profile", "", "scoped capture: balanced (default, rate limited), legacy, split, compact, or aggregate (lossy)")
-	flags.BoolVar(&w.ArgvCommitment, "workspace-argv-commitment", false, "recover missing argv slots and commit to truncated commands from bounded installed arguments in the pinned cgroup")
+	flags.BoolFunc("workspace-argv-commitment", "verify installed arguments in the enrolled cgroup (balanced: on; set false for sensitive commands)", func(v string) error {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return err
+		}
+		w.ArgvCommitment, w.argvConfigured = on, true
+		return nil
+	})
 	flags.StringVar(&w.Cgroup, "workspace-read-cgroup", "", "dedicated cgroup v2 directory for this Run")
 	flags.StringVar(&w.Root, "workspace-read-root", "", "workspace directory in the sensor or selected workload mount")
 	flags.Func("workspace-read-root-pid", "resolve the workspace in the mount of this host-visible workload PID in the selected cgroup", func(v string) error {

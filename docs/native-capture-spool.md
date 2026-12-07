@@ -112,16 +112,18 @@ Compression costs CPU; measure your workload before changing profiles.
 
 ### Match a clipped shell argument
 
-For a dedicated workspace, `--workspace-argv-commitment` opts into an extra
-check on successful execs in the enrolled cgroup. If syscall entry arguments
+For a dedicated workspace, the default `balanced` profile checks successful
+execs only in the enrolled cgroup. Other profiles require an explicit
+`--workspace-argv-commitment` to enable this check. If syscall entry arguments
 are incomplete or clipped, the sensor can read the installed argument vector
 (up to eight arguments and 256 bytes including NUL separators). It checks
 every available entry prefix. Recovered slots are marked
 `exec_arguments_source=installed_vector`. Display is still capped at 31
 bytes per slot. For clipped vectors the sensor records an
 `installed-v1` SHA-256 digest bound to the process lifetime. Treat digests
-as sensitive: a recipient can test guesses. Leave this option off for
-workloads that pass secrets on the command line.
+as sensitive: a recipient can test guesses. For workloads with sensitive
+arguments, disable this extra check with `--workspace-argv-commitment=false`.
+This preserves the original entry capture, including visible prefixes.
 
 The Claude Bash matcher checks a literal argument vector, shell and client
 lifetimes, cgroup and other active calls. A conflicting commitment vetoes

@@ -75,6 +75,33 @@ func TestStateReadersDefaultOnAndCanBeDisabledIndependently(t *testing.T) {
 	}
 }
 
+func TestInstalledArgvDefaultRequiresEnrolledScope(t *testing.T) {
+	scope := []string{"--workspace-read-run=run-proof", "--workspace-read-root=/work", "--workspace-read-cgroup=/sys/fs/cgroup/tool"}
+	for _, tc := range []struct {
+		args []string
+		want bool
+		code int
+	}{
+		{nil, false, 0},
+		{scope, true, 0},
+		{append(scope, "--workspace-argv-commitment=false"), false, 0},
+		{append(scope, "--workspace-read-profile=legacy"), false, 0},
+		{append(scope, "--workspace-read-profile=split", "--workspace-argv-commitment"), true, 0},
+		{[]string{"--workspace-argv-commitment"}, false, 2},
+		{append(scope, "--workspace-argv-commitment=garbage"), false, 2},
+	} {
+		code := run(tc.args, io.Discard, io.Discard, func(_ io.Writer, opts sensor.Options) error {
+			if opts.WorkspaceReads.WithDefaults().ArgvCommitment != tc.want {
+				t.Errorf("%q: installed argument check = %t, want %t", tc.args, opts.WorkspaceReads.ArgvCommitment, tc.want)
+			}
+			return nil
+		})
+		if code != tc.code {
+			t.Fatalf("%q: got exit %d, want %d", tc.args, code, tc.code)
+		}
+	}
+}
+
 func TestScopedDefaultProtectsWritesWithoutProfileFlag(t *testing.T) {
 	scope := []string{"--workspace-read-run", "run-scope", "--workspace-read-root", "/work", "--workspace-read-cgroup", "/sys/fs/cgroup/job"}
 	for _, tc := range []struct {
