@@ -267,6 +267,9 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 	if len(byProgram) == 0 {
 		return nil, nil, nil
 	}
+	dispatches := slices.SortedStableFunc(slices.Values(calls), func(a, b correlationCall) int {
+		return a.start.Compare(b.start)
+	})
 	extra, err := supplement()
 	if err != nil || !report.InputComplete {
 		return nil, nil, err
@@ -379,14 +382,16 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 			}
 			busy, overlapProof := false, ""
 			var childUntil time.Time
-			for _, other := range calls {
+			for _, other := range dispatches {
+				if other.start.After(c.end) {
+					break
+				}
 				comparisons++
 				if comparisons > maxCorrelationComparisons {
 					busy = true
 					break
 				}
-				if other.id == c.id || other.end.Before(shell.at) || other.start.After(c.end) ||
-					!childUntil.IsZero() && !other.start.Before(childUntil) {
+				if other.id == c.id || other.end.Before(shell.at) {
 					continue
 				}
 				// A competing dispatch before exec invalidates the launch. A later
@@ -425,9 +430,9 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				}
 				if other.start.After(e.at) {
 					childUntil = other.start
-					continue
+				} else {
+					busy = true
 				}
-				busy = true
 				break
 			}
 			if !busy {

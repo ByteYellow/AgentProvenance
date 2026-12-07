@@ -30,7 +30,7 @@ func TestSearchCompetition(t *testing.T) {
 func TestClaudeBashAndParallelRead(t *testing.T) {
 	for _, mode := range []string{"confirmed", "mismatched path", "unverified", "foreign session", "unknown tool", "another Bash", "command in read", "late", "no child", "partial child",
 		"confirmed Grep", "confirmed Glob", "mixed search", "search wrong source", "search late", "search wrong name", "search partial child", "search with command", "search malformed option", "search lacks pattern", "search plus Bash", "search nested provider", "search duplicate child",
-		"later Glob", "later unverified", "later foreign", "later Glob then Bash"} {
+		"later Glob", "later unverified", "later foreign", "later Glob then Bash", "later Bash then Glob"} {
 		t.Run(mode, func(t *testing.T) {
 			db, paths := openTestStore(t)
 			db.SetMaxOpenConns(1)
@@ -119,17 +119,21 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 			}
 			putGenerationFixture(t, db, generationFixture{id: "result", kind: "syscall_result", sec: 7, pid: 100, birth: 500, tick: 580})
 			if strings.HasPrefix(mode, "later ") {
-				correlationTool(t, db, "next", "Glob", 5, 10)
+				glob, bash := 5, 6
+				if mode == "later Bash then Glob" {
+					glob, bash = 6, 5 // "next" sorts before "rival" by ID.
+				}
+				correlationTool(t, db, "next", "Glob", glob, 10)
 				if mode != "later unverified" {
 					session := "s"
 					if mode == "later foreign" {
 						session = "other"
 					}
-					save(session, "next", "Glob", 5, map[string]string{"pattern": "**/*.go"})
+					save(session, "next", "Glob", glob, map[string]string{"pattern": "**/*.go"})
 				}
-				if mode == "later Glob then Bash" {
-					correlationTool(t, db, "rival", "git status", 6, 10)
-					save("s", "rival", "Bash", 6, map[string]string{"command": "git status"})
+				if mode == "later Glob then Bash" || mode == "later Bash then Glob" {
+					correlationTool(t, db, "rival", "git status", bash, 10)
+					save("s", "rival", "Bash", bash, map[string]string{"command": "git status"})
 				}
 				putGenerationFixture(t, db, generationFixture{id: "child-effect", kind: "syscall_result", sec: 7, pid: 101, birth: 520, tick: 580,
 					fields: map[string]any{"parent_process_instance_id": generationBoot + ":100:500", "syscall_start_ns": 570}})
@@ -152,6 +156,11 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 					}
 					if count != want {
 						t.Fatalf("child effects after a new dispatch: got %d want %d", count, want)
+					}
+					if mode == "later Bash then Glob" {
+						if err := db.QueryRow("SELECT count(*) FROM graph_edges WHERE id LIKE 'agent-claude-shell-v3-proof-%'").Scan(&count); err != nil || count != 1 {
+							t.Fatalf("a search past the cutoff changed the Read proof: count=%d err=%v", count, err)
+						}
 					}
 					continue
 				}
