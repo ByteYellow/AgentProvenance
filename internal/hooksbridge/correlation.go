@@ -378,7 +378,17 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		if !invalidInstance && e.scope.source == "agentprov_ebpf" {
 			readNativeGeneration(&e, layers)
 			if e.typ == "execve" && (unavailable || installed && e.image == nil) {
-				e.command, e.oneShot, e.image = "", false, nil
+				// A later unreadable slot invalidates the command, not a fully
+				// witnessed client executable. Retain only its parent role.
+				i := e.image
+				if installed || !e.truncated || i == nil || i.complete || len(i.argv) < 2 ||
+					len(i.argv[0]) >= 31 || i.argv[0] != i.path || e.command != strings.Join(i.argv, " ") ||
+					!(nativeClient(&e, "claude") || nativeClient(&e, "codex")) {
+					e.image = nil
+				} else {
+					e.image = &nativeImage{path: i.path, argv: i.argv[:1:1]}
+				}
+				e.command, e.oneShot = "", false
 			}
 			invalidInstance = commitment != "" && (e.image == nil || e.image.commitment != commitment)
 		}

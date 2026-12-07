@@ -34,7 +34,7 @@ func addLaunchImage(t *testing.T, db *sql.DB, id, kind, path string, argv []stri
 }
 
 func TestClaudeNativeLaunchFindsWrapperOperations(t *testing.T) {
-	for _, mode := range []string{"valid", "shared shell", "wrong client", "argv0 alias", "unreliable argv", "wrong parent birth", "competing session", "competing Bash", "unlocated call", "conflicting assignment", "second instance", "client exits", "shell changes image", "two clients", "second exact child", "other host"} {
+	for _, mode := range []string{"valid", "incomplete client", "incomplete alias", "incomplete conflict", "incomplete child", "shared shell", "wrong client", "argv0 alias", "unreliable argv", "wrong parent birth", "competing session", "competing Bash", "unlocated call", "conflicting assignment", "second instance", "client exits", "shell changes image", "two clients", "second exact child", "other host"} {
 		t.Run(mode, func(t *testing.T) {
 			db, _ := openTestStore(t)
 			correlationTool(t, db, "call", "git diff -- 'some file'", 1, 12)
@@ -55,7 +55,24 @@ func TestClaudeNativeLaunchFindsWrapperOperations(t *testing.T) {
 			if mode == "argv0 alias" {
 				argv0 = "rg"
 			}
-			addLaunchImage(t, db, "client", "execve", client, []string{argv0}, 98, 1, 0, 300, 0, 400, true)
+			clientArgs := []string{argv0}
+			switch mode {
+			case "incomplete client", "incomplete alias", "incomplete conflict":
+				clientArgs = []string{client, "-p", "--setting-sources"}
+				if mode == "incomplete alias" {
+					clientArgs[0] = "rg"
+				}
+			}
+			addLaunchImage(t, db, "client", "execve", client, clientArgs, 98, 1, 0, 300, 0, 400, true)
+			if len(clientArgs) > 1 {
+				command := strings.Join(clientArgs, " ")
+				if mode == "incomplete conflict" {
+					command += " --other"
+				}
+				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true'),'$.payload.raw.command',?) WHERE id='client'", command); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if mode == "two clients" {
 				addLaunchImage(t, db, "other-client", "execve", client, []string{argv0}, 97, 1, 0, 280, 0, 400, false)
 			}
@@ -75,6 +92,11 @@ func TestClaudeNativeLaunchFindsWrapperOperations(t *testing.T) {
 				putGenerationFixture(t, db, generationFixture{id: "dead", kind: "process_exit", pid: 98, birth: 300, sec: 2, tick: 490})
 			}
 			addLaunchImage(t, db, "child", "execve", "/usr/bin/git", []string{"git", "diff", "--", "some file"}, 101, 100, 6, 550, pbirth, 560, mode == "unreliable argv")
+			if mode == "incomplete child" {
+				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true')) WHERE id='child'"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if mode == "second exact child" {
 				addLaunchImage(t, db, "child2", "execve", "/usr/bin/git", []string{"git", "diff", "--", "some file"}, 103, 100, 8, 581, 500, 590, false)
 			}
@@ -99,7 +121,7 @@ func TestClaudeNativeLaunchFindsWrapperOperations(t *testing.T) {
 				}
 				var owner, anchor string
 				err := db.QueryRow("SELECT from_id,source_event_id FROM graph_edges WHERE edge_type='agent_syscall' AND to_id='runtime_event/effect'").Scan(&owner, &anchor)
-				if mode == "valid" {
+				if mode == "valid" || mode == "incomplete client" {
 					if err != nil || owner != "call" || anchor != "child" {
 						t.Fatalf("missing effect with exact child proof: %s/%s, %v", owner, anchor, err)
 					}
