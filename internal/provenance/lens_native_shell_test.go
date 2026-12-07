@@ -45,10 +45,21 @@ func TestNativeTerminalLensCountsOnlyIndexedReceipts(t *testing.T) {
 }
 
 func TestClaudeShellLensRequiresPersistedSupport(t *testing.T) {
+	for prefix, rule := range map[string]string{
+		correlation.ClaudeShellEdgePrefix:     correlation.ClaudeShellMethod,
+		correlation.ClaudeCommittedEdgePrefix: correlation.ClaudeCommittedMethod,
+		correlation.ClaudeParallelEdgePrefix:  correlation.ClaudeParallelMethod,
+		correlation.ClaudeSearchEdgePrefix:    correlation.ClaudeSearchMethod,
+	} {
+		t.Run(rule, func(t *testing.T) { checkShellLens(t, prefix, rule) })
+	}
+}
+
+func checkShellLens(t *testing.T, prefix, rule string) {
 	db := newLensTestDB(t)
 	fn := func(id, from, to, kind, source string) {
 		t.Helper()
-		if _, err := db.Exec("INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at) VALUES (?,'run-lens',?,?,?,?, 'now')", correlation.ClaudeShellEdgePrefix+id, from, to, kind, source); err != nil {
+		if _, err := db.Exec("INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at) VALUES (?,'run-lens',?,?,?,?, 'now')", prefix+id, from, to, kind, source); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,7 +77,7 @@ func TestClaudeShellLensRequiresPersistedSupport(t *testing.T) {
 			t.Fatal("association missing")
 		}
 		e := edges[i]
-		if !e.Derived || e.DerivationRule != correlation.ClaudeShellMethod {
+		if !e.Derived || e.DerivationRule != rule {
 			t.Fatal(e)
 		}
 		if present {

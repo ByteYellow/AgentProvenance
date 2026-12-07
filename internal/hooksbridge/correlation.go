@@ -190,7 +190,7 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err := terminal.persist(stmt, now); err != nil {
 		return r, err
 	}
-	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ? OR id LIKE ?)", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%", correlation.ClaudeCommittedEdgePrefix+"proof-%", correlation.ClaudeParallelEdgePrefix+"proof-%"); err != nil {
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ?)", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%", correlation.ClaudeCommittedEdgePrefix+"proof-%", correlation.ClaudeParallelEdgePrefix+"proof-%", correlation.ClaudeSearchEdgePrefix+"proof-%"); err != nil {
 		return r, err
 	}
 	for _, proof := range proofs {

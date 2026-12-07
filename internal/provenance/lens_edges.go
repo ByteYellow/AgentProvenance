@@ -59,7 +59,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				}
 			}
 		}
-		if edge.EdgeType == correlation.NativeShellProofType && (strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix+"proof-") || strings.HasPrefix(edge.ID, correlation.ClaudeCommittedEdgePrefix+"proof-") || strings.HasPrefix(edge.ID, correlation.ClaudeParallelEdgePrefix+"proof-")) {
+		if edge.EdgeType == correlation.NativeShellProofType && (strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix+"proof-") || strings.HasPrefix(edge.ID, correlation.ClaudeCommittedEdgePrefix+"proof-") || strings.HasPrefix(edge.ID, correlation.ClaudeParallelEdgePrefix+"proof-") || strings.HasPrefix(edge.ID, correlation.ClaudeSearchEdgePrefix+"proof-")) {
 			edge.Derived, edge.DerivationRule = true, correlation.AppProcessRule(edge.ID)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID, "runtime_event/" + edge.SourceEventID}
 			if edge.SourceEventID != "" && strings.HasPrefix(edge.FromID, "runtime_event/") && strings.HasPrefix(edge.ToID, "runtime_event/") {
@@ -155,7 +155,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			// Do not repeat all record hashes on every resulting syscall edge.
 			e.Data = map[string]any{"support_status": status, "expected_receipt_records": need, "indexed_receipt_records": have}
 		}
-		if e.EdgeType != "agent_syscall" || (e.DerivationRule != correlation.ClaudeShellMethod && e.DerivationRule != correlation.ClaudeCommittedMethod && e.DerivationRule != correlation.ClaudeParallelMethod) {
+		if e.EdgeType != "agent_syscall" || (e.DerivationRule != correlation.ClaudeShellMethod && e.DerivationRule != correlation.ClaudeCommittedMethod && e.DerivationRule != correlation.ClaudeParallelMethod && e.DerivationRule != correlation.ClaudeSearchMethod) {
 			continue
 		}
 		matches := proofs["runtime_event/"+e.SourceEventID]

@@ -9,14 +9,39 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 )
 
+func TestSearchCompetition(t *testing.T) {
+	for _, cmd := range []string{"rg term", "/usr/bin/find .", "git ls-files", "git grep term", "git -C dir grep term", "grep pattern", "helper"} {
+		if !possibleSearchHelper(launchWords(cmd)) {
+			t.Errorf("unexpected exclusion of a possible search helper: %s", cmd)
+		}
+	}
+	if !nativeSearchInput("Grep", `{"path":"/workspace","pattern":"key","-n":true,"head_limit":5,"output_mode":"content"}`) {
+		t.Fatal("valid native search input rejected")
+	}
+	for _, body := range []string{`{}`, `{"pattern":""}`, `{"pattern":"a","path":"../outside"}`,
+		`{"pattern":"x","-n":1}`, `{"pattern":"x","args":["helper"]}`, `{"pattern":"x","context":1.5}`,
+		`{"pattern":"x","head_limit":-1}`, `{"pattern":"x","type":{}}`, `{"pattern":"x","output_mode":"cmd"}`} {
+		if nativeSearchInput("Grep", body) || nativeSearchInput("Glob", body) {
+			t.Errorf("unsafe search exclusion: %s", body)
+		}
+	}
+}
+
 func TestClaudeBashAndParallelRead(t *testing.T) {
-	for _, mode := range []string{"confirmed", "mismatched path", "unverified", "foreign session", "unknown tool", "another Bash", "command in read", "late", "no child", "partial child"} {
+	for _, mode := range []string{"confirmed", "mismatched path", "unverified", "foreign session", "unknown tool", "another Bash", "command in read", "late", "no child", "partial child",
+		"confirmed Grep", "confirmed Glob", "mixed search", "search wrong source", "search late", "search wrong name", "search partial child", "search with command", "search malformed option", "search lacks pattern", "search plus Bash", "search nested provider", "search duplicate child"} {
 		t.Run(mode, func(t *testing.T) {
 			db, paths := openTestStore(t)
 			db.SetMaxOpenConns(1)
 			const command = "git diff -- README.md"
 			correlationTool(t, db, "shell-call", command, 1, 12)
-			correlationTool(t, db, "reader", "read config.json", 2, 9)
+			display := "read config.json"
+			if strings.HasPrefix(mode, "search ") || mode == "confirmed Grep" || mode == "mixed search" {
+				display = "Grep"
+			} else if mode == "confirmed Glob" {
+				display = "Glob"
+			}
+			correlationTool(t, db, "reader", display, 2, 9)
 			save := func(session, id, name string, start int, input map[string]string) {
 				t.Helper()
 				row := map[string]any{"type": "assistant", "uuid": "msg-" + id, "sessionId": session, "timestamp": correlationTime(start),
@@ -39,7 +64,33 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 			save("s", "shell-call", "Bash", 1, map[string]string{"command": command})
 			input := map[string]string{"file_path": "/workspace/config.json"}
 			session, name, start := "s", "Read", 2
+			if display == "Grep" || display == "Glob" {
+				name = display
+				input = map[string]string{"path": "/workspace", "pattern": "*.go"}
+			}
 			switch mode {
+			case "mixed search":
+				correlationTool(t, db, "glob", "Glob", 2, 9)
+				save("s", "glob", "Glob", 2, map[string]string{"pattern": "**/*.go"})
+				correlationTool(t, db, "read", "read docs.md", 2, 9)
+				save("s", "read", "Read", 2, map[string]string{"file_path": "/workspace/docs.md"})
+			case "search plus Bash":
+				correlationTool(t, db, "rival", "git status", 2, 9)
+				save("s", "rival", "Bash", 2, map[string]string{"command": "git status"})
+			case "search wrong name":
+				name = "Glob"
+			case "search nested provider":
+				name = "mcp__vendor__Grep"
+			case "search lacks pattern":
+				delete(input, "pattern")
+			case "search malformed option":
+				input["head_limit"] = "untrusted"
+			case "search with command":
+				input["command"] = command
+			case "search late":
+				start = 6
+			case "search wrong source":
+				session = "other"
 			case "mismatched path":
 				input["file_path"] = "/workspace/different.json"
 			case "foreign session":
@@ -60,7 +111,10 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 			addLaunchImage(t, db, "client", "execve", "/bin/claude", []string{"claude"}, 98, 1, 0, 300, 0, 400, false)
 			addLaunchImage(t, db, "shell", "execve", "/bin/bash", []string{"bash", "-c", "source a-snapshot; evaluat"}, 100, 98, 3, 500, 300, 510, true)
 			if mode != "no child" {
-				addLaunchImage(t, db, "child", "execve", "/usr/bin/git", []string{"git", "diff", "--", "README.md"}, 101, 100, 4, 520, 500, 530, mode == "partial child")
+				addLaunchImage(t, db, "child", "execve", "/usr/bin/git", []string{"git", "diff", "--", "README.md"}, 101, 100, 4, 520, 500, 530, mode == "partial child" || mode == "search partial child")
+			}
+			if mode == "search duplicate child" {
+				addLaunchImage(t, db, "other", "execve", "/usr/bin/git", []string{"git", "diff", "--", "README.md"}, 102, 100, 5, 540, 500, 550, false)
 			}
 			putGenerationFixture(t, db, generationFixture{id: "result", kind: "syscall_result", sec: 7, pid: 100, birth: 500, tick: 580})
 			for range 2 {
@@ -72,8 +126,15 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if readers != 0 || (mode == "confirmed" && roots != 1) || (mode != "confirmed" && n != 0) {
+				search := mode == "confirmed Grep" || mode == "confirmed Glob" || mode == "mixed search"
+				if readers != 0 || ((mode == "confirmed" || search) && roots != 1) || (mode != "confirmed" && !search && n != 0) {
 					t.Fatalf("result edges=%d shell launches=%d assigned to reader=%d", n, roots, readers)
+				}
+				if search {
+					var proofs int
+					if err := db.QueryRow("SELECT count(*) FROM graph_edges WHERE run_id='run' AND edge_type='native_shell_launch_proof' AND id LIKE 'agent-claude-shell-v4-proof-%'").Scan(&proofs); err != nil || proofs != 1 {
+						t.Fatalf("search proof count=%d error=%v", proofs, err)
+					}
 				}
 			}
 		})

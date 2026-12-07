@@ -89,6 +89,19 @@ func launchWords(cmd string) []string {
 	return words
 }
 
+func possibleSearchHelper(words []string) bool {
+	if len(words) < 2 {
+		return true
+	}
+	switch path.Base(words[0]) {
+	case "rg", "ripgrep", "grep", "egrep", "fgrep", "find", "fd", "glob", "ag":
+		return true
+	case "git":
+		return strings.HasPrefix(words[1], "-") || words[1] == "grep" || words[1] == "ls-files"
+	}
+	return false
+}
+
 func (i *nativeImage) matches(words []string) bool {
 	if i == nil || !i.complete || len(words) == 0 || !slices.Equal(i.argv[1:], words[1:]) {
 		return false
@@ -144,12 +157,12 @@ type shellProof struct{ client, shell, child, prefix string }
 type shellAnchor struct {
 	call                 correlationCall
 	client, shell, child *correlationEvent
-	parallelRead         bool
+	overlapProof         string
 }
 
 func (a shellAnchor) prefix() string {
-	if a.parallelRead {
-		return correlation.ClaudeParallelEdgePrefix
+	if a.overlapProof != "" {
+		return a.overlapProof
 	}
 	if a.child.image.complete {
 		return correlation.ClaudeShellEdgePrefix
@@ -346,7 +359,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 			if client == nil || shell.nativeBirth <= client.nativeTick || !client.image.claude() {
 				continue
 			}
-			busy, parallelRead := false, false
+			busy, overlapProof := false, ""
 			for _, other := range calls {
 				comparisons++
 				if comparisons > maxCorrelationComparisons {
@@ -354,7 +367,8 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 					break
 				}
 				if other.id != c.id && !other.start.After(e.at) && !other.end.Before(shell.at) {
-					if e.image.complete && linked[e.id] == c.id && other.command != c.command && strings.HasPrefix(other.command, "read ") {
+					search := other.command == "Grep" || other.command == "Glob"
+					if e.image.complete && linked[e.id] == c.id && other.command != c.command && (search || strings.HasPrefix(other.command, "read ")) {
 						b, err := input(c.id)
 						if err != nil {
 							return nil, nil, err
@@ -367,10 +381,18 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 							report.Issues = append(report.Issues, "claude_launch_input_limit")
 							return nil, nil, nil
 						}
-						if b.tool == "Bash" && o.tool == "Read" && b.session == o.session && b.source == o.source &&
+						if b.tool == "Bash" && b.harness == "claude" && o.harness == "claude" && b.session == o.session && b.source == o.source &&
 							b.command == c.command && o.command == other.command && !b.at.After(shell.at) && !o.at.After(e.at) {
-							parallelRead = true
-							continue
+							if search && o.tool == other.command && !possibleSearchHelper(sp.words) {
+								overlapProof = correlation.ClaudeSearchEdgePrefix
+								continue
+							}
+							if o.tool == "Read" {
+								if overlapProof == "" {
+									overlapProof = correlation.ClaudeParallelEdgePrefix
+								}
+								continue
+							}
 						}
 					}
 					busy = true
@@ -378,7 +400,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				}
 			}
 			if !busy {
-				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, parallelRead})
+				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, overlapProof})
 			}
 		}
 		if comparisons > maxCorrelationComparisons {

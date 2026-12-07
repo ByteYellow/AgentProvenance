@@ -24,7 +24,7 @@ type launchDeclaration struct {
 // cannot identify a particular physical launch.
 func nativeDeclaration(tx *sql.Tx, run, call string, budget *int64) (launchDeclaration, error) {
 	d, err := retainedNativeInput(tx, run, call, budget)
-	if d.tool == "Read" {
+	if d.harness == "claude" && d.tool != "Bash" {
 		return launchDeclaration{}, err
 	}
 	return d, err
@@ -55,7 +55,7 @@ func retainedNativeInput(tx *sql.Tx, run, call string, budget *int64) (launchDec
 		return launchDeclaration{}, err
 	}
 	if n != 1 || status != "ok" || session == "" || size <= 0 || size > 1<<20 ||
-		!(harness == "claude" && (tool == "Bash" || tool == "Read") || harness == "codex" && (tool == "exec_command" || tool == "functions.exec_command")) {
+		!(harness == "claude" && (tool == "Bash" || tool == "Read" || tool == "Grep" || tool == "Glob") || harness == "codex" && (tool == "exec_command" || tool == "functions.exec_command")) {
 		return launchDeclaration{}, nil
 	}
 	*budget -= size
@@ -91,6 +91,11 @@ func retainedNativeInput(tx *sql.Tx, run, call string, budget *int64) (launchDec
 	command := input.Command
 	if harness == "codex" {
 		command = input.Cmd
+	} else if tool == "Grep" || tool == "Glob" {
+		if !nativeSearchInput(tool, page.Content) {
+			return launchDeclaration{}, nil
+		}
+		command = tool // proposedEvent uses only the tool name for native search.
 	} else if tool == "Read" {
 		// This declaration can exclude a competing shell, never identify one.
 		var fields map[string]json.RawMessage
@@ -113,4 +118,49 @@ func retainedNativeInput(tx *sql.Tx, run, call string, budget *int64) (launchDec
 		return launchDeclaration{}, nil
 	}
 	return launchDeclaration{harness, ref, e.Content.Ref, command, tool, session, src, ts}, nil
+}
+
+// Unknown fields (including commands), invalid paths and malformed options
+// keep the search in contention. Never use it to identify a shell.
+func nativeSearchInput(tool, body string) bool {
+	var input map[string]any
+	if json.Unmarshal([]byte(body), &input) != nil {
+		return false
+	}
+	pattern, _ := input["pattern"].(string)
+	if pattern == "" || strings.ContainsRune(pattern, 0) {
+		return false
+	}
+	for k, v := range input {
+		s, _ := v.(string)
+		if tool != "Grep" && k != "pattern" && k != "path" {
+			return false
+		}
+		switch k {
+		case "pattern":
+		case "path":
+			if !path.IsAbs(s) || path.Clean(s) != s || strings.ContainsAny(s, "\x00\r\n") {
+				return false
+			}
+		case "glob", "type":
+			if s == "" || strings.ContainsRune(s, 0) {
+				return false
+			}
+		case "output_mode":
+			if s != "content" && s != "files_with_matches" && s != "count" {
+				return false
+			}
+		case "head_limit", "offset", "-A", "-B", "-C", "context":
+			if n, ok := v.(float64); !ok || n < 0 || n != float64(int(n)) {
+				return false
+			}
+		case "-i", "-n", "multiline":
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -157,6 +157,13 @@ prefix matching. Missing proof, shell expansions or competing calls can
 leave an operation unassigned. The inferred links retain their rule versions;
 existing evidence keeps its original interpretation.
 
+For overlapping Claude Code calls, a retained `Read` (v3) or native
+`Grep` / `Glob` (v4) can be ruled out as a competing launcher. The
+original inputs must come from the same session and source. The observed
+child must already match the Bash call independently with complete literal
+arguments. Conflicting calls, ambiguous children and possible search helpers
+remain unresolved. These are inferred launch links, not new kernel records.
+
 ### Queue limits
 
 | Flag | Default | Meaning |
