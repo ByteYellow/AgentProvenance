@@ -72,6 +72,7 @@ type correlationEvent struct {
 	at               time.Time
 	truncated        bool
 	nativeTick       uint64
+	nativeBirth      uint64
 	syscallStart     uint64
 	birthLower       time.Time
 	ambiguousExec    bool
@@ -172,7 +173,7 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type IN (?,?,?,?) AND id LIKE ?", runID, correlation.LaunchEffect, correlation.LaunchParent, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.NativeLaunchPrefix+"%"); err != nil {
 		return r, err
 	}
-	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND id LIKE ?", runID, correlation.LaunchChildEffect, correlation.NativeChildLaunchPrefix+"%"); err != nil {
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ?)", runID, correlation.LaunchChildEffect, correlation.NativeChildLaunchPrefix+"%", correlation.LegacyChildLaunchPrefix+"%"); err != nil {
 		return r, err
 	}
 	for _, e := range physical {
@@ -183,12 +184,12 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err := terminal.persist(stmt, now); err != nil {
 		return r, err
 	}
-	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND id LIKE ?", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%"); err != nil {
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ?)", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%", correlation.ClaudeCommittedEdgePrefix+"proof-%"); err != nil {
 		return r, err
 	}
 	for _, proof := range proofs {
 		sum := sha256.Sum256([]byte(runID + "\x00" + proof.client + "\x00" + proof.shell + "\x00" + proof.child))
-		if _, err := stmt.Exec(correlation.ClaudeShellEdgePrefix+"proof-"+hex.EncodeToString(sum[:]), runID, "runtime_event/"+proof.shell, "runtime_event/"+proof.child, correlation.NativeShellProofType, proof.client, now); err != nil {
+		if _, err := stmt.Exec(proof.prefix+"proof-"+hex.EncodeToString(sum[:]), runID, "runtime_event/"+proof.shell, "runtime_event/"+proof.child, correlation.NativeShellProofType, proof.client, now); err != nil {
 			return r, err
 		}
 	}
@@ -331,9 +332,19 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		inner := mapAt(payload, "payload")
 		layers := []map[string]any{mapAt(inner, "raw"), inner, mapAt(payload, "raw"), payload}
 		var validOrigin bool
+		var commitment string
+		var unavailable bool
 		e.scope.origin, validOrigin = correlation.CaptureOrigin(layers, e.scope.pid)
 		invalidInstance := !validOrigin
 		for _, layer := range layers {
+			if layer["argv_entry_incomplete"] == true && layer["exec_arguments_source"] != "installed_vector" {
+				unavailable = true
+			}
+			if digest, exists := layer["argv_commitment"]; exists && e.typ == "execve" && e.scope.source == "agentprov_ebpf" {
+				value, ok := digest.(string)
+				invalidInstance = invalidInstance || !ok || value == "" || commitment != "" && value != commitment
+				commitment = value
+			}
 			if e.scope.source == "agentprov_ebpf" {
 				if raw := strArg(layer, "process_instance_id"); raw != "" {
 					instance := correlation.CanonicalProcessInstance(raw, e.scope.pid)
@@ -362,15 +373,19 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 				}
 			}
 		}
+		if !invalidInstance && e.scope.source == "agentprov_ebpf" {
+			readNativeGeneration(&e, layers)
+			if unavailable && e.typ == "execve" {
+				e.command, e.oneShot, e.image = "", false, nil
+			}
+			invalidInstance = commitment != "" && (e.image == nil || e.image.commitment != commitment)
+		}
 		if invalidInstance {
 			r.InvalidEvents++
 			if e.typ == "execve" || e.typ == "process_exit" {
 				unsafe[unsafePID{e.scope.source, e.scope.pid}] = true
 			}
 			continue
-		}
-		if e.scope.source == "agentprov_ebpf" {
-			readNativeGeneration(&e, layers)
 		}
 		events = append(events, e)
 	}
@@ -445,7 +460,8 @@ func associateProcesses(calls []correlationCall, events []correlationEvent, r *C
 					return nil, fmt.Errorf("runtime correlation comparison limit exceeded")
 				}
 				c := &calls[i]
-				if e.at.Before(c.start) || e.at.After(c.end) || !commandMatches(e.command, c.command, e.truncated) {
+				if e.at.Before(c.start) || e.at.After(c.end) || !commandMatches(e.command, c.command, e.truncated) ||
+					!e.confirmCommand(c.command) {
 					continue
 				}
 				if candidate != nil {

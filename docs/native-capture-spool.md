@@ -79,6 +79,48 @@ successful-open event limit; its rows do not consume the successful-open byte or
 event allowance. Both use the same kernel ring. Other failed opens produce only
 a cgroup-level count. An abrupt stop leaves final counters unknown.
 
+### Protect critical operations during scans
+
+Add `--workspace-read-profile split` to the scoped example above to separate
+ordinary reads from launches, connects, mutations and reads matching sensitive
+markers. This divides the configured ring and drain capacity, and reserves
+at least one batch and a quarter of durable queue capacity for priority data.
+It needs room for two full batches. Each lane is ordered separately. For
+cross-lane chronology use the kernel clock and operation IDs, not line numbers.
+The default (`legacy`) keeps the original single lane.
+
+Use `compact` for the same split plus independent, checksummed Zstandard
+frames (`agentprov.workspace_frame/v1`) for ordinary records when smaller.
+Update readers first. Decoding restores each retained row before ingestion;
+storage savings apply to the transport and spool, not the database. For
+counts only, `aggregate` also suppresses matching repeats in a 100 ms window.
+Avoid it when investigating individual attempts.
+
+The v4 coverage record separates generic probe failures (`protected_failures`,
+`ordinary_failures`) from scoped read and lookup losses (`ring_loss`,
+`missing_lookup_ring_loss`). Inspect these alongside queue peaks, budget
+exclusions, `out_of_order_records`, `codec_errors` and `aggregate_suppressed`.
+Compression costs CPU; measure your workload before changing profiles.
+
+### Match a clipped shell argument
+
+For a dedicated workspace, `--workspace-argv-commitment` opts into an extra
+check on successful execs in the enrolled cgroup. If syscall entry arguments
+are incomplete or clipped, the sensor can read the installed argument vector
+(up to eight arguments and 256 bytes including NUL separators). It checks
+every available entry prefix. Recovered slots are marked
+`exec_arguments_source=installed_vector`. Display is still capped at 31
+bytes per slot. For clipped vectors the sensor records an
+`installed-v1` SHA-256 digest bound to the process lifetime. Treat digests
+as sensitive: a recipient can test guesses. Leave this option off for
+workloads that pass secrets on the command line.
+
+The Claude Bash matcher checks a literal argument vector, shell and client
+lifetimes, cgroup and other active calls. A conflicting commitment vetoes
+prefix matching. Missing proof, shell expansions or competing calls can
+leave an operation unassigned. The inferred links retain their rule versions;
+existing evidence keeps its original interpretation.
+
 ### Queue limits
 
 | Flag | Default | Meaning |

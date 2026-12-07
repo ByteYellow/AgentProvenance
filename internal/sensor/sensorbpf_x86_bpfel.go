@@ -14,14 +14,17 @@ import (
 )
 
 type sensorbpfArgvVal struct {
-	_       structs.HostLayout
-	Args    [512]uint8
-	Nr      int64
-	StartNs uint64
-	Dirfd   int32
-	Flags   uint32
-	At      uint8
-	_       [7]byte
+	_          structs.HostLayout
+	Args       [512]uint8
+	Nr         int64
+	StartNs    uint64
+	Dirfd      int32
+	Flags      uint32
+	At         uint8
+	Limited    uint8
+	Argc       uint8
+	Incomplete uint8
+	_          [4]byte
 }
 
 type sensorbpfCgroupIdentity struct {
@@ -163,6 +166,7 @@ type sensorbpfTlsStreamKey struct {
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
 	sensorbpfMapArgvBuild              = "argv_build"
+	sensorbpfMapArgvScope              = "argv_scope"
 	sensorbpfMapArgvScratch            = "argv_scratch"
 	sensorbpfMapCgroupNameScratch      = "cgroup_name_scratch"
 	sensorbpfMapCgroupNames            = "cgroup_names"
@@ -303,6 +307,7 @@ type sensorbpfProgramSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type sensorbpfMapSpecs struct {
 	ArgvBuild         *ebpf.MapSpec `ebpf:"argv_build"`
+	ArgvScope         *ebpf.MapSpec `ebpf:"argv_scope"`
 	ArgvScratch       *ebpf.MapSpec `ebpf:"argv_scratch"`
 	CgroupNameScratch *ebpf.MapSpec `ebpf:"cgroup_name_scratch"`
 	CgroupNames       *ebpf.MapSpec `ebpf:"cgroup_names"`
@@ -351,6 +356,7 @@ func (o *sensorbpfObjects) Close() error {
 // It can be passed to loadSensorbpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type sensorbpfMaps struct {
 	ArgvBuild         *ebpf.Map `ebpf:"argv_build"`
+	ArgvScope         *ebpf.Map `ebpf:"argv_scope"`
 	ArgvScratch       *ebpf.Map `ebpf:"argv_scratch"`
 	CgroupNameScratch *ebpf.Map `ebpf:"cgroup_name_scratch"`
 	CgroupNames       *ebpf.Map `ebpf:"cgroup_names"`
@@ -371,6 +377,7 @@ type sensorbpfMaps struct {
 func (m *sensorbpfMaps) Close() error {
 	return _SensorbpfClose(
 		m.ArgvBuild,
+		m.ArgvScope,
 		m.ArgvScratch,
 		m.CgroupNameScratch,
 		m.CgroupNames,

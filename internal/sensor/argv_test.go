@@ -32,3 +32,21 @@ func TestCapturedArgsReportsLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestInstalledArgsAreBoundedAndAgreeWithEntry(t *testing.T) {
+	entry := make([]byte, 256)
+	copy(entry[32:], "-c")
+	first := strings.Repeat("a", 31)
+	args, cut := installedArgs(entry, []byte("bash\x00-c\x00"+first+"bbb\x00"))
+	if !cut || !reflect.DeepEqual(args, []string{"bash", "-c", first}) {
+		t.Fatalf("unexpected display projection %q %v", args, cut)
+	}
+	for _, wire := range []string{"bash\x00-c", "bash\x00", "bash\x00-l\x00", "bash\x00-c\x00\x00", "bash\x00-c\x00" + strings.Repeat("x\x00", 7), "bash\x00-c\x00" + strings.Repeat("a", 255) + "\x00", "bash\x00-c\x00" + strings.Repeat("a", 30) + "\xc3\xab\x00"} {
+		if a, _ := installedArgs(entry, []byte(wire)); a != nil {
+			t.Fatal("unverifiable argv projection")
+		}
+	}
+	if (WorkspaceReadOptions{ArgvCommitment: true}).Validate() == nil {
+		t.Fatal("scope-free kernel argument recovery")
+	}
+}

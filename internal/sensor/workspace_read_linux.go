@@ -114,6 +114,12 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 		s.capability.RootSource = "workload_mount"
 	}
 	s.capability.Profile = w.Profile
+	if w.ArgvCommitment {
+		if err = base.ArgvScope.Update(uint32(0), cs.Ino, ebpf.UpdateAny); err != nil {
+			return nil, fmt.Errorf("enroll installed argv scope: %w", err)
+		}
+		s.capability.ArgvCommitment = true
+	}
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(workspaceReadObject))
 	if err != nil {
 		return nil, err

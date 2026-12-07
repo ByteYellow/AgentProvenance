@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/accesscontrol"
+	"github.com/byteyellow/agentprovenance/internal/execproof"
 	"github.com/byteyellow/agentprovenance/internal/i18n"
 	"github.com/byteyellow/agentprovenance/internal/tlsintent"
 	"github.com/cilium/ebpf"
@@ -868,10 +869,31 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 	case eventExec:
 		ev["event_type"] = "execve"
 		ev["path"] = cstr(e.Path[:])
-		if argv, limited := capturedArgs(e.Args[:]); len(argv) > 0 {
+		slots := e.Args[:]
+		if e.Dport != 0 {
+			slots = slots[:len(slots)/2]
+		}
+		argv, limited := capturedArgs(slots)
+		if e.Daddr != 0 {
+			ev["argv_entry_incomplete"] = true
+			limited = true
+			if n := int(e.Dport); n > 0 && n <= len(slots) {
+				if installed, cut := installedArgs(slots, e.Args[len(slots):len(slots)+n]); len(installed) > 0 {
+					argv, limited = installed, cut
+					ev["exec_arguments_source"] = "installed_vector"
+				}
+			}
+		}
+		if len(argv) > 0 {
 			ev["command"] = strings.Join(argv, " ")
 			ev["argv"] = argv
 			ev["argv_truncated"] = limited
+			if n := int(e.Dport); limited && n > 0 && n <= len(slots) {
+				instance, _ := ev["process_instance_id"].(string)
+				if digest := execproof.Commit(instance, argv, e.Args[len(slots):len(slots)+n]); digest != "" {
+					ev["argv_commitment"] = digest
+				}
+			}
 		}
 	case eventConnect:
 		ev["event_type"] = "network_connect"

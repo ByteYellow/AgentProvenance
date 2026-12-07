@@ -59,8 +59,8 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				}
 			}
 		}
-		if edge.EdgeType == correlation.NativeShellProofType && strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix+"proof-") {
-			edge.Derived, edge.DerivationRule = true, correlation.ClaudeShellMethod
+		if edge.EdgeType == correlation.NativeShellProofType && (strings.HasPrefix(edge.ID, correlation.ClaudeShellEdgePrefix+"proof-") || strings.HasPrefix(edge.ID, correlation.ClaudeCommittedEdgePrefix+"proof-")) {
+			edge.Derived, edge.DerivationRule = true, correlation.AppProcessRule(edge.ID)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID, "runtime_event/" + edge.SourceEventID}
 			if edge.SourceEventID != "" && strings.HasPrefix(edge.FromID, "runtime_event/") && strings.HasPrefix(edge.ToID, "runtime_event/") {
 				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
@@ -74,9 +74,11 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		case correlation.LaunchChildEffect:
 			if strings.HasPrefix(edge.ID, correlation.NativeChildLaunchPrefix) {
 				edge.Derived, edge.DerivationRule = true, correlation.NativeChildLaunchRule
+			} else if strings.HasPrefix(edge.ID, correlation.LegacyChildLaunchPrefix) {
+				edge.Derived, edge.DerivationRule = true, correlation.LegacyChildLaunchRule
 			}
 		}
-		if edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule {
+		if edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule || edge.DerivationRule == correlation.LegacyChildLaunchRule {
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
 			ref := "runtime_event/" + edge.SourceEventID
 			if edge.SourceEventID != "" && !slices.Contains(edge.EvidenceRefs, ref) {
@@ -153,11 +155,11 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			// Do not repeat all record hashes on every resulting syscall edge.
 			e.Data = map[string]any{"support_status": status, "expected_receipt_records": need, "indexed_receipt_records": have}
 		}
-		if e.EdgeType != "agent_syscall" || e.DerivationRule != correlation.ClaudeShellMethod {
+		if e.EdgeType != "agent_syscall" || (e.DerivationRule != correlation.ClaudeShellMethod && e.DerivationRule != correlation.ClaudeCommittedMethod) {
 			continue
 		}
 		matches := proofs["runtime_event/"+e.SourceEventID]
-		if len(matches) != 1 {
+		if len(matches) != 1 || matches[0].DerivationRule != e.DerivationRule {
 			e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
 			continue
 		}
@@ -214,7 +216,7 @@ func isSecurityChainEdge(edgeType string) bool {
 
 func edgeMatchesLens(lens, detail string, edge GraphLensEdge, nodes map[string]GraphLensNode, events map[string]lensEvent) bool {
 	// The raw lens carries physical launch proof; keep summary lenses uncluttered.
-	if (edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule) && detail != "raw" {
+	if (edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule || edge.DerivationRule == correlation.LegacyChildLaunchRule) && detail != "raw" {
 		return false
 	}
 	from := nodes[edge.FromID]

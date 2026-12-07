@@ -12,7 +12,9 @@ const (
 	LaunchDeclaration          = "native_launch_declaration"
 	LaunchInput                = "native_launch_input"
 	LaunchParent               = "native_launch_parent"
-	NativeChildLaunchRule      = "agentprov.native_shell_child_image/v1"
-	NativeChildLaunchPrefix    = "agent-native-child-launch-v1-"
+	LegacyChildLaunchRule      = "agentprov.native_shell_child_image/v1"
+	LegacyChildLaunchPrefix    = "agent-native-child-launch-v1-"
+	NativeChildLaunchRule      = "agentprov.native_shell_child_image/v2"
+	NativeChildLaunchPrefix    = "agent-native-child-launch-v2-"
 	LaunchChildEffect          = "native_launch_child_effect"
 )

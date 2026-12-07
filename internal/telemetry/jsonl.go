@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/execproof"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
@@ -629,6 +630,20 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		}
 		if limited, known := raw["argv_truncated"].(bool); known {
 			payload["argv_truncated"] = limited
+		}
+		if raw["argv_entry_incomplete"] == true {
+			payload["argv_entry_incomplete"] = true
+			if raw["exec_arguments_source"] == "installed_vector" && raw["argv"] != nil {
+				payload["exec_arguments_source"] = "installed_vector"
+			}
+		}
+		if evidence, present := raw["argv_commitment"]; present {
+			digest, _ := evidence.(string)
+			if _, ok := raw["argv"].([]any); !ok || payload["argv_truncated"] != true || !execproof.Valid(digest) ||
+				path == "" || command != strings.Join(argv, " ") || stringAt(raw, "process_instance_id") == "" {
+				return event, false, fmt.Errorf("invalid installed argv commitment")
+			}
+			payload["argv_commitment"] = digest
 		}
 		event.Payload = mustJSON(payload)
 	case "network_connect", "connect":

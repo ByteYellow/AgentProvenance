@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/execproof"
 )
 
 type nativeImage struct {
-	path     string
-	argv     []string
-	complete bool
+	path                 string
+	argv                 []string
+	complete             bool
+	instance, commitment string
 }
 
 func readNativeImage(raw map[string]any, argv []any) *nativeImage {
@@ -30,6 +32,13 @@ func readNativeImage(raw map[string]any, argv []any) *nativeImage {
 			return nil
 		}
 		image.argv[i] = s
+	}
+	if v, has := raw["argv_commitment"]; has {
+		image.commitment, _ = v.(string)
+		image.instance, _ = raw["process_instance_id"].(string)
+		if !marked || !trunc || !execproof.Valid(image.commitment) || raw["command"] != strings.Join(image.argv, " ") {
+			return nil
+		}
 	}
 	return image
 }
@@ -82,10 +91,43 @@ func (i *nativeImage) matches(words []string) bool {
 	return path.Base(i.path) == words[0] && path.Base(i.argv[0]) == words[0]
 }
 
-type shellProof struct{ client, shell, child string }
+// The legacy matcher also considers truncated command prefixes. A full
+// installed-vector witness must veto a conflicting prefix on that path.
+func (e correlationEvent) confirmCommand(cmd string) bool {
+	i := e.image
+	if i == nil || i.commitment == "" {
+		return true
+	}
+	if e.oneShot && len(i.argv) == 3 {
+		return execproof.Matches(i.instance, i.argv, []string{i.argv[0], i.argv[1], cmd}, i.commitment)
+	}
+	return i.matchesClaudeChild(launchWords(cmd))
+}
+
+func (i *nativeImage) matchesClaudeChild(words []string) bool {
+	if i == nil || len(words) == 0 {
+		return false
+	}
+	if i.complete {
+		return i.matches(words)
+	}
+	if strings.Contains(words[0], "/") && i.path != words[0] || path.Base(i.path) != path.Base(words[0]) {
+		return false
+	}
+	return execproof.Matches(i.instance, i.argv, words, i.commitment)
+}
+
+type shellProof struct{ client, shell, child, prefix string }
 type shellAnchor struct {
 	call                 correlationCall
 	client, shell, child *correlationEvent
+}
+
+func (a shellAnchor) prefix() string {
+	if a.child.image.complete {
+		return correlation.ClaudeShellEdgePrefix
+	}
+	return correlation.ClaudeCommittedEdgePrefix
 }
 
 // A tool name alone is not a Bash declaration. Require its saved source
@@ -240,7 +282,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 	comparisons := 0
 	for n := range events {
 		e := &events[n]
-		if e.image == nil || !e.image.complete || len(clients[captureScope(e.scope)]) != 1 {
+		if e.image == nil || (!e.image.complete && e.image.commitment == "") || len(clients[captureScope(e.scope)]) != 1 {
 			continue
 		}
 		for _, sp := range byProgram[path.Base(e.image.path)] {
@@ -249,7 +291,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				break
 			}
 			c := sp.call
-			if e.at.Before(c.start) || e.at.After(c.end) || !e.image.matches(sp.words) {
+			if e.at.Before(c.start) || e.at.After(c.end) || !e.image.matchesClaudeChild(sp.words) {
 				continue
 			}
 			counts[c.id]++
@@ -257,11 +299,11 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				continue
 			}
 			shell := parent(e)
-			if shell == nil || !shell.oneShot || shell.birthLower.Before(c.start) || shell.at.After(e.at) || occupied(shell.scope, c.id) {
+			if shell == nil || !shell.oneShot || e.nativeBirth <= shell.nativeTick || shell.birthLower.Before(c.start) || shell.at.After(e.at) || occupied(shell.scope, c.id) {
 				continue
 			}
 			client := parent(shell)
-			if client == nil || !client.image.claude() {
+			if client == nil || shell.nativeBirth <= client.nativeTick || !client.image.claude() {
 				continue
 			}
 			busy := false
@@ -296,10 +338,10 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 		a := aa[0]
 		valid[s] = a
 		if linked[a.child.id] == "" && a.child.assignedCall == "" {
-			out = append(out, correlationLink{a.call.id, a.child.id, a.child.id, correlation.ClaudeShellEdgePrefix})
+			out = append(out, correlationLink{a.call.id, a.child.id, a.child.id, a.prefix()})
 			report.MatchedExecs++
 		}
-		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id})
+		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id, a.prefix()})
 	}
 	for i, rows := range [][]correlationEvent{events, extra} {
 		for n := range rows {
@@ -312,7 +354,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 			if e.id != a.shell.id && (e.typ == "execve" || before(e.scope, e.nativeTick) != a.shell) {
 				continue
 			}
-			out = append(out, correlationLink{a.call.id, e.id, a.child.id, correlation.ClaudeShellEdgePrefix})
+			out = append(out, correlationLink{a.call.id, e.id, a.child.id, a.prefix()})
 			if e.typ == "execve" {
 				report.MatchedExecs++
 			}

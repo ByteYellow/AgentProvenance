@@ -310,8 +310,10 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 			continue
 		}
 		child := a.corroboration
+		// Both timestamps are checked against process lifetimes on the same
+		// boot. The coarse realtime uncertainty applies only at app boundaries.
 		if a.decl.harness == "claude" && child != a.root && child.ppid == a.root.scope.pid && child.parentInstance == a.root.scope.instance &&
-			!blocked[generationKey(child.scope)] && !child.birthLower.Before(a.root.at) && child.image.matches(launchWords(a.decl.command)) {
+			!blocked[generationKey(child.scope)] && child.nativeBirth > a.root.nativeTick && child.image.matchesClaudeChild(launchWords(a.decl.command)) {
 			// The very exec that corroborated this declaration is a child of
 			// the shell, not an arbitrary descendant sharing its time window.
 			out = appendChildEffects(out, a, bounds, byGen[generationKey(child.scope)], graphOwner, starts)

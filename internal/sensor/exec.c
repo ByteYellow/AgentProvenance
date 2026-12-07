@@ -134,7 +134,18 @@ struct argv_val {
 	__s32 dirfd;
 	__u32 flags;
 	__u8 at;
+	__u8 limited;
+	__u8 argc;
+	__u8 incomplete;
 };
+
+// The loader sets this only after pinning a dedicated workspace cgroup.
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u64);
+} argv_scope SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -366,16 +377,26 @@ static __always_inline int capture_argv(struct named_sys_enter *ctx, int at) {
 	val->nr = (__s32)ctx->id;
 	val->start_ns = bpf_ktime_get_ns();
 	val->at = at;
+	val->limited = val->argc = val->incomplete = 0;
 	val->dirfd = at ? (__s32)ctx->args[0] : 0;
 	val->flags = at ? (__u32)ctx->args[4] : 0;
 	const char *const *argv = (const char *const *)ctx->args[at ? 2 : 1];
 #pragma unroll
 	for (int i = 0; i < MAX_ARGS; i++) {
 		const char *argp = NULL;
-		if (bpf_probe_read_user(&argp, sizeof(argp), &argv[i]) || !argp)
+		if (bpf_probe_read_user(&argp, sizeof(argp), &argv[i])) {
+			val->incomplete = 1;
+			break;
+		}
+		if (!argp)
 			break;
 		// Constant offset (i unrolled) and constant size -> verifier-safe.
-		bpf_probe_read_user_str(&val->args[i * ARG_SLOT], ARG_SLOT, argp);
+		long n = bpf_probe_read_user_str(&val->args[i * ARG_SLOT], ARG_SLOT, argp);
+		if (n <= 1)
+			val->incomplete = 1;
+		if (n == ARG_SLOT)
+			val->limited = 1;
+		val->argc = i + 1;
 	}
 	if (bpf_map_update_elem(&argv_scratch, &task, val, BPF_ANY))
 		count_drop();
@@ -451,6 +472,24 @@ int handle_exec(struct trace_event_raw_sched_process_exec *ctx) {
 	struct argv_val *val = bpf_map_lookup_elem(&argv_scratch, &task);
 	if (val) {
 		__builtin_memcpy(e->args, val->args, sizeof(e->args));
+		// Keep the original eight slots. Use the unused half only when the
+		// installed vector fits in full. Never read past arg_end into env.
+		e->daddr = val->incomplete;
+		if ((val->limited || val->incomplete) && val->argc <= MAX_ARGS/2) {
+			__u32 zero = 0;
+			__u64 *scope = bpf_map_lookup_elem(&argv_scope, &zero);
+			if (scope && *scope && *scope == e->cgroup_id) {
+				struct mm_struct *mm = BPF_CORE_READ((struct task_struct *)task, mm);
+				unsigned long start = BPF_CORE_READ(mm, arg_start);
+				unsigned long len = BPF_CORE_READ(mm, arg_end) - start;
+				if (start && len && len <= ARGS_BUF/2) {
+					if (!bpf_probe_read_user(&e->args[ARGS_BUF/2], len, (void *)start))
+						e->dport = len;
+					else
+						e->args[ARGS_BUF/2] = 0;
+				}
+			}
+		}
 		e->syscall_nr = val->nr;
 		e->dirfd = val->dirfd;
 		e->op_flags = val->flags;

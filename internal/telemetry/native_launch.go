@@ -88,15 +88,18 @@ func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeL
 			for rows.Next() {
 				var event, call, root, client, child, decl, input, session, tool, rpayload, cpayload, cgroup, clientGroup string
 				var pid, ppid, clientPID, childPID, childPPID int64
-				var kind, childGroup, childPayload string
+				var kind, childGroup, childPayload, edgeID string
 				if err := rows.Scan(&event, &call, &root, &client, &child, &decl, &input, &session, &tool, &pid, &ppid, &cgroup, &rpayload, &clientPID, &clientGroup, &cpayload,
-					&kind, &childPID, &childPPID, &childGroup, &childPayload); err != nil {
+					&kind, &childPID, &childPPID, &childGroup, &childPayload, &edgeID); err != nil {
 					rows.Close()
 					return nil, err
 				}
 				rule := correlation.NativeLaunchRule
 				if kind == correlation.LaunchChildEffect {
 					rule = correlation.NativeChildLaunchRule
+					if strings.HasPrefix(edgeID, correlation.LegacyChildLaunchPrefix) {
+						rule = correlation.LegacyChildLaunchRule
+					}
 				}
 				if previous := result[event]; previous != nil {
 					if previous.Rule != rule {
@@ -145,7 +148,7 @@ func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeL
 const launchReadSQL = `SELECT substr(g.to_id,15),g.from_id,g.source_event_id,coalesce(c.id,''),coalesce(x.id,''),coalesce(o.hash,''),coalesce(m.hash,''),
 	coalesce(a.session_id,''),coalesce(a.tool_name,''),coalesce(r.pid,0),coalesce(r.ppid,0),coalesce(r.cgroup_id,''),coalesce(r.payload,''),
 	coalesce(c.pid,0),coalesce(c.cgroup_id,''),coalesce(c.payload,''),g.edge_type,coalesce(x.pid,0),coalesce(x.ppid,0),
-	coalesce(x.cgroup_id,''),CASE WHEN g.edge_type='native_launch_child_effect' THEN coalesce(x.payload,'') ELSE '' END
+	coalesce(x.cgroup_id,''),CASE WHEN g.edge_type='native_launch_child_effect' THEN coalesce(x.payload,'') ELSE '' END,g.id
 	FROM graph_edges g
 	LEFT JOIN graph_edges p ON p.run_id=g.run_id AND p.edge_type='native_launch_parent' AND p.from_id='runtime_event/'||g.source_event_id AND p.id LIKE 'agent-native-launch-v1-%'
 	LEFT JOIN graph_edges d ON d.run_id=g.run_id AND d.edge_type='native_launch_declaration' AND d.from_id=g.from_id AND d.source_event_id=g.source_event_id AND d.id LIKE 'agent-native-launch-v1-%'
@@ -157,4 +160,4 @@ const launchReadSQL = `SELECT substr(g.to_id,15),g.from_id,g.source_event_id,coa
 	LEFT JOIN provenance_objects m ON m.run_id=g.run_id AND m.hash=i.to_id AND m.object_type='text_content'
 	LEFT JOIN agent_context_entries a ON a.run_id=g.run_id AND a.object_hash=o.hash AND a.tool_call_id=g.from_id AND a.kind='tool_call'
 	WHERE g.run_id=? AND ((g.edge_type='native_launch_effect' AND g.id LIKE 'agent-native-launch-v1-%')
-	OR (g.edge_type='native_launch_child_effect' AND g.id LIKE 'agent-native-child-launch-v1-%')) AND g.to_id IN `
+	OR (g.edge_type='native_launch_child_effect' AND (g.id LIKE '` + correlation.NativeChildLaunchPrefix + `%' OR g.id LIKE '` + correlation.LegacyChildLaunchPrefix + `%'))) AND g.to_id IN `

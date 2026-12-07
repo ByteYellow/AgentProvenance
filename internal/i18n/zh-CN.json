@@ -3296,6 +3296,7 @@
   "kernel event buffer in MiB (power of two, 1 to 256)": "内核事件缓冲区大小，单位 MiB（1～256，须为 2 的幂）",
   "operator-declared sensor placement: local_kernel, host_kernel or guest_kernel": "由部署方指定采集位置：local_kernel、host_kernel 或 guest_kernel",
   "Run ID for scoped read-only open metadata": "记录指定运行中的工作区只读打开操作",
+  "recover missing argv slots and commit to truncated commands from bounded installed arguments in the pinned cgroup": "仅在指定 cgroup 内核对启动成功后的参数，补回缺失项并为截断的命令保留摘要",
   "dedicated cgroup v2 directory for this Run": "本次运行独占的 cgroup v2 目录",
   "workspace directory in the sensor or selected workload mount": "采集器或指定任务挂载中的工作区目录",
   "resolve the workspace in the mount of this host-visible workload PID in the selected cgroup": "在指定 cgroup 的任务挂载中定位工作区，传入宿主机看到的任务 PID",
