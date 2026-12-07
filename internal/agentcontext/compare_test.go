@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -28,6 +29,73 @@ func snapshot(t *testing.T, s Service, run, key, kind, status string, body *stri
 	}
 	t.Fatal("snapshot not found")
 	return Entry{}
+}
+
+func TestFrozenSnapshotComparisonMatchesLive(t *testing.T) {
+	s, ctx := testService(t), context.Background()
+	first, second := `{"id":9007199254740993,"value":null}`, `{"id":9007199254740992}`
+	large := strings.Repeat("x", maxComparisonBytes+1)
+	entries := []Entry{
+		snapshot(t, s, "a", "first", "configuration", "ok", &first),
+		snapshot(t, s, "a", "second", "configuration", "ok", &second),
+		snapshot(t, s, "a", "missing", "configuration", "missing", nil),
+		snapshot(t, s, "a", "large", "configuration", "ok", &large),
+		snapshot(t, s, "a", "kind", "task", "ok", &first),
+	}
+	foreign := snapshot(t, s, "b", "foreign", "configuration", "ok", &first)
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	frozen := s.FrozenSnapshotComparer(cctx, "a")
+	for _, left := range entries {
+		for _, right := range entries {
+			want, werr := s.CompareSnapshots(ctx, "a", left.ID, "", right.ID)
+			got, err := frozen(left.ID, right.ID)
+			if fmt.Sprint(err) != fmt.Sprint(werr) || !reflect.DeepEqual(got, want) {
+				t.Fatalf("changed %s -> %s: %+v %v; want %+v %v", left.SourceKey, right.SourceKey, got, err, want, werr)
+			}
+		}
+	}
+	if _, err := frozen(entries[0].ID, foreign.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("cross-run lookup", err)
+	}
+	cancel()
+	if _, err := frozen(entries[0].ID, entries[1].ID); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled cache hit", err)
+	}
+}
+
+func TestFrozenSnapshotBodyRechecksMetadataAndScope(t *testing.T) {
+	s, ctx := testService(t), context.Background()
+	raw := "null"
+	e := snapshot(t, s, "run", "first", "task", "observed", &raw)
+	c := &snapshotCache{entries: map[string]Entry{}, values: map[snapshotKey]any{}, remaining: 1024}
+	if value, reason, err := c.value(ctx, s, e); err != nil || value != nil || reason != "" || len(c.values) != 1 {
+		t.Fatalf("JSON null: %v %s %v", value, reason, err)
+	}
+	bad := e
+	bad.Content.SHA256 = "other"
+	if _, _, err := c.value(ctx, s, bad); err == nil {
+		t.Fatal("mismatched digest accepted")
+	}
+	bad.Content.State = "excluded"
+	if _, reason, err := c.value(ctx, s, bad); err != nil || reason != "content_not_recorded" {
+		t.Fatal(reason, err)
+	}
+	c.remaining = 0
+	if _, err := s.compareSnapshots(ctx, "run", e.ID, "run", e.ID, c); err != nil || len(c.entries) > 0 {
+		t.Fatal("full cache did not fall back", err)
+	}
+	if _, err := s.DB.Exec("UPDATE provenance_objects SET path='missing' WHERE run_id=? AND hash=?", e.RunID, e.Content.Ref); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FrozenSnapshotComparer(ctx, e.RunID)(e.ID, e.ID); err == nil {
+		t.Fatal("cache survived across selections")
+	}
+	redacted := e
+	redacted.Content.Redacted = !e.Content.Redacted
+	if _, _, err := c.value(ctx, s, redacted); err == nil {
+		t.Fatal("different redaction domain used cached body")
+	}
 }
 
 func TestSnapshotComparisonDistinguishesMissingFromNull(t *testing.T) {

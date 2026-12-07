@@ -489,6 +489,7 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 		}
 		return out, nil
 	}
+	compareSnapshots := service.FrozenSnapshotComparer(ctx, run)
 	for _, entry := range contextData.Entries {
 		links, err := service.Links(ctx, run, entry.ID)
 		if err != nil {
@@ -539,7 +540,7 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 				Status: "unknown", Left: entry, Right: right, Changes: []agentcontext.SnapshotChange{}, Reason: "excluded"}
 			var err error
 			if entry.Content.State != "excluded" && right.Content.State != "excluded" {
-				comparison, err = service.CompareSnapshots(ctx, run, entry.ID, "", right.ID)
+				comparison, err = compareSnapshots(entry.ID, right.ID)
 			}
 			if err != nil {
 				return result, err

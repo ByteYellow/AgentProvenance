@@ -48,12 +48,7 @@ func (s Service) SnapshotFields(ctx context.Context, entry Entry) ([]SnapshotFie
 	if err != nil || reason != "" {
 		return nil, reason, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	var value, extra any
-	if decoder.Decode(&value) != nil || decoder.Decode(&extra) != io.EOF {
-		value = string(body)
-	}
+	value := decodeSnapshot(body)
 	fields := []SnapshotField{}
 	var visit func(string, any, int)
 	visit = func(path string, value any, depth int) {
@@ -114,13 +109,94 @@ func (s Service) CompareSnapshots(ctx context.Context, runID, leftID, rightRunID
 	if rightRunID == "" {
 		rightRunID = runID
 	}
+	return s.compareSnapshots(ctx, runID, leftID, rightRunID, rightID, nil)
+}
+
+// FrozenSnapshotComparer is for sequential use inside a single frozen run
+// projection. Never share the closure across exports or use it for live reads.
+func (s Service) FrozenSnapshotComparer(ctx context.Context, runID string) func(string, string) (SnapshotComparison, error) {
+	cache := &snapshotCache{entries: make(map[string]Entry), values: make(map[snapshotKey]any), remaining: 4 << 20}
+	return func(left, right string) (SnapshotComparison, error) {
+		return s.compareSnapshots(ctx, runID, left, runID, right, cache)
+	}
+}
+
+type snapshotKey struct {
+	ref, digest, scope, media string
+	size                      int64
+	redacted                  bool
+}
+
+// Bound both cardinality and encoded input bytes. A full cache falls back to
+// normal verification; it never reduces the set of comparisons.
+type snapshotCache struct {
+	entries   map[string]Entry
+	values    map[snapshotKey]any
+	remaining int
+}
+
+func (c *snapshotCache) entry(ctx context.Context, s Service, run, id string) (Entry, error) {
+	if c != nil {
+		if err := ctx.Err(); err != nil {
+			return Entry{}, err
+		}
+		if e, ok := c.entries[id]; ok {
+			return e, nil
+		}
+	}
+	e, err := s.entry(ctx, run, id)
+	if err == nil && c != nil && len(c.entries) < 256 && c.remaining > 0 {
+		if raw, err := json.Marshal(e); err == nil && len(raw) <= c.remaining {
+			c.entries[id] = e
+			c.remaining -= len(raw)
+		}
+	}
+	return e, err
+}
+
+func decodeSnapshot(body []byte) any {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var value, extra any
+	if decoder.Decode(&value) != nil || decoder.Decode(&extra) != io.EOF {
+		return string(body)
+	}
+	return value
+}
+
+func (c *snapshotCache) value(ctx context.Context, s Service, e Entry) (any, string, error) {
+	ref := e.Content
+	var key snapshotKey
+	if c != nil && ref.State == "stored" && ref.Bytes != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		key = snapshotKey{ref: ref.Ref, digest: ref.SHA256, scope: ref.DigestScope, media: ref.MediaType, size: *ref.Bytes, redacted: ref.Redacted}
+		if v, ok := c.values[key]; ok {
+			return v, "", nil
+		}
+	}
+	body, reason, err := s.comparisonBody(ctx, e)
+	if err != nil || reason != "" {
+		return nil, reason, err
+	}
+	v := decodeSnapshot(body)
+	cost := len(body) + len(key.ref) + len(key.digest) + len(key.scope) + len(key.media)
+	if c != nil && len(c.values) < 256 && cost <= c.remaining {
+		c.values[key] = v
+		c.remaining -= cost
+	}
+	return v, "", nil
+}
+
+func (s Service) compareSnapshots(ctx context.Context, runID, leftID, rightRunID, rightID string, cache *snapshotCache) (SnapshotComparison, error) {
 	result := SnapshotComparison{SchemaVersion: SchemaVersion, Scope: "recorded_values", Status: "unknown", Changes: []SnapshotChange{}}
 	var err error
-	result.Left, err = s.entry(ctx, runID, leftID)
+	result.Left, err = cache.entry(ctx, s, runID, leftID)
 	if err != nil {
 		return result, err
 	}
-	result.Right, err = s.entry(ctx, rightRunID, rightID)
+	result.Right, err = cache.entry(ctx, s, rightRunID, rightID)
 	if err != nil {
 		return result, err
 	}
@@ -134,27 +210,18 @@ func (s Service) CompareSnapshots(ctx context.Context, runID, leftID, rightRunID
 	if leftKind != rightKind || (leftKind != "task" && leftKind != "configuration" && leftKind != "approval") {
 		return result, fmt.Errorf("%w: select two task, configuration, or approval records of the same kind", ErrInvalidArgument)
 	}
-	left, reason, err := s.comparisonBody(ctx, result.Left)
+	left, reason, err := cache.value(ctx, s, result.Left)
 	if err != nil || reason != "" {
 		result.Reason = reason
 		return result, err
 	}
-	right, reason, err := s.comparisonBody(ctx, result.Right)
+	right, reason, err := cache.value(ctx, s, result.Right)
 	if err != nil || reason != "" {
 		result.Reason = reason
 		return result, err
 	}
-	decode := func(b []byte) any {
-		dec := json.NewDecoder(bytes.NewReader(b))
-		dec.UseNumber()
-		var v, extra any
-		if dec.Decode(&v) == nil && dec.Decode(&extra) == io.EOF {
-			return v
-		}
-		return string(b)
-	}
-	a := map[string]any{"status": result.Left.Status, "content": decode(left)}
-	b := map[string]any{"status": result.Right.Status, "content": decode(right)}
+	a := map[string]any{"status": result.Left.Status, "content": left}
+	b := map[string]any{"status": result.Right.Status, "content": right}
 	result.Status = "same"
 	if !reflect.DeepEqual(a, b) {
 		result.Status = "different"
