@@ -26,23 +26,34 @@ func newKernelCheckpointer(events *ebpf.Map) (*kernelCheckpointer, error) {
 	if err != nil {
 		return nil, err
 	}
+	program, err := ebpf.NewProgram(&ebpf.ProgramSpec{Name: "ap_checkpoint", Type: ebpf.SocketFilter,
+		License: "Apache-2.0", Instructions: checkpointInstructions(request.FD(), events.FD())})
+	if err != nil {
+		request.Close()
+		return nil, err
+	}
+	return &kernelCheckpointer{request, program}, nil
+}
+
+func checkpointInstructions(requestFD, eventsFD int) asm.Instructions {
 	code := asm.Instructions{
 		asm.StoreImm(asm.RFP, -4, 0, asm.Word),
-		asm.LoadMapPtr(asm.R1, request.FD()),
+		asm.LoadMapPtr(asm.R1, requestFD),
 		asm.Mov.Reg(asm.R2, asm.RFP),
 		asm.Add.Imm(asm.R2, -4),
 		asm.FnMapLookupElem.Call(),
 		asm.JEq.Imm(asm.R0, 0, "missing"),
 		asm.LoadMem(asm.R8, asm.R0, 0, asm.DWord),
-		asm.LoadMapPtr(asm.R1, events.FD()),
+		asm.LoadMapPtr(asm.R1, eventsFD),
 		asm.Mov.Imm(asm.R2, sensorEventBytes),
 		asm.Mov.Imm(asm.R3, 0),
 		asm.FnRingbufReserve.Call(),
 		asm.JEq.Imm(asm.R0, 0, "full"),
 		asm.Mov.Reg(asm.R6, asm.R0),
+		asm.Mov.Imm(asm.R7, 0),
 	}
 	for offset := 0; offset < sensorEventBytes; offset += 8 {
-		code = append(code, asm.StoreImm(asm.R6, int16(offset), 0, asm.DWord))
+		code = append(code, asm.StoreMem(asm.R6, int16(offset), asm.R7, asm.DWord))
 	}
 	code = append(code,
 		asm.StoreImm(asm.R6, 0, eventCaptureBoundary, asm.Word),
@@ -56,13 +67,7 @@ func newKernelCheckpointer(events *ebpf.Map) (*kernelCheckpointer, error) {
 		asm.Mov.Imm(asm.R0, 1).WithSymbol("full"), asm.Return(),
 		asm.Mov.Imm(asm.R0, 2).WithSymbol("missing"), asm.Return(),
 	)
-	program, err := ebpf.NewProgram(&ebpf.ProgramSpec{Name: "ap_checkpoint", Type: ebpf.SocketFilter,
-		License: "Apache-2.0", Instructions: code})
-	if err != nil {
-		request.Close()
-		return nil, err
-	}
-	return &kernelCheckpointer{request, program}, nil
+	return code
 }
 
 func (k *kernelCheckpointer) close() {
