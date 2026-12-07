@@ -55,9 +55,15 @@ func TestClaudeSequenceLensRequiresBothSteps(t *testing.T) {
 	}
 	add("association", "call", "runtime_event/shell", "agent_syscall", "second")
 	add("proof-last", "runtime_event/first", "runtime_event/second", correlation.NativeShellProofType, "exit")
-	for _, complete := range []bool{false, true} {
-		if complete {
+	for _, id := range []string{"client", "shell", "first", "second"} {
+		insertLensEvent(t, db, id, "execve", "{}", "now")
+	}
+	for _, stage := range []string{"missing first", "missing exit", "complete"} {
+		switch stage {
+		case "missing exit":
 			add("proof-first", "runtime_event/shell", "runtime_event/first", correlation.NativeShellProofType, "client")
+		case "complete":
+			insertLensEvent(t, db, "exit", "process_exit", "{}", "now")
 		}
 		edges, err := graphLensEdges(db, "run-lens")
 		if err != nil {
@@ -68,9 +74,9 @@ func TestClaudeSequenceLensRequiresBothSteps(t *testing.T) {
 			t.Fatal("missing shell link")
 		}
 		e := edges[i]
-		if !complete {
+		if stage != "complete" {
 			if e.Data["support_status"] != "launcher_proof_missing_or_ambiguous" {
-				t.Fatal("partial sequence presented as complete")
+				t.Fatalf("partial sequence presented as complete: %s", stage)
 			}
 		} else if !slices.Equal(e.EvidenceRefs, []string{"call", "runtime_event/shell", "runtime_event/second", "runtime_event/first", "runtime_event/exit", "runtime_event/client"}) {
 			t.Fatal(e.EvidenceRefs)

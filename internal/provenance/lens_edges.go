@@ -15,7 +15,14 @@ import (
 func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	rows, err := db.Query(`SELECT e.id, e.from_id, e.to_id, e.edge_type, COALESCE(e.source_event_id,''), e.created_at,
 		COALESCE(d.rule_version,''), COALESCE(d.confidence,0), COALESCE(d.association,'{}'), COALESCE(ep.payload,'{}'),
-		CASE WHEN e.edge_type='native_terminal_receipt' THEN EXISTS(SELECT 1 FROM provenance_objects o WHERE o.hash=e.to_id AND o.run_id=e.run_id AND o.object_type='agent_context') ELSE 0 END
+		CASE WHEN e.edge_type='native_terminal_receipt' THEN EXISTS(SELECT 1 FROM provenance_objects o WHERE o.hash=e.to_id AND o.run_id=e.run_id AND o.object_type='agent_context') ELSE 0 END,
+		CASE WHEN e.edge_type='native_shell_launch_proof' AND e.id LIKE '`+correlation.ClaudeSequenceEdgePrefix+`proof-%' THEN
+			COALESCE((SELECT s.event_type FROM events s
+				JOIN events parent ON parent.run_id=s.run_id AND parent.id=substr(e.from_id,15) AND parent.source=s.source AND parent.event_type='execve'
+				JOIN events child ON child.run_id=s.run_id AND child.id=substr(e.to_id,15) AND child.source=s.source AND child.event_type='execve'
+				WHERE s.run_id=e.run_id AND s.id=e.source_event_id AND s.source='agentprov_ebpf'
+				AND s.cgroup_id=parent.cgroup_id AND s.cgroup_id=child.cgroup_id AND (s.event_type!='process_exit' OR s.pid=parent.pid)), '')
+		ELSE '' END
 		FROM graph_edges e LEFT JOIN intent_diffs d ON d.run_id=e.run_id AND d.id=CASE e.edge_type
 			WHEN 'intent_contract' THEN e.to_id WHEN 'intent_diff_effect' THEN e.from_id ELSE '' END
 		LEFT JOIN events ep ON ep.run_id=e.run_id AND ep.id=e.source_event_id AND ep.source='endpoint_capture'
@@ -26,6 +33,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	defer rows.Close()
 	var edges []GraphLensEdge
 	proofs := make(map[string][]GraphLensEdge)
+	sequenceSources := map[string]string{}
 	type terminalKey struct{ call, exec string }
 	receipts := map[terminalKey]map[string]bool{}
 	for rows.Next() {
@@ -33,7 +41,8 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		var intentRule, associationJSON, endpointPayload string
 		var intentConfidence float64
 		var indexed bool
-		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID, &edge.EdgeType, &edge.SourceEventID, &edge.CreatedAt, &intentRule, &intentConfidence, &associationJSON, &endpointPayload, &indexed); err != nil {
+		var sourceType string
+		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID, &edge.EdgeType, &edge.SourceEventID, &edge.CreatedAt, &intentRule, &intentConfidence, &associationJSON, &endpointPayload, &indexed, &sourceType); err != nil {
 			return nil, err
 		}
 		if err := endpointEdgeMetadata(&edge, endpointPayload); err != nil {
@@ -62,6 +71,9 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		if edge.EdgeType == correlation.NativeShellProofType && correlation.IsClaudeShellProof(edge.ID) {
 			edge.Derived, edge.DerivationRule = true, correlation.AppProcessRule(edge.ID)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID, "runtime_event/" + edge.SourceEventID}
+			if edge.DerivationRule == correlation.ClaudeSequenceMethod {
+				sequenceSources[edge.ID] = sourceType
+			}
 			if edge.SourceEventID != "" && strings.HasPrefix(edge.FromID, "runtime_event/") && strings.HasPrefix(edge.ToID, "runtime_event/") {
 				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
 			}
@@ -168,7 +180,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			// The last exec is corroborated by the first exec's exit.
 			// The preceding proof supplies the shell and its client.
 			first := proofs[matches[0].FromID]
-			if len(first) != 1 || first[0].DerivationRule != e.DerivationRule {
+			if len(first) != 1 || first[0].DerivationRule != e.DerivationRule || sequenceSources[matches[0].ID] != "process_exit" || sequenceSources[first[0].ID] != "execve" {
 				e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
 				continue
 			}

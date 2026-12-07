@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
 
 func addBashDeclaration(t *testing.T, db *sql.DB, cid, session string) {
@@ -34,7 +36,7 @@ func addLaunchImage(t *testing.T, db *sql.DB, id, kind, path string, argv []stri
 }
 
 func TestClaudeConditionalLaunch(t *testing.T) {
-	for _, mode := range []string{"ordered", "failed", "missing exit", "overlap", "reused parent", "truncated", "duplicate", "competitor", "different command", "pipeline", "different declaration"} {
+	for _, mode := range []string{"ordered", "failed", "missing exit", "overlap", "reused parent", "truncated", "duplicate", "competitor", "different command", "pipeline", "different declaration", "second reexec", "second tied", "lost exit"} {
 		t.Run(mode, func(t *testing.T) {
 			db, paths := openTestStore(t)
 			cmd := "git status && git diff -- 'some file'"
@@ -57,6 +59,7 @@ func TestClaudeConditionalLaunch(t *testing.T) {
 				first[1] = "log"
 			}
 			addLaunchImage(t, db, "first", "execve", "/bin/git", first, 101, 100, 4, 520, 500, 530, mode == "truncated")
+			addLaunchImage(t, db, "first-effect", "file_open", "/work/first", nil, 101, 100, 4, 520, 500, 535, false)
 			if mode == "duplicate" {
 				addLaunchImage(t, db, "again", "execve", "/bin/git", first, 103, 100, 4, 521, 500, 531, false)
 			}
@@ -73,13 +76,38 @@ func TestClaudeConditionalLaunch(t *testing.T) {
 				putGenerationFixture(t, db, generationFixture{id: "exit", kind: "process_exit", pid: 101, sec: 5, birth: 520, tick: tick,
 					fields: map[string]any{"termination": "exit", "exit_code": code, "raw_exit_status": code << 8}})
 			}
+			if mode == "second reexec" || mode == "second tied" {
+				at := uint64(555)
+				if mode == "second tied" {
+					at = 560
+				}
+				addLaunchImage(t, db, "other-image", "execve", "/bin/other", []string{"other"}, 102, 100, 5, 550, parent, at, false)
+			}
 			addLaunchImage(t, db, "second", "execve", "/bin/git", []string{"git", "diff", "--", "some file"}, 102, 100, 6, 550, parent, 560, false)
+			addLaunchImage(t, db, "second-effect", "file_open", "/work/second", nil, 102, 100, 6, 550, parent, 565, false)
+			lookup := func(id string) *telemetry.NativeLaunchEvidence {
+				t.Helper()
+				r, err := telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{RunID: "run", EventID: id})
+				if err != nil || len(r.Items) != 1 {
+					t.Fatalf("lookup %s: %v (%d items)", id, err, len(r.Items))
+				}
+				return r.Items[0].NativeLaunch
+			}
 			for range 2 {
 				report, err := CorrelateSyscallsWithReport(db, "run")
 				if err != nil {
 					t.Fatal(err)
 				}
 				owner := correlationLinks(t, db)["shell"]
+				if mode == "lost exit" {
+					if _, err := db.Exec("DELETE FROM events WHERE id='exit'"); err != nil {
+						t.Fatal(err)
+					}
+					if v := lookup("shell"); v == nil || v.Status != "support_incomplete" {
+						t.Fatalf("missing exit: %+v", v)
+					}
+					break
+				}
 				if mode != "ordered" {
 					if owner != "" || report.PhysicalLaunches != 0 {
 						t.Fatalf("unsupported launch: %q, %d", owner, report.PhysicalLaunches)
@@ -92,6 +120,12 @@ func TestClaudeConditionalLaunch(t *testing.T) {
 				var n int
 				if err := db.QueryRow("SELECT count(*) FROM graph_edges WHERE edge_type='native_shell_launch_proof' AND source_event_id IN ('client','exit')").Scan(&n); err != nil || n != 2 {
 					t.Fatalf("sequence support: %d, %v", n, err)
+				}
+				for _, child := range []string{"first", "second"} {
+					v := lookup(child + "-effect")
+					if v == nil || v.Status != "inferred" || v.Call != "call" || v.Root != "shell" || v.Corroboration != child {
+						t.Errorf("%s effect: %+v", child, v)
+					}
 				}
 			}
 		})

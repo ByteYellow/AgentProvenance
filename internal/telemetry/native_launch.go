@@ -96,8 +96,11 @@ func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeL
 				var event, call, root, client, child, decl, input, session, tool, rpayload, cpayload, cgroup, clientGroup string
 				var pid, ppid, clientPID, childPID, childPPID int64
 				var kind, childGroup, childPayload, edgeID string
+				var sequence bool
+				var first, firstPayload, exitPayload string
+				var firstPID int64
 				if err := rows.Scan(&event, &call, &root, &client, &child, &decl, &input, &session, &tool, &pid, &ppid, &cgroup, &rpayload, &clientPID, &clientGroup, &cpayload,
-					&kind, &childPID, &childPPID, &childGroup, &childPayload, &edgeID); err != nil {
+					&kind, &childPID, &childPPID, &childGroup, &childPayload, &edgeID, &sequence, &first, &firstPID, &firstPayload, &exitPayload); err != nil {
 					rows.Close()
 					return nil, err
 				}
@@ -127,6 +130,17 @@ func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeL
 				if r.instance == "" || r.parent == "" || c.instance != r.parent || c.host != r.host || ev.host != r.host || ev.boot != r.boot {
 					continue
 				}
+				if sequence {
+					// A partial export must not turn A && B into a single-command proof.
+					f := readLaunchIdentity(firstPayload, firstPID, pid)
+					end := readLaunchIdentity(exitPayload, firstPID, 0)
+					if f.instance == "" || f.parent != r.instance || f.host != r.host || f.boot != r.boot || end.host != f.host || end.instance != f.instance {
+						continue
+					}
+					if kind == correlation.LaunchChildEffect && ev.instance == f.instance {
+						child, childPID, childPPID, childGroup, childPayload = first, firstPID, pid, cgroup, firstPayload
+					}
+				}
 				if kind == correlation.LaunchChildEffect {
 					ch := readLaunchIdentity(childPayload, childPID, childPPID)
 					if h != "claude" || child == root || childPID == pid || childPID != e.PID || childPPID != pid || e.PPID != pid || childGroup != cgroup ||
@@ -155,7 +169,8 @@ func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeL
 const launchReadSQL = `SELECT substr(g.to_id,15),g.from_id,g.source_event_id,coalesce(c.id,''),coalesce(x.id,''),coalesce(o.hash,''),coalesce(m.hash,''),
 	coalesce(a.session_id,''),coalesce(a.tool_name,''),coalesce(r.pid,0),coalesce(r.ppid,0),coalesce(r.cgroup_id,''),coalesce(r.payload,''),
 	coalesce(c.pid,0),coalesce(c.cgroup_id,''),coalesce(c.payload,''),g.edge_type,coalesce(x.pid,0),coalesce(x.ppid,0),
-	coalesce(x.cgroup_id,''),CASE WHEN g.edge_type='native_launch_child_effect' THEN coalesce(x.payload,'') ELSE '' END,g.id
+	coalesce(x.cgroup_id,''),CASE WHEN g.edge_type='native_launch_child_effect' THEN coalesce(x.payload,'') ELSE '' END,g.id,
+	coalesce(p.id LIKE '` + correlation.SequenceParentPrefix + `%',0),coalesce(f.id,''),coalesce(f.pid,0),coalesce(f.payload,''),coalesce(z.payload,'')
 	FROM graph_edges g
 	LEFT JOIN graph_edges p ON p.run_id=g.run_id AND p.edge_type='native_launch_parent' AND p.from_id='runtime_event/'||g.source_event_id AND p.id LIKE 'agent-native-launch-v1-%'
 	LEFT JOIN graph_edges d ON d.run_id=g.run_id AND d.edge_type='native_launch_declaration' AND d.from_id=g.from_id AND d.source_event_id=g.source_event_id AND d.id LIKE 'agent-native-launch-v1-%'
@@ -163,6 +178,12 @@ const launchReadSQL = `SELECT substr(g.to_id,15),g.from_id,g.source_event_id,coa
 	LEFT JOIN events r ON r.run_id=g.run_id AND r.id=g.source_event_id AND r.source='agentprov_ebpf' AND r.event_type='execve'
 	LEFT JOIN events c ON c.run_id=g.run_id AND c.id=substr(p.to_id,15) AND p.to_id='runtime_event/'||c.id AND c.source='agentprov_ebpf' AND c.event_type='execve'
 	LEFT JOIN events x ON x.run_id=g.run_id AND x.id=p.source_event_id AND x.source='agentprov_ebpf' AND x.event_type='execve'
+	LEFT JOIN graph_edges a1 ON p.id LIKE '` + correlation.SequenceParentPrefix + `%' AND a1.run_id=g.run_id AND a1.from_id=p.from_id AND a1.source_event_id=c.id
+		AND a1.edge_type='native_shell_launch_proof' AND a1.id LIKE '` + correlation.ClaudeSequenceEdgePrefix + `proof-%'
+	LEFT JOIN graph_edges a2 ON a2.run_id=g.run_id AND a2.from_id=a1.to_id AND a2.to_id='runtime_event/'||x.id
+		AND a2.edge_type='native_shell_launch_proof' AND a2.id LIKE '` + correlation.ClaudeSequenceEdgePrefix + `proof-%'
+	LEFT JOIN events f ON f.run_id=g.run_id AND f.id=substr(a1.to_id,15) AND f.source='agentprov_ebpf' AND f.event_type='execve' AND f.ppid=r.pid AND f.cgroup_id=r.cgroup_id
+	LEFT JOIN events z ON z.run_id=g.run_id AND z.id=a2.source_event_id AND z.source='agentprov_ebpf' AND z.event_type='process_exit' AND z.pid=f.pid AND z.cgroup_id=f.cgroup_id
 	LEFT JOIN provenance_objects o ON o.run_id=g.run_id AND o.hash=d.to_id AND o.object_type='agent_context'
 	LEFT JOIN provenance_objects m ON m.run_id=g.run_id AND m.hash=i.to_id AND m.object_type='text_content'
 	LEFT JOIN agent_context_entries a ON a.run_id=g.run_id AND a.object_hash=o.hash AND a.tool_call_id=g.from_id AND a.kind='tool_call'

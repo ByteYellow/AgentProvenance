@@ -487,7 +487,9 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 			// The first process must finish successfully before the second
 			// is born. Ordering two exec timestamps alone would admit pipes.
 			b := boundaries[left.child.scope]
+			next := boundaries[right.child.scope]
 			if left.step != 1 || right.step != 2 || left.call.id != right.call.id || left.shell.id != right.shell.id ||
+				next[0] != right.child || len(next) > 1 && next[1].nativeTick == right.child.nativeTick ||
 				len(b) != 2 || b[0] != left.child || !b[1].exitOK || b[0].nativeTick >= b[1].nativeTick || b[1].nativeTick >= right.child.nativeBirth {
 				continue
 			}

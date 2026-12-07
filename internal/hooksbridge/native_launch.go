@@ -23,13 +23,18 @@ func nativeClient(e *correlationEvent, name string) bool {
 		path.Base(e.image.path) == name && path.Base(e.image.argv[0]) == name
 }
 
-type launchEdge struct{ kind, from, to, source string }
+type launchEdge struct {
+	kind, from, to, source string
+	sequenceParent         bool
+}
 
 func (e launchEdge) persist(stmt *sql.Stmt, run, now string) error {
 	hash := sha256.Sum256([]byte(strings.Join([]string{run, e.kind, e.from, e.to, e.source}, "\x00")))
 	prefix := correlation.NativeLaunchPrefix
 	if e.kind == correlation.LaunchChildEffect {
 		prefix = correlation.NativeChildLaunchPrefix
+	} else if e.sequenceParent {
+		prefix = correlation.SequenceParentPrefix
 	}
 	_, err := stmt.Exec(prefix+hex.EncodeToString(hash[:]), run, e.from, e.to, e.kind, e.source, now)
 	return err
@@ -302,23 +307,27 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 			}
 			// Supplemental rows also include pre-assigned records outside the
 			// physical-effect vocabulary (for example model or session metadata).
-			out = append(out, launchEdge{correlation.LaunchEffect, call, "runtime_event/" + e.id, a.root.id})
+			out = append(out, launchEdge{kind: correlation.LaunchEffect, from: call, to: "runtime_event/" + e.id, source: a.root.id})
 		}
 		if before == len(out) {
 			continue
 		}
-		child := a.corroboration
-		// Both timestamps are checked against process lifetimes on the same
-		// boot. The coarse realtime uncertainty applies only at app boundaries.
-		if a.decl.harness == "claude" && child != a.root && child.ppid == a.root.scope.pid && child.parentInstance == a.root.scope.instance &&
-			!blocked[generationKey(child.scope)] && child.nativeBirth > a.root.nativeTick && child.image.matchesClaudeChild(launchWords(a.decl.command)) {
-			// The very exec that corroborated this declaration is a child of
-			// the shell, not an arbitrary descendant sharing its time window.
-			out = appendChildEffects(out, a, bounds, byGen[generationKey(child.scope)], graphOwner, claude[a.root.id].childUntil)
+		// claudeLaunchLinks already matched each literal to its direct child.
+		// In an AND list each child has its own image lifetime.
+		proof := claude[a.root.id]
+		for _, id := range []string{proof.first, proof.child} {
+			if id == "" {
+				continue
+			}
+			child := byID[id]
+			k := generationKey(child.scope)
+			if !blocked[k] {
+				out = appendChildEffects(out, a, child, bounds, byGen[k], graphOwner, proof.childUntil)
+			}
 		}
-		out = append(out, launchEdge{correlation.LaunchParent, "runtime_event/" + a.root.id, "runtime_event/" + a.client.id, a.corroboration.id},
-			launchEdge{correlation.LaunchDeclaration, call, a.decl.ref, a.root.id},
-			launchEdge{correlation.LaunchInput, a.decl.ref, a.decl.body, a.root.id})
+		out = append(out, launchEdge{kind: correlation.LaunchParent, from: "runtime_event/" + a.root.id, to: "runtime_event/" + a.client.id, source: a.corroboration.id, sequenceParent: proof.first != ""},
+			launchEdge{kind: correlation.LaunchDeclaration, from: call, to: a.decl.ref, source: a.root.id},
+			launchEdge{kind: correlation.LaunchInput, from: a.decl.ref, to: a.decl.body, source: a.root.id})
 		launchCount++
 		effectCount += len(out) - before - 3
 	}
@@ -327,8 +336,7 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 	return out, nil
 }
 
-func appendChildEffects(out []launchEdge, a physicalLaunch, bounds map[processScope][]*correlationEvent, events []*correlationEvent, owners map[string]string, until time.Time) []launchEdge {
-	child := a.corroboration
+func appendChildEffects(out []launchEdge, a physicalLaunch, child *correlationEvent, bounds map[processScope][]*correlationEvent, events []*correlationEvent, owners map[string]string, until time.Time) []launchEdge {
 	cb := bounds[child.scope]
 	if len(cb) == 0 || cb[0].id != child.id {
 		return out
@@ -360,7 +368,7 @@ func appendChildEffects(out []launchEdge, a physicalLaunch, bounds map[processSc
 			e.syscallStart != 0 && (e.syscallStart < child.nativeTick || e.syscallStart > e.nativeTick)) {
 			continue
 		}
-		out = append(out, launchEdge{correlation.LaunchChildEffect, a.call.id, "runtime_event/" + e.id, a.root.id})
+		out = append(out, launchEdge{kind: correlation.LaunchChildEffect, from: a.call.id, to: "runtime_event/" + e.id, source: a.root.id})
 	}
 	return out
 }

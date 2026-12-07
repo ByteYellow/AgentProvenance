@@ -183,9 +183,11 @@ existing evidence keeps its original interpretation.
 
 For a Claude Code Bash call such as `git status && git diff`, rule v7
 checks both commands against the saved input. Each must match a unique
-direct child of the same shell. The first must exit successfully before
-the second process starts. The graph links the two launches through that
-exit record. This rule covers two literal commands, not pipelines or
+direct child of the same shell, starting with that child's first observed
+program. The first child must exit successfully before the second starts.
+File and network operations are attributed to the child that performed
+them. If a replay omits the exit record, the launch evidence is marked
+incomplete. This rule covers two literal commands, not pipelines or
 commands with substitutions.
 
 For overlapping Claude Code calls, a retained `Read` (v3) or native

@@ -8,6 +8,7 @@ const (
 	NativeImageDisplayFallback = "image_display_fallback"
 	NativeLaunchRule           = "agentprov.native_shell_generation/v1"
 	NativeLaunchPrefix         = "agent-native-launch-v1-"
+	SequenceParentPrefix       = NativeLaunchPrefix + "and-"
 	LaunchEffect               = "native_launch_effect"
 	LaunchDeclaration          = "native_launch_declaration"
 	LaunchInput                = "native_launch_input"
