@@ -14,7 +14,6 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/provenance"
 	"github.com/byteyellow/agentprovenance/internal/staticdata"
-	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
 
 type ReplayPages struct {
@@ -295,14 +294,6 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 			return result, err
 		}
 	}
-	timeline, err := telemetry.ListEventsFiltered(s.DB, telemetry.Filter{RunID: run})
-	if err != nil {
-		return result, err
-	}
-	result.Timeline, err = w.JSON(timeline)
-	if err != nil {
-		return result, err
-	}
 	events, eventCount, err := s.queryEventsPage(run, eventQuery{}, 1000000, 0)
 	if err != nil {
 		return result, err
@@ -310,7 +301,9 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 	if eventCount != len(events) {
 		return result, fmt.Errorf("public replay exceeds the event export limit")
 	}
+	// Same frozen set, ordering and attribution, shared by both readers.
 	result.Events, err = w.JSON(events)
+	result.Timeline = result.Events
 	if err != nil {
 		return result, err
 	}

@@ -437,7 +437,7 @@ paths:
     get:
       operationId: explain_correlations
       summary: 运行时事件与 ToolCallScope 的关联依据（agentprovenance.telemetry_correlations/v1）
-      description: 可选的 native_launch 字段根据原生工具声明与内核事件关联一次实际的 shell 启动。状态为 inferred、ambiguous 或 support_incomplete。如果具体操作由已核实的直接子进程执行，performing_process_instance_id 指向该子进程，process_instance_id 仍指向外层 shell。已记录的执行范围单独保留，此字段不标注重试序号。
+      description: 每条记录的 attribution（agentprov.execution_attribution/v1）给出归因等级 grade、原因码 reasons 和逐跳依据 hops。各跳分别记录执行坐标、来源、规则版本、核验状态和证据引用。原始匹配和候选集合另行保留。查询时重建的绑定标为 match.reconstructed，无法据此确认当时的派单。可选的 native_launch 字段根据原生工具声明与内核事件关联一次实际的 shell 启动。状态为 inferred、ambiguous 或 support_incomplete。如果具体操作由已核实的直接子进程执行，performing_process_instance_id 指向该子进程，process_instance_id 仍指向外层 shell。已记录的执行范围单独保留，此字段不标注重试序号。
       parameters:
       - $ref: '#/components/parameters/run'
       - name: event

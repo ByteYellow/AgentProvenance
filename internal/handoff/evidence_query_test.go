@@ -116,6 +116,9 @@ func TestExecutionLinksSignedRoundTripAndMissingSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	partial := oneExecutionLink(t, db, a.LocalRunID, "incoming")
+	if partial.Attribution.Grade != "unknown" || expected.Attribution.Grade != "bound" {
+		t.Fatalf("missing admission upgraded: %+v %+v", partial.Attribution, expected.Attribution)
+	}
 	if partial.Admission != nil || partial.Basis != "unanchored_delivery" || len(partial.Issues) != 1 || partial.Issues[0] != "source_admission_not_included" {
 		t.Fatalf("execution-only import invented source availability: %+v", partial)
 	}

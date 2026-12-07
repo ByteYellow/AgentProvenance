@@ -19,10 +19,11 @@ type CorrelationReportOptions struct {
 }
 
 type ExecutorRegistrationStatus struct {
-	Run    string   `json:"run_id"`
-	Ref    string   `json:"registration_ref"`
-	Status string   `json:"status"`
-	Issues []string `json:"issues,omitempty"`
+	Reasons []correlation.Diagnostic `json:"reasons,omitempty"`
+	Run     string                   `json:"run_id"`
+	Ref     string                   `json:"registration_ref"`
+	Status  string                   `json:"status"`
+	Issues  []string                 `json:"issues,omitempty"`
 }
 
 type CorrelationReport struct {
@@ -37,13 +38,14 @@ type CorrelationReport struct {
 }
 
 type CorrelationEvidence struct {
-	Event           CorrelationEvent      `json:"event"`
-	RawIdentity     CorrelationIdentity   `json:"raw_identity"`
-	ResolvedContext CorrelationContext    `json:"resolved_context"`
-	Binding         *CorrelationBinding   `json:"binding,omitempty"`
-	Match           CorrelationMatch      `json:"match"`
-	NativeLaunch    *NativeLaunchEvidence `json:"native_launch,omitempty"`
-	Drilldowns      []string              `json:"drilldowns,omitempty"`
+	Attribution     correlation.Attribution `json:"attribution"`
+	Event           CorrelationEvent        `json:"event"`
+	RawIdentity     CorrelationIdentity     `json:"raw_identity"`
+	ResolvedContext CorrelationContext      `json:"resolved_context"`
+	Binding         *CorrelationBinding     `json:"binding,omitempty"`
+	Match           CorrelationMatch        `json:"match"`
+	NativeLaunch    *NativeLaunchEvidence   `json:"native_launch,omitempty"`
+	Drilldowns      []string                `json:"drilldowns,omitempty"`
 }
 
 type CorrelationEvent struct {
@@ -93,6 +95,7 @@ type CorrelationBinding struct {
 }
 
 type CorrelationMatch struct {
+	Reconstructed       bool     `json:"reconstructed,omitempty"`
 	Status              string   `json:"status"`
 	Method              string   `json:"method"`
 	Confidence          float64  `json:"confidence"`
@@ -123,12 +126,16 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 			return CorrelationReport{}, err
 		}
 	}
+	for i := range registrations {
+		registrations[i].Reasons = registrationReasons(registrations[i].Issues)
+	}
 	for _, event := range events {
 		item, err := buildCorrelationEvidence(db, event)
 		if err != nil {
 			return CorrelationReport{}, err
 		}
 		item.NativeLaunch = launches[event.ID]
+		item.Attribution = explainAttribution(event, item.Match, item.Binding, item.NativeLaunch)
 		items = append(items, item)
 	}
 	report := CorrelationReport{
@@ -157,11 +164,11 @@ func correlationReportEvents(db *sql.DB, opts CorrelationReportOptions) ([]Event
 		COALESCE(process_id, ''), COALESCE(snapshot_id, ''), COALESCE(raw_event_id, ''),
 		COALESCE(correlation_method, ''), COALESCE(correlation_confidence, 0),
 		COALESCE(container_id, ''), COALESCE(cgroup_id, ''), COALESCE(pid, 0),
-		COALESCE(tgid, 0), COALESCE(ppid, 0),
+		COALESCE(tgid, 0), COALESCE(ppid, 0), COALESCE(binding_source, ''),
 		source, event_type, payload, created_at
 		FROM events WHERE id = ?`, opts.EventID).Scan(&event.ID, &event.RunID, &event.SessionID, &event.ToolCallID,
 		&event.ProcessID, &event.SnapshotID, &event.RawEventID, &event.CorrelationMethod, &event.CorrelationConfidence,
-		&event.ContainerID, &event.CgroupID, &event.PID, &event.TGID, &event.PPID, &event.Source, &event.EventType,
+		&event.ContainerID, &event.CgroupID, &event.PID, &event.TGID, &event.PPID, &event.BindingSource, &event.Source, &event.EventType,
 		&event.Payload, &event.CreatedAt)
 	if err != nil {
 		return nil, err
@@ -207,6 +214,7 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 		}
 	}
 	match := CorrelationMatch{
+		Reconstructed:       bindingID != "" && (!hasRecorded || recorded.Method != event.CorrelationMethod),
 		Status:              correlationStatus(event),
 		Method:              event.CorrelationMethod,
 		Confidence:          event.CorrelationConfidence,
@@ -302,13 +310,16 @@ func recordedCorrelation(payload string) (CorrelationMatch, bool) {
 }
 
 func correlationStatus(event EventRecord) string {
-	if match, ok := recordedCorrelation(event.Payload); ok {
-		if match.Ambiguous {
-			return "ambiguous"
-		}
-		if match.ScopeOnly {
-			return "scope_only"
-		}
+	match, _ := recordedCorrelation(event.Payload)
+	return matchStatus(event, match)
+}
+
+func matchStatus(event EventRecord, match CorrelationMatch) string {
+	if match.Ambiguous {
+		return "ambiguous"
+	}
+	if match.ScopeOnly {
+		return "scope_only"
 	}
 	if event.CorrelationMethod == "" || event.CorrelationMethod == "unresolved" || event.CorrelationConfidence == 0 {
 		return "unresolved"

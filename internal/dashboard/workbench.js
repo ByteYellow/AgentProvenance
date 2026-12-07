@@ -14,6 +14,27 @@
   const fmtBytes = n => { if (!n && n !== 0) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, v = n; while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return (i ? v.toFixed(1) : v) + ' ' + u[i]; };
   const shortID = id => (id && id.length > 26 ? id.slice(0, 14) + '…' + id.slice(-8) : id || '');
 
+  const evidenceTerms = new Map([
+    ['verified', L('已核验', 'Verified')], ['bound', L('已绑定', 'Bound')],
+    ['inferred', L('推断', 'Inferred')], ['ambiguous', L('有歧义', 'Ambiguous')],
+    ['unknown', L('未知', 'Unknown')], ['conflict', L('证据冲突', 'Conflicting evidence')],
+    ['missing_execution_identity', L('缺少执行身份', 'Missing execution identity')],
+    ['shared_worker', L('多个调用共用执行器', 'Shared worker')],
+    ['missing_dispatch_receipt', L('派单证据不完整', 'Missing dispatch support')],
+    ['ambiguous_candidates', L('有多个候选', 'Multiple candidates')],
+    ['lifecycle_conflict', L('执行身份或生命周期冲突', 'Conflicting execution lifetimes')],
+    ['clock_uncertainty', L('时间精度不确定', 'Clock uncertainty')],
+    ['capture_budget_exhausted', L('采集预算耗尽', 'Capture budget exhausted')],
+    ['telemetry_degraded', L('采集已降级', 'Degraded capture')]
+  ]);
+  function attributionLine(a, coverage = false) {
+    if (!a?.grade) return '';
+    const labels = coverage ? [] : [a.grade];
+    if (Array.isArray(a.reasons)) labels.push(...a.reasons);
+    const title = coverage ? L('采集情况', 'Capture') : L('执行归因', 'Execution attribution');
+    return labels.length ? `<p class="wb-ins-sub" title="${esc(a.rule_version)}">${title} · ${labels.map(k => esc(evidenceTerms.get(k) || k)).join(' · ')}</p>` : '';
+  }
+
   const EDGE_LABEL = {
     llm_call: tr('request→response'), llm_intent_caused: tr('intent→action'),
     llm_request: tr('request'), llm_response: tr('response'), llm_caused: tr('caused syscall'),
@@ -967,7 +988,7 @@
         pane.innerHTML = evs.length ? `<p class="wb-ins-sub" style="margin-bottom:10px">${L('共', 'Total')} ${res.total} ${L('条事件', 'events')}</p>` + evs.map(ev => {
           let pl = ev.payload || '';
           try { pl = JSON.stringify(JSON.parse(pl), null, 2); } catch {}
-          return `<details class="cmp-row"><summary><span style="font-weight:600;font-size:12px">${esc(tr(ev.event_type))}</span><span class="pill-tag">${esc(fmtTime(ev.created_at).slice(11))}</span></summary><div style="padding:8px 12px;border-top:1px solid var(--line)"><pre class="code-box">${esc(pl)}</pre></div></details>`;
+          return `<details class="cmp-row"><summary><span style="font-weight:600;font-size:12px">${esc(tr(ev.event_type))}</span><span class="pill-tag">${esc(fmtTime(ev.created_at).slice(11))}</span></summary><div style="padding:8px 12px;border-top:1px solid var(--line)">${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box">${esc(pl)}</pre></div></details>`;
         }).join('') : `<div class="empty">${L('此节点无直接关联的原始事件。', 'No direct raw events for this node.')}</div>`;
       } catch (err) { pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
     } else {
@@ -1314,6 +1335,7 @@
               <dt>${L('执行尝试', 'Attempt')}</dt><dd>${esc(id.attempt_id)}</dd>
               <dt>${L('目标代次', 'Generation')}</dt><dd>${esc(id.target?.generation)}</dd>
               <dt>${L('目标 Run', 'Target Run')}</dt><dd>${esc(id.local_run_id)}</dd>
+              ${h.attribution ? `<dt>${L('派单关联', 'Dispatch')}</dt><dd>${attributionLine(h.attribution)}</dd>` : ''}
             </dl>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
               ${id.local_run_id && S.runs.some(r => r.run === id.local_run_id) ? `<button type="button" class="wb-btn primary" data-go-run="${esc(id.local_run_id)}">${L('切换到目标 Run', 'Open target Run')}</button>` : ''}
@@ -1980,7 +2002,7 @@
         const ev = evs[+b.dataset.tlPl];
         let txt = ev.payload || '';
         try { txt = JSON.stringify(JSON.parse(txt), null, 2); } catch {}
-        openInfoModal(`${tr(ev.event_type)} · ${fmtTime(ev.created_at)}`, `<pre class="code-box" style="max-height:70vh">${esc(txt)}</pre>`);
+        openInfoModal(`${tr(ev.event_type)} · ${fmtTime(ev.created_at)}`, `${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box" style="max-height:70vh">${esc(txt)}</pre>`);
       };
     });
   }

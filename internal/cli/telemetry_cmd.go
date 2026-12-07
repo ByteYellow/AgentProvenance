@@ -121,6 +121,12 @@ func telemetryCmd(dataDir, daemonURL *string) *cobra.Command {
 			if err := w.Flush(); err != nil {
 				return err
 			}
+			if correlationsEventID != "" && len(report.Items) == 1 {
+				a := report.Items[0].Attribution
+				if a.Rule != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Attribution: %s (%s)  reasons=%v\n"), a.Grade, a.Rule, a.Reasons)
+				}
+			}
 			if correlationsEventID != "" && len(report.Items) == 1 && report.Items[0].NativeLaunch != nil {
 				l := report.Items[0].NativeLaunch
 				if l.Status == "inferred" {

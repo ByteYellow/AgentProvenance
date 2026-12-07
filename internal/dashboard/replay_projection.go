@@ -109,6 +109,13 @@ func (snapshot *replaySnapshot) projectSelection(ctx context.Context, plan *repl
 			return nil, err
 		}
 	}
+	// Only the private projection needs dispatch records. Retain a binding
+	// for a selected event, never for a call removed from the selection.
+	if err = copyTable("execution_context_bindings", `x.run_id=? AND x.tool_call_id!=''
+		AND x.tool_call_id IN (SELECT tool_call_id FROM main.events)
+		AND (? OR x.tool_call_id IN (SELECT id FROM main.tool_calls))`, run, !plan.partial()); err != nil {
+		return nil, err
+	}
 	// A batch receipt is indivisible: retain its original counts and digest only
 	// when every supporting event is selected. Never recompute a partial receipt.
 	if err = copyTable("telemetry_batches", `x.run_id=? AND x.ingested_count>0

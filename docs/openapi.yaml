@@ -273,6 +273,11 @@ paths:
       operationId: explain_correlations
       summary: how runtime events mapped to ToolCallScope bindings. agentprovenance.telemetry_correlations/v1
       description: >-
+        Each correlation has an attribution projection (agentprov.execution_attribution/v1).
+        grade summarizes the hops; reasons lists stable machine codes. Each hop identifies its endpoints,
+        observed execution coordinates, origin, rule_version, verification and supporting evidence_refs.
+        The original match, candidates and native_launch remain separate. A binding reconstructed at
+        query time has match.reconstructed=true and does not establish an earlier dispatch.
         An optional native_launch item field identifies a physical shell generation inferred from its native tool declaration and kernel events.
         Its status is inferred, ambiguous, or support_incomplete. For an independently identified direct child,
         performing_process_instance_id identifies the process performing the operation; process_instance_id remains the shell generation.

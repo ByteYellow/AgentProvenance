@@ -1,0 +1,196 @@
+package telemetry
+
+import (
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	c "github.com/byteyellow/agentprovenance/internal/correlation"
+)
+
+// Derive from in-scope evidence at read time. The original signed payload
+// remains byte-for-byte intact. A recorded source is not a signature check.
+func explainAttribution(e EventRecord, m CorrelationMatch, binding *CorrelationBinding, launch *NativeLaunchEvidence) c.Attribution {
+	event := "event/" + e.ID
+	h := c.Hop{From: "run/" + e.RunID, To: event, Origin: c.Derived, Grade: c.Unknown, Rule: c.AttributionRule, Refs: []string{e.ID}}
+	if e.EventType == workspaceCoverageEvent {
+		h.Reasons = coverageReasons(e)
+		return c.Compose(h)
+	}
+	if launch != nil && len(launch.ConflictRefs) > 0 {
+		h.Grade, h.Reasons = c.Conflict, []c.Diagnostic{c.LifecycleConflict}
+		h.Refs = append(h.Refs, launch.ConflictRefs...)
+		return c.Compose(h)
+	}
+	if m.Ambiguous || launch != nil && launch.Status == "ambiguous" {
+		h.Grade, h.Reasons = c.Ambiguous, []c.Diagnostic{c.MultipleCandidates}
+		method, _, _ := strings.Cut(m.Method, ":")
+		if m.Ambiguous && (method == "process_id" || method == "kernel_process_instance") {
+			h.Reasons = append(h.Reasons, c.SharedWorker)
+		}
+		return c.Compose(h)
+	}
+	if launch != nil && launch.Status == "inferred" && launch.Instance != "" && launch.Call != "" {
+		if e.ToolCallID != "" && launch.Call != e.ToolCallID || e.SessionID != "" && launch.Session != e.SessionID {
+			h.Grade, h.Reasons = c.Conflict, []c.Diagnostic{c.LifecycleConflict}
+			return c.Compose(h)
+		}
+		return explainLaunch(launch, event, e.ID)
+	}
+	if launch != nil {
+		h.Reasons = []c.Diagnostic{c.MissingDispatch}
+	} else if e.ToolCallID == "" || m.ScopeOnly || m.Status == "unresolved" {
+		h.Reasons = []c.Diagnostic{c.MissingIdentity}
+	} else if m.Status == "provided" || e.BindingSource == "ai_asserted" {
+		h.From, h.Origin, h.Grade = "tool/"+e.ToolCallID, c.Agent, c.Inferred
+	} else if m.Reconstructed || binding == nil || m.BindingID == "" || binding.ToolCallID == "" || binding.RunID != e.RunID {
+		h.Reasons = []c.Diagnostic{c.MissingIdentity}
+	} else if binding.ToolCallID != e.ToolCallID || binding.SessionID != "" && e.SessionID != binding.SessionID ||
+		e.BindingSource != "" && e.BindingSource != binding.BindingSource || binding.ProcessID != "" && e.ProcessID != binding.ProcessID {
+		h.Grade, h.Reasons = c.Conflict, []c.Diagnostic{c.LifecycleConflict}
+	} else {
+		h.From, h.Grade = "tool/"+e.ToolCallID, c.Inferred
+		h.Refs = append(h.Refs, binding.ID)
+		if binding.BindingSource == "control_plane" || binding.BindingSource == "control_exec" {
+			h.Origin = c.Executor
+			// Only an exact, recorded dispatch key is a binding. A PID
+			// window and process ancestry are always inferences.
+			if strings.HasPrefix(m.Method, "process_id:") && binding.ProcessID != "" && e.BindingSource == binding.BindingSource {
+				h.Verification, h.Grade = "checked", c.Bound
+			}
+		}
+	}
+	return c.Compose(h)
+}
+
+func explainLaunch(l *NativeLaunchEvidence, event, id string) c.Attribution {
+	process := "process/" + l.Instance
+	launch := c.Hop{From: "tool/" + l.Call, To: process, Grade: c.Inferred, Origin: c.Harness, Rule: l.Rule, Refs: []string{l.Declaration, l.Root, l.Client}}
+	launch.Mechanism = "subprocess"
+	if l.Executor != nil {
+		launch.Origin = c.Executor
+		launch.Invocation = "ipc"
+		launch.Refs = append(launch.Refs, l.Executor.Registration)
+		launch.Refs = append(launch.Refs, l.Executor.DispatchRefs...)
+	}
+	path := []c.Hop{launch}
+	if l.PerformingInstance != "" {
+		child := "process/" + l.PerformingInstance
+		path = append(path, c.Hop{From: process, To: child, Coordinates: c.Coordinates{Mechanism: "subprocess"}, Grade: c.Inferred, Origin: c.Derived,
+			Rule: l.Rule, Refs: []string{l.Root, l.Corroboration}})
+		process = child
+	}
+	// The sensor witnesses the performing lifetime. The semantic join
+	// above stays inferred even if every link in that lifetime agrees.
+	return c.Compose(append(path, c.Hop{From: process, To: event, Grade: c.Verified, Origin: c.Independent,
+		Verification: "checked", Rule: l.Rule, Refs: []string{id, l.Root}})...)
+}
+
+func coverageReasons(e EventRecord) []c.Diagnostic {
+	if ValidateWorkspaceScope(e) != nil {
+		return []c.Diagnostic{c.Degraded}
+	}
+	raw, _ := decodePayloadObject(e.Payload)
+	var reasons []c.Diagnostic
+	for key := range raw {
+		if v, _ := numberField(raw, key); v <= 0 {
+			continue
+		}
+		if strings.HasSuffix(key, "_budget_excluded") {
+			if !slices.Contains(reasons, c.BudgetExhausted) {
+				reasons = append(reasons, c.BudgetExhausted)
+			}
+		}
+		switch key {
+		case "context_loss", "ring_loss", "missing_lookup_ring_loss", "codec_errors", "protected_failures", "ordinary_failures", "invalid_record", "aggregate_suppressed", "fd_result_mismatch", "unfinished_at_task_exit", "unfinished_at_shutdown":
+			if !slices.Contains(reasons, c.Degraded) {
+				reasons = append(reasons, c.Degraded)
+			}
+		}
+	}
+	slices.Sort(reasons)
+	return reasons
+}
+
+func registrationReasons(issues []string) []c.Diagnostic {
+	var reasons []c.Diagnostic
+	for _, issue := range issues {
+		var code c.Diagnostic
+		switch issue {
+		case "no_executor_receipts", "registered_launch_support_missing", "missing_or_conflicting_dispatch":
+			code = c.MissingDispatch
+		case "dedicated_worker_not_unique", "launch_child_not_unique":
+			code = c.MultipleCandidates
+		case "conflicting_process_ownership":
+			code = c.LifecycleConflict
+		default:
+			code = c.Degraded
+		}
+		if !slices.Contains(reasons, code) {
+			reasons = append(reasons, code)
+		}
+	}
+	return reasons
+}
+
+// AttachAttribution adds only a compact, reference-free summary to a replay
+// page. Never load a receiver's private executor pins into a portable view.
+func AttachAttribution(db *sql.DB, events []EventRecord) error {
+	if len(events) == 0 {
+		return nil
+	}
+	launches, err := nativeLaunchReadback(db, events)
+	if err != nil {
+		return err
+	}
+	for page := range slices.Chunk(events, 512) {
+		matches := make([]CorrelationMatch, len(page))
+		var ids []string
+		for i, e := range page {
+			if !strings.Contains(e.Payload, "\"correlation\"") {
+				continue
+			}
+			matches[i], _ = recordedCorrelation(e.Payload)
+			if id := matches[i].BindingID; id != "" && e.ToolCallID != "" {
+				ids = append(ids, id)
+			}
+		}
+		bindings := map[string]*CorrelationBinding{}
+		if len(ids) > 0 {
+			keys, err := json.Marshal(ids)
+			if err != nil {
+				return err
+			}
+			rows, err := db.Query(`SELECT id,run_id,session_id,tool_call_id,process_id,binding_source
+				FROM execution_context_bindings WHERE id IN (SELECT value FROM json_each(?))`, string(keys))
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var b CorrelationBinding
+				if err := rows.Scan(&b.ID, &b.RunID, &b.SessionID, &b.ToolCallID, &b.ProcessID, &b.BindingSource); err != nil {
+					rows.Close()
+					return err
+				}
+				bindings[b.ID] = &b
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		for i, e := range page {
+			if e.CorrelationMethod == "" && launches[e.ID] == nil && e.EventType != workspaceCoverageEvent {
+				continue
+			}
+			m := matches[i]
+			m.Reconstructed = m.Method != e.CorrelationMethod
+			m.Method = e.CorrelationMethod
+			m.Status = matchStatus(e, m)
+			chain := explainAttribution(e, m, bindings[m.BindingID], launches[e.ID])
+			summary := chain.AttributionSummary
+			page[i].Attribution = &summary
+		}
+	}
+	return nil
+}

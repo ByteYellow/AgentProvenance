@@ -148,6 +148,10 @@ then collects the session when the agent exits. `--file-diff` also saves workspa
 changes and final changed-file text. Claude receives a per-run hooks overlay;
 your normal Claude settings stay in place.
 
+After the run, use `./agentprov doctor --run <run_id>` to count attribution gaps.
+For a specific effect, `./agentprov telemetry correlations --event <event_id> --json`
+shows the [evidence for each link](docs/telemetry-schema.md#execution-attribution), including competing candidates.
+
 Codex and DeepSeek Harness use the same entry point:
 
 ```sh

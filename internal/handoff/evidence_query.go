@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/provenance"
 )
 
@@ -17,15 +18,16 @@ const ExecutionLinksSchema = "agentprovenance.execution_links/v1"
 type EvidenceService struct{ DB *sql.DB }
 
 type ExecutionLink struct {
-	Identity     ExecutionIdentity `json:"identity"`
-	AdmissionRef string            `json:"admission_ref"`
-	Admission    *SourceAdmission  `json:"admission,omitempty"`
-	DeliveryRef  string            `json:"delivery_ref,omitempty"`
-	Manifest     *DeliveryManifest `json:"manifest,omitempty"`
-	Receipt      *DeliveryReceipt  `json:"receipt,omitempty"`
-	Checkpoint   *Checkpoint       `json:"checkpoint,omitempty"`
-	Basis        string            `json:"basis"`
-	Issues       []string          `json:"issues"`
+	Attribution  correlation.Attribution `json:"attribution"`
+	Identity     ExecutionIdentity       `json:"identity"`
+	AdmissionRef string                  `json:"admission_ref"`
+	Admission    *SourceAdmission        `json:"admission,omitempty"`
+	DeliveryRef  string                  `json:"delivery_ref,omitempty"`
+	Manifest     *DeliveryManifest       `json:"manifest,omitempty"`
+	Receipt      *DeliveryReceipt        `json:"receipt,omitempty"`
+	Checkpoint   *Checkpoint             `json:"checkpoint,omitempty"`
+	Basis        string                  `json:"basis"`
+	Issues       []string                `json:"issues"`
 }
 
 type ExecutionLinksPage struct {
@@ -130,6 +132,7 @@ func (s EvidenceService) Links(ctx context.Context, opts ExecutionLinksOptions) 
 		src := link.Identity.Source
 		if (opts.Harness == "" || opts.Harness == src.Harness) && (opts.SessionID == "" || opts.SessionID == src.SessionID) &&
 			(opts.ToolCallID == "" || opts.ToolCallID == src.ToolCallID) {
+			link.RefreshAttribution()
 			page.Links = append(page.Links, link)
 		}
 	}
@@ -138,6 +141,29 @@ func (s EvidenceService) Links(ctx context.Context, opts ExecutionLinksOptions) 
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	return page, tx.Commit()
+}
+
+// RefreshAttribution projects the verified source and delivery still in view.
+// The claim ends at the target Run, not a particular syscall or exit status.
+func (link *ExecutionLink) RefreshAttribution() {
+	id := link.Identity
+	attempt := "attempt/" + id.AttemptID
+	source := correlation.Hop{From: "source", To: attempt, Rule: ExecutionLinksSchema, Origin: correlation.Executor, Grade: correlation.Unknown}
+	source.Invocation, source.Location = "rpc", "controlled_remote"
+	if link.Admission != nil {
+		source.From = "tool/" + id.Source.ToolCallID
+		source.Grade, source.Verification, source.Refs = correlation.Bound, "checked", []string{link.AdmissionRef}
+	} else {
+		source.Reasons = []correlation.Diagnostic{correlation.MissingDispatch}
+	}
+	target := correlation.Hop{From: attempt, To: "run/" + id.LocalRunID, Rule: ExecutionLinksSchema, Origin: correlation.Executor, Grade: correlation.Unknown}
+	target.Mechanism, target.Location = "subprocess", "controlled_remote"
+	if link.Manifest != nil && link.Receipt != nil {
+		target.Grade, target.Verification, target.Refs = correlation.Bound, "checked", []string{link.DeliveryRef}
+	} else {
+		target.Reasons = []correlation.Diagnostic{correlation.MissingIdentity}
+	}
+	link.Attribution = correlation.Compose(source, target)
 }
 
 func outgoingExecutionLink(ctx context.Context, tx *sql.Tx, run, ref string) (ExecutionLink, error) {

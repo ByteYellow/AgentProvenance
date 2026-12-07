@@ -139,6 +139,10 @@ go build -tags agentprov_tools -o agentprov ./cmd/agentprov
 在 Agent 退出后整理会话记录。`--file-diff` 同时保存工作区变化和变更文件的最终正文。
 Claude 使用仅对本次运行生效的 Hooks 配置，保留你的日常设置。
 
+运行结束后，用 `./agentprov doctor --run <run_id>` 查看哪些环节缺少归因证据。
+要查某次操作的归属，用 `./agentprov telemetry correlations --event <event_id> --json`
+查看[每一跳的依据](docs/zh-CN/telemetry-schema.md#执行归因)和其他候选。
+
 Codex 和 DeepSeek Harness 使用同样的入口：
 
 ```sh

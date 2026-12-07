@@ -52,6 +52,7 @@ func TestWorkspaceCoverageIsOnlyAboutTheRun(t *testing.T) {
 	raw["scoped_read_entries"] = float64(4)
 	raw["failed_without_verified_object"] = float64(2)
 	raw["ring_loss"] = float64(1)
+	raw["byte_budget_excluded"] = float64(1)
 	raw["private_debug_path"] = "do not store"
 	ev, ok, err := mapJSONLEvent(JSONLIngestOptions{Format: "native", RunID: "run-scope", ToolCallID: "wrong", AttemptID: "wrong"}, raw, 1)
 	if err != nil || !ok || ev.RunID != "run-scope" || ev.ToolCallID != "" || ev.AttemptID != "" || strings.Contains(ev.Payload, "private_debug") {
@@ -72,6 +73,11 @@ func TestWorkspaceCoverageIsOnlyAboutTheRun(t *testing.T) {
 	var run, call, method string
 	if err = db.QueryRow("SELECT COALESCE(run_id,''),COALESCE(tool_call_id,''),correlation_method FROM events WHERE id=?", id).Scan(&run, &call, &method); err != nil || run != "run-scope" || call != "" || method != "workspace_capture_scope" {
 		t.Fatalf("wrong coverage owner %s %s %s %v", run, call, method, err)
+	}
+	report, err := BuildCorrelationReport(db, CorrelationReportOptions{EventID: id})
+	if err != nil || len(report.Items) != 1 || len(report.Items[0].Attribution.Reasons) != 2 ||
+		report.Items[0].Attribution.Reasons[0] != correlation.BudgetExhausted || report.Items[0].Attribution.Reasons[1] != correlation.Degraded {
+		t.Fatalf("missing coverage reasons: %+v %v", report, err)
 	}
 	delete(raw, "ring_loss")
 	if _, _, err = mapJSONLEvent(JSONLIngestOptions{Format: "native"}, raw, 2); err == nil {

@@ -71,6 +71,13 @@ func nativeLaunchReadback(db *sql.DB, events []EventRecord) (map[string]*NativeL
 		}
 	}
 	for run, list := range runs {
+		var present bool
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM graph_edges WHERE run_id=? AND edge_type IN ('native_launch_effect','native_launch_child_effect'))`, run).Scan(&present); err != nil {
+			return nil, err
+		}
+		if !present {
+			continue
+		}
 		for len(list) > 0 {
 			n := min(len(list), 128)
 			group := list[:n]

@@ -462,6 +462,32 @@ Claude Code 的原生 `Bash` 调用还可通过 `agentprov.claude_shell_launch/v
 
 Codex 命令首次返回时，进程有时还在运行。`agentprov.codex_terminal_continuation/v1` 用同一进程的出生身份及终端会话回执追踪后续操作：每次轮询都须明确发送空输入，最后一次须收到退出结果。归属记在原始启动调用上；用户输入新内容、会话号复用、回执缺失或采集不完整时停止这条推断。两档采集均保留会话号和结果头里的状态，不在这些字段里复制终端输入或输出。从调用上的 `native_terminal_receipt` 关系可查看对应的启动、轮询和返回记录。
 
+### 执行归因
+
+例如，采集器记录了哪个进程写入文件。要查出是哪次工具调用启动了这个进程，还需要核对派单和启动记录。在保存这次运行的本地数据目录中执行：
+
+```sh
+agentprov doctor --run "$RUN" --json
+agentprov telemetry correlations --event "$EVENT" --json
+```
+
+第一条命令分页检查已保存事件。各原因码按涉及的记录数统计，审计记录单独计数。要查实际丢失的操作数量，请看采集计数器。空结果表示没有匹配的记录。第二条命令还会检查接收方在本地信任的执行器回执。离线阅读时只使用选区内的证据。
+
+`attribution` 使用规则 `agentprov.execution_attribution/v1`。每一跳分别记录两端身份、来源、核验状态、规则和证据引用。执行机制、调用方式、执行位置相互独立。例如，远端命令可以通过 RPC 派发，由子进程执行。没有依据的字段留空。跨环境关联止于目标 Run，命令退出状态和采集覆盖另行查看。
+
+摘要采用整条链中证据最弱的一环。显示优先级从高到低为：证据冲突、未知、有歧义、推断、已绑定、已核验。查看 `hops` 可了解每一跳的依据，`match` 保留其他候选，`native_launch` 记录实际启动的进程。来源分为独立观测、执行器回执、运行框架报告、服务商回执、Agent 声明和规则推断。例如，进程生命周期已核验，工具归属仍可能是推断。每一跳的核验状态与证据包的签名信任分别判断。查询时使用已有记录生成摘要，旧签名包保持原样，后补的绑定不追认为当时的派单。
+
+| 原因码 | 建议核查 |
+| --- | --- |
+| `missing_execution_identity` | 进程实例身份或交接中缺失的一端 |
+| `shared_worker` | 哪些调用共用了同一执行器 |
+| `missing_dispatch_receipt` | 派单声明和接收方回执是否齐全 |
+| `ambiguous_candidates` | 哪些候选同时符合条件 |
+| `lifecycle_conflict` | 进程代次和归属声明是否冲突 |
+| `clock_uncertainty` | 来源时钟的分辨率和时间戳精度 |
+| `capture_budget_exhausted` | 工作区文件读取的各项预算计数 |
+| `telemetry_degraded` | 丢失、编码、聚合和队列计数 |
+
 ### 运行时进程图身份
 
 带 PID 的新摄取事件在最外层 payload 保存 `runtime_process_identity=agentprov.runtime_process/v3`，区分图节点身份、应用 `process_id` 与作用域绑定。

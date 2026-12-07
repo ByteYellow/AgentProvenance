@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
+	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/intent"
 	"github.com/byteyellow/agentprovenance/internal/observability"
 	"github.com/byteyellow/agentprovenance/internal/provenance"
@@ -272,6 +273,54 @@ func TestReplayProjectionExcludesRevisionsAndSharedRawBytes(t *testing.T) {
 	summary := p.Inventory.SelectionSummary
 	if summary == nil || summary.Included != 2 || summary.Excluded != 2 || summary.Reasons["excluded_record"] != 1 || summary.Reasons["linked_record_excluded"] != 1 {
 		t.Fatalf("revision-aware selection summary: %+v", summary)
+	}
+}
+
+func TestReplayProjectionGradesOnlyIncludedBindings(t *testing.T) {
+	paths, db, _ := artifactStore(t)
+	svc := agentcontext.Service{DB: db, Paths: paths}
+	addSessionGraphFixture(t, svc)
+	ctx := context.Background()
+	const run = "ui-session-graph"
+	scope, err := svc.SessionGraphScope(ctx, run, "codex", "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := scope.ToolIDs[0]
+	if _, err := correlation.RecordBinding(db, correlation.Binding{RunID: run, ProcessID: "worker-process", SessionID: "worker", ToolCallID: tool,
+		BindingSource: "control_plane", StartedAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := telemetry.IngestFiltered(db, telemetry.IngestEvent{Source: "agentprov_ebpf", RunID: run, ProcessID: "worker-process",
+		Timestamp: "2026-01-01T00:00:01Z", EventType: "file_open", Payload: `{"path":"test"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := (Server{DB: db}).freezeReplaySource(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Close()
+	for _, tc := range []struct {
+		exclude []string
+		want    correlation.Grade
+	}{{nil, correlation.Bound}, {[]string{"2/" + tool}, correlation.Unknown}} {
+		plan, err := (Server{DB: snapshot.DB}).resolveReplaySelection(ctx, ReplaySelection{RunID: run, Scope: "whole_run", ExcludeRecords: tc.exclude})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := snapshot.projectSelection(ctx, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _, err := (Server{DB: p.DB}).queryEventsPage(run, eventQuery{IDs: []string{id}}, 1, 0)
+		p.Close()
+		if err != nil || len(page) != 1 || page[0].Attribution == nil {
+			t.Fatalf("page:%+v %v", page, err)
+		}
+		if page[0].Attribution.Grade != tc.want {
+			t.Fatalf("excluded %v, got %+v, want %s", tc.exclude, page[0].Attribution, tc.want)
+		}
 	}
 }
 

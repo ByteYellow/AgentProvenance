@@ -693,6 +693,51 @@ the numeric handle and result header fields as metadata, without copying the
 terminal input or output into them. From the call, follow
 `native_terminal_receipt` to the saved dispatch, replies and polls.
 
+### Execution attribution
+
+An observed write belongs to a process. Connecting that process to a tool can
+still require inference. Use the local data directory that holds the Run:
+
+```sh
+agentprov doctor --run "$RUN" --json
+agentprov telemetry correlations --event "$EVENT" --json
+```
+
+The first command reads saved events in pages. It counts reasons per affected
+record, not lost operations. Audit reasons have their own counts. An empty
+result means there were no matching records. A receiver can additionally use
+locally pinned executor receipts in the second command. A portable reader
+uses only evidence in the selected view.
+
+In `attribution` (rule `agentprov.execution_attribution/v1`), each hop records
+its endpoints, origin, verification state, rule and evidence references.
+Mechanism, invocation and location are independent: a remote command can use
+RPC for dispatch and a subprocess for execution. Missing coordinates stay
+absent. An execution link stops at the target Run. Check exit status and
+capture coverage separately.
+
+The summary retains the weakest supported grade. In display order, a
+conflict overrides unknown, ambiguous, inferred, bound and verified. Read
+`hops` for all contributing grades, `match` for candidates and `native_launch`
+for the process witness. Origin distinguishes independent observation,
+executor receipt, harness report, provider receipt, agent claim and derived
+inference. A verified process lifetime can coexist with an inferred tool
+call. Verification concerns that particular hop, separately from Bundle
+signature trust. Reports derive this view from stored records, including
+older signed Bundles, without changing their bytes or assigning a later
+binding to an earlier event.
+
+| Reason | Check |
+| --- | --- |
+| `missing_execution_identity` | Check the process generation or missing side of the handoff. |
+| `shared_worker` | Check which calls share a process identity. |
+| `missing_dispatch_receipt` | Check the dispatch declaration and receiver evidence. |
+| `ambiguous_candidates` | Inspect competing bindings before choosing a call. |
+| `lifecycle_conflict` | Compare process generations and ownership claims. |
+| `clock_uncertainty` | Inspect source clock resolution and timestamp precision. |
+| `capture_budget_exhausted` | Inspect scoped file-read budget counters. |
+| `telemetry_degraded` | Inspect loss, codec, aggregation and queue counters. |
+
 ### Runtime Process Graph Identity
 
 New ingests with a PID store `runtime_process_identity` at the outer payload

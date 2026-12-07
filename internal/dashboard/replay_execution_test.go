@@ -211,6 +211,19 @@ func TestOfflineExecutionLinksSignedSelection(t *testing.T) {
 				incoming = readReplayExecutionLinks(t, files, f.run, "incoming")
 			}
 			excluded := strings.HasPrefix(name, "excluded-") || name == "other-session"
+			for _, link := range append(slices.Clone(outgoing), incoming...) {
+				chain := link.Attribution
+				if len(chain.Hops) != 2 {
+					t.Fatalf("missing handoff chain %+v", chain)
+				}
+				if link.Admission == nil || link.Receipt == nil {
+					if chain.Grade != "unknown" || (link.Admission == nil && len(chain.Hops[0].Refs) > 0) || (link.Receipt == nil && len(chain.Hops[1].Refs) > 0) {
+						t.Fatalf("excluded support survived: %+v", chain)
+					}
+				} else if chain.Grade != "bound" {
+					t.Fatalf("authenticated handoff: %+v", chain)
+				}
+			}
 			if excluded {
 				if len(outgoing) != 0 || len(incoming) != 1 || incoming[0].Admission != nil || incoming[0].Basis != "unanchored_delivery" || !slices.Contains(incoming[0].Issues, "source_call_excluded_by_selection") {
 					t.Fatalf("excluded source: %+v %+v", outgoing, incoming)
