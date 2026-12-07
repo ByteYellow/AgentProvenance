@@ -81,6 +81,7 @@ type correlationEvent struct {
 	assignedCall     string
 	image            *nativeImage
 	imageWithoutArgs string
+	lookup           lookupEvidence
 }
 
 type processOwner struct {
@@ -161,6 +162,11 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err != nil {
 		return r, err
 	}
+	missing, err := workspaceMissingLinks(tx, runID, calls, events, links, supplement, &r)
+	if err != nil {
+		return r, err
+	}
+	links = append(links, missing...)
 	if _, err := tx.Exec(`DELETE FROM graph_edges WHERE run_id=? AND edge_type=?`, runID, EdgeAgentSyscall); err != nil {
 		return r, err
 	}
@@ -184,7 +190,7 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err := terminal.persist(stmt, now); err != nil {
 		return r, err
 	}
-	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ?)", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%", correlation.ClaudeCommittedEdgePrefix+"proof-%"); err != nil {
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ? OR id LIKE ?)", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%", correlation.ClaudeCommittedEdgePrefix+"proof-%", correlation.ClaudeParallelEdgePrefix+"proof-%"); err != nil {
 		return r, err
 	}
 	for _, proof := range proofs {
@@ -377,6 +383,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		}
 		if !invalidInstance && e.scope.source == "agentprov_ebpf" {
 			readNativeGeneration(&e, layers)
+			e.readLookupEvidence(layers, runID)
 			if e.typ == "execve" && (unavailable || installed && e.image == nil) {
 				// A later unreadable slot invalidates the command, not a fully
 				// witnessed client executable. Retain only its parent role.

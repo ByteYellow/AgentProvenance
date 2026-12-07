@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
@@ -13,6 +15,7 @@ import (
 
 type launchDeclaration struct {
 	harness, ref, body, command string
+	tool, session, source       string
 	at                          time.Time
 }
 
@@ -20,6 +23,14 @@ type launchDeclaration struct {
 // Duplicate native call IDs, redacted/omitted inputs and prior-session records
 // cannot identify a particular physical launch.
 func nativeDeclaration(tx *sql.Tx, run, call string, budget *int64) (launchDeclaration, error) {
+	d, err := retainedNativeInput(tx, run, call, budget)
+	if d.tool == "Read" {
+		return launchDeclaration{}, err
+	}
+	return d, err
+}
+
+func retainedNativeInput(tx *sql.Tx, run, call string, budget *int64) (launchDeclaration, error) {
 	rows, err := tx.Query("SELECT e.id,e.source_id,e.session_id,e.tool_name,e.object_hash,e.recorded_at,"+
 		"coalesce(r.harness,''),coalesce(r.status,''),coalesce(o.size_bytes,0) FROM agent_context_entries e "+
 		"LEFT JOIN agent_context_reports r ON r.id=(SELECT id FROM agent_context_reports WHERE run_id=e.run_id AND source_id=e.source_id ORDER BY created_at DESC,id DESC LIMIT 1) "+
@@ -44,7 +55,7 @@ func nativeDeclaration(tx *sql.Tx, run, call string, budget *int64) (launchDecla
 		return launchDeclaration{}, err
 	}
 	if n != 1 || status != "ok" || session == "" || size <= 0 || size > 1<<20 ||
-		!(harness == "claude" && tool == "Bash" || harness == "codex" && (tool == "exec_command" || tool == "functions.exec_command")) {
+		!(harness == "claude" && (tool == "Bash" || tool == "Read") || harness == "codex" && (tool == "exec_command" || tool == "functions.exec_command")) {
 		return launchDeclaration{}, nil
 	}
 	*budget -= size
@@ -80,10 +91,26 @@ func nativeDeclaration(tx *sql.Tx, run, call string, budget *int64) (launchDecla
 	command := input.Command
 	if harness == "codex" {
 		command = input.Cmd
+	} else if tool == "Read" {
+		// This declaration can exclude a competing shell, never identify one.
+		var fields map[string]json.RawMessage
+		var file string
+		if json.Unmarshal([]byte(page.Content), &fields) != nil || json.Unmarshal(fields["file_path"], &file) != nil ||
+			!path.IsAbs(file) || path.Clean(file) != file || file == "/" || strings.ContainsAny(file, "\x00\r\n") {
+			return launchDeclaration{}, nil
+		}
+		for k := range fields {
+			switch k {
+			case "file_path", "offset", "limit", "pages":
+			default:
+				return launchDeclaration{}, nil
+			}
+		}
+		command = "read " + path.Base(file)
 	}
 	ts, err := time.Parse(time.RFC3339Nano, at)
 	if err != nil || command == "" {
 		return launchDeclaration{}, nil
 	}
-	return launchDeclaration{harness, ref, e.Content.Ref, command, ts}, nil
+	return launchDeclaration{harness, ref, e.Content.Ref, command, tool, session, src, ts}, nil
 }

@@ -14,6 +14,10 @@ const (
 	ClaudeShellEdgePrefix      = "agent-claude-shell-v1-"
 	ClaudeCommittedMethod      = "agentprov.claude_shell_launch/v2"
 	ClaudeCommittedEdgePrefix  = "agent-claude-shell-v2-"
+	ClaudeParallelMethod       = "agentprov.claude_shell_launch/v3"
+	ClaudeParallelEdgePrefix   = "agent-claude-shell-v3-"
+	WorkspaceMissingMethod     = "agentprov.workspace_missing/v1"
+	WorkspaceMissingEdgePrefix = "agent-workspace-missing-v1-"
 	NativeShellProofType       = "native_shell_launch_proof"
 	TerminalMethod             = "agentprov.codex_terminal_continuation/v1"
 	TerminalEdgePrefix         = "agent-terminal-v1-"
@@ -31,6 +35,10 @@ func AppProcessRule(id string) string {
 		return ClaudeShellMethod
 	case strings.HasPrefix(id, ClaudeCommittedEdgePrefix):
 		return ClaudeCommittedMethod
+	case strings.HasPrefix(id, ClaudeParallelEdgePrefix):
+		return ClaudeParallelMethod
+	case strings.HasPrefix(id, WorkspaceMissingEdgePrefix):
+		return WorkspaceMissingMethod
 	case strings.HasPrefix(id, TerminalEdgePrefix):
 		return TerminalMethod
 	case strings.HasPrefix(id, "agent-correlation-v2-"):

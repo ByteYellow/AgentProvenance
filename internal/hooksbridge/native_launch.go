@@ -232,7 +232,10 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 				report.Issues = append(report.Issues, "native_launch_comparison_limit")
 				return nil, nil
 			}
-			if other.id != owner && !other.start.After(corroboration.at) && !other.end.Before(root.at) {
+			// The v3 proof checked every overlap against the same immutable
+			// call list, shell, child and original transcript in this transaction.
+			if other.id != owner && !other.start.After(corroboration.at) && !other.end.Before(root.at) &&
+				!(name == "claude" && claude[root.id].prefix == correlation.ClaudeParallelEdgePrefix) {
 				conflict = true
 				break
 			}

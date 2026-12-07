@@ -68,8 +68,8 @@ func materialize(db *sql.Tx, runID string) (Result, error) {
 	// bundle that shipped with good attribution from being degraded by a
 	// re-derivation that may fail on truncated argv.
 	var existing, current int
-	if err := db.QueryRow(`SELECT COUNT(*),COALESCE(SUM(CASE WHEN id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ? THEN 1 ELSE 0 END),0)
-		FROM graph_edges WHERE run_id = ? AND edge_type = 'agent_syscall'`, correlation.AppProcessEdgePrefix+"%", correlation.NativeGenerationEdgePrefix+"%", correlation.ClaudeShellEdgePrefix+"%", correlation.ClaudeCommittedEdgePrefix+"%", correlation.TerminalEdgePrefix+"%", runID).Scan(&existing, &current); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*),COALESCE(SUM(CASE WHEN id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ? THEN 1 ELSE 0 END),0)
+		FROM graph_edges WHERE run_id = ? AND edge_type = 'agent_syscall'`, correlation.AppProcessEdgePrefix+"%", correlation.NativeGenerationEdgePrefix+"%", correlation.ClaudeShellEdgePrefix+"%", correlation.ClaudeCommittedEdgePrefix+"%", correlation.TerminalEdgePrefix+"%", correlation.ClaudeParallelEdgePrefix+"%", correlation.WorkspaceMissingEdgePrefix+"%", runID).Scan(&existing, &current); err != nil {
 		return res, fmt.Errorf("intent materialize: read attribution: %w", err)
 	}
 	if existing == 0 {

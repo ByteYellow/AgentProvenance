@@ -144,9 +144,13 @@ type shellProof struct{ client, shell, child, prefix string }
 type shellAnchor struct {
 	call                 correlationCall
 	client, shell, child *correlationEvent
+	parallelRead         bool
 }
 
 func (a shellAnchor) prefix() string {
+	if a.parallelRead {
+		return correlation.ClaudeParallelEdgePrefix
+	}
 	if a.child.image.complete {
 		return correlation.ClaudeShellEdgePrefix
 	}
@@ -302,6 +306,19 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 	}
 	counts := map[string]int{}
 	anchors := map[processScope][]shellAnchor{}
+	// A display string such as "read x" can itself be a shell command.
+	// Exclude it only with both original, same-source inputs and an already
+	// independently matched literal argv in the observed child process.
+	declarations := map[string]launchDeclaration{}
+	budget := int64(maxCorrelationBytes)
+	input := func(id string) (launchDeclaration, error) {
+		if d, ok := declarations[id]; ok {
+			return d, nil
+		}
+		d, err := retainedNativeInput(tx, run, id, &budget)
+		declarations[id] = d
+		return d, err
+	}
 	comparisons := 0
 	for n := range events {
 		e := &events[n]
@@ -329,7 +346,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 			if client == nil || shell.nativeBirth <= client.nativeTick || !client.image.claude() {
 				continue
 			}
-			busy := false
+			busy, parallelRead := false, false
 			for _, other := range calls {
 				comparisons++
 				if comparisons > maxCorrelationComparisons {
@@ -337,12 +354,31 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 					break
 				}
 				if other.id != c.id && !other.start.After(e.at) && !other.end.Before(shell.at) {
+					if e.image.complete && linked[e.id] == c.id && other.command != c.command && strings.HasPrefix(other.command, "read ") {
+						b, err := input(c.id)
+						if err != nil {
+							return nil, nil, err
+						}
+						o, err := input(other.id)
+						if err != nil {
+							return nil, nil, err
+						}
+						if budget < 0 {
+							report.Issues = append(report.Issues, "claude_launch_input_limit")
+							return nil, nil, nil
+						}
+						if b.tool == "Bash" && o.tool == "Read" && b.session == o.session && b.source == o.source &&
+							b.command == c.command && o.command == other.command && !b.at.After(shell.at) && !o.at.After(e.at) {
+							parallelRead = true
+							continue
+						}
+					}
 					busy = true
 					break
 				}
 			}
 			if !busy {
-				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e})
+				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, parallelRead})
 			}
 		}
 		if comparisons > maxCorrelationComparisons {
