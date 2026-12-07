@@ -113,6 +113,63 @@ func TestTLSPairingRejectsInsufficientAndConflictingIdentity(t *testing.T) {
 	}
 }
 
+func TestHTTP2ExchangeAndBodyHaveSeparateEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, patch     string
+		pairs, commands int
+	}{
+		{"readable", `{}`, 1, 1},
+		{"truncated", `{"truncated":true}`, 1, 0},
+		{"binary", `{"content_encoding":"base64"}`, 1, 0},
+		{"limited body", `{"capture":{"state":"incomplete","reason":"capture_limit","data_kind":"http_body"}}`, 1, 0},
+		{"damaged headers", `{"capture":{"state":"incomplete","reason":"hpack_decode_failed","data_kind":"hpack_fragment"}}`, 0, 0},
+		{"lost frames", `{"capture":{"state":"incomplete","reason":"http2_frame_sequence","data_kind":"http_body"}}`, 0, 0},
+		{"outer gap", `{"capture":{"state":"incomplete","reason":"tls_sequence_reset","data_kind":"tls_fragment"}}`, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, db := intentTestStore(t)
+			const cmd = "python3 /work/build.py install"
+			intentTestDecision(t, db, "call", "2026-01-01T00:00:01Z", "cg-a", cmd)
+			intentTestEvent(t, db, "exec", "execve", "2026-01-01T00:00:02Z", "cg-a", cmd)
+			if _, err := db.Exec(`UPDATE events SET payload=json_set(payload,'$.http.protocol','h2','$.http.stream_id',1) WHERE id IN ('call-req','call-resp')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`UPDATE events SET payload=json_patch(payload,?) WHERE id='call-resp'`, tc.patch); err != nil {
+				t.Fatal(err)
+			}
+			n, err := MaterializeLLMCalls(st, db, "intent-test")
+			if err != nil || n != tc.pairs || intentCausedCount(t, db) != tc.commands {
+				t.Fatalf("pairs=%d commands=%d err=%v", n, intentCausedCount(t, db), err)
+			}
+			var path string
+			if err := db.QueryRow("SELECT path FROM provenance_objects WHERE source_id='llm_response/call-resp'").Scan(&path); err != nil {
+				t.Fatal(err)
+			}
+			meta := llmMessageMeta(path)
+			if tc.commands == 0 && (meta.Command != "" || len(meta.ToolCalls) > 0) {
+				t.Fatal("incomplete response contributed a tool decision")
+			}
+			if tc.name == "binary" && (meta.ContentEncoding != "base64" || meta.Truncated) {
+				t.Fatal("encoding is not truncation")
+			}
+		})
+	}
+}
+
+func TestTLSHistoricalPairRules(t *testing.T) {
+	db := newLensTestDB(t)
+	for _, version := range []string{"v1", "v2", "v3"} {
+		id := "tls-pair-" + version + "-http1_serial-test"
+		if _, err := db.Exec(`INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,created_at) VALUES (?,?,?,?,?,?)`, id, version, "req", "resp", "llm_call", "2026-01-01T00:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+		edges, err := graphLensEdges(db, version)
+		if err != nil || len(edges) != 1 || edges[0].DerivationRule != "agentprov.tls_connection_exchange/"+version || edges[0].Confidence == nil || *edges[0].Confidence != 0.8 {
+			t.Fatalf("changed %s: %+v %v", version, edges, err)
+		}
+	}
+}
+
 func TestTLSPairingHTTP1SerialAndAmbiguity(t *testing.T) {
 	base := []tlsEvent{tlsTestEvent("q1", "tls_write", "c", "http/1.1", 0, 1), tlsTestEvent("r1", "tls_read", "c", "http/1.1", 0, 2),
 		tlsTestEvent("q2", "tls_write", "c", "http/1.1", 0, 3), tlsTestEvent("r2", "tls_read", "c", "http/1.1", 0, 4)}

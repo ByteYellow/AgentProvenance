@@ -517,9 +517,10 @@ agentprov telemetry correlations --event <event_id> --json
 
 原生传感器位于 `internal/sensor` 和 `cmd/agentprov-sensor`，支持 Linux amd64、arm64。其 JSONL 经原生事件映射后，进入与其他来源共用的关联、策略和风险流程。
 
-接收流程保留 TLS 观察记录。`launch` 封存时，或执行 `graph materialize-llm --run <id>` 时，按 `agentprov.tls_connection_exchange/v2` 分析已保存消息：
+接收流程保留 TLS 观察记录。`launch` 封存时，或执行 `graph materialize-llm --run <id>` 时，按 `agentprov.tls_connection_exchange/v4` 分析已保存消息：
 
 - HTTP/2 按 `connection_id` 与 `stream_id` 配对唯一的请求和最终响应，支持并发流和乱序入库。
+  只截断正文或用二进制编码保存正文时，仍可按已解码的流身份配对。帧序列缺失或头部解码失败时，配对保持未知。只有完整的文本响应才用于提取工具命令。历史关系保留原规则版本。
 - HTTP/1.x 按采集时间检查同一采集代次内完整、严格交替的请求／响应序列。流水线重叠、相同时间、重复响应和序列缺口保留为歧义；消息截断，或已保存的 Run 采集报告记录丢失／积压时，停用串行推断。
 - 两条路径都检查采集来源、进程和作用域相容性、头部解码状态及请求响应时间。连接或流身份缺失时保持未知，不用最近 PID 事件或旧配对边填补身份。临时响应与最终响应分开保留。
 - 采集来源由最强的已记录主机身份与启动实例共同确定。明确的主机或启动身份冲突时不配对；相同 boot 不覆盖不同主机，包装层之间身份不一致时保持未知。

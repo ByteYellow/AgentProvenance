@@ -88,6 +88,9 @@ func materializeLLMCallsTx(store ObjectStore, tx *sql.Tx, runID string) (int, er
 	var decisions []llmDecision
 	for _, p := range ps {
 		req, resp := evs[p.request], evs[p.response]
+		if !resp.readableBody() {
+			continue
+		}
 		content, _ := tlsBodyContent(resp.payload)
 		for _, command := range tlsintent.ParseSemantics(tlsintent.Response, []byte(content)).ToolCommands {
 			decisions = append(decisions, llmDecision{node: "llm_call/" + req.id, sourceEvent: resp.id, command: command, at: resp.at, scope: resp.scope})
@@ -119,7 +122,7 @@ func materializeLLMCallsTx(store ObjectStore, tx *sql.Tx, runID string) (int, er
 			dir, prefix = tlsintent.Response, "llm_response"
 		}
 		var sem tlsintent.Semantics
-		if !r.truncated {
+		if r.readableBody() {
 			sem = tlsintent.ParseSemantics(dir, []byte(content))
 		} else {
 			model = ""

@@ -795,10 +795,13 @@ emits JSONL that the native mapper converts into the shared ingest schema,
 so native telemetry drives the same correlation → policy → risk path as other
 receivers. Ingestion preserves TLS observations. `launch` at sealing time, or
 `graph materialize-llm --run <id>`, derives exchanges over the saved messages
-using `agentprov.tls_connection_exchange/v2`:
+using `agentprov.tls_connection_exchange/v4`:
 
 - HTTP/2 pairs a unique request and final response by `connection_id` and
   `stream_id`. Concurrent streams and reversed ingestion order stay separate.
+  A saved body limit or binary encoding preserves a decoded stream identity.
+  A framing or header decoding gap leaves it unknown. Only a complete text
+  response can supply a tool command. Existing edges retain their original rule.
 - HTTP/1.x accepts only complete, strictly alternating request/response records
   on one capture generation, ordered by capture time. Pipelining, equal times,
   duplicate responses or a broken sequence remain ambiguous. Truncation or a
