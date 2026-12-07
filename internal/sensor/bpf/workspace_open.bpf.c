@@ -7,6 +7,7 @@
 
 char LICENSE[] SEC("license") = "GPL";
 const volatile __u64 ws_cgroup, ws_inode, ws_limit, ws_missing_limit;
+const volatile __u64 ws_repeat_ns;
 const volatile __u32 ws_mount;
 const volatile __u64 ws_pidns_dev, ws_pidns_ino;
 const volatile __u32 ws_setup_tid, ws_root_fd;
@@ -14,9 +15,22 @@ const volatile __u32 ws_setup_tid, ws_root_fd;
 #define NAMEBUF 512
 enum { STARTED, OUTSIDE, UNVERIFIED, FAILED_UNRESOLVED, CONTEXT_LOSS,
        CANDIDATES, KERNEL_BUDGET, RING_LOSS, AMBIGUOUS, SENT, TASK_EXIT, MOVED_SCOPE,
-       MISS_CANDIDATES, MISS_BUDGET, MISS_RING_LOSS, MISS_SENT, STAT_COUNT };
+       MISS_CANDIDATES, MISS_BUDGET, MISS_RING_LOSS, MISS_SENT,
+       DIR_THROTTLE, LOOKUP_THROTTLE, READ_THROTTLE, STAT_COUNT };
 enum { UNSEEN, VERIFIED, EXCLUDED, UNKNOWN };
 struct enter_ctx { __u64 header; __s32 nr; __u32 pad; __u64 args[6]; };
+// One map per pinned cgroup and mount. This is an admission key, never an
+// ownership assertion. It is not exported, including for excluded files.
+struct read_key {
+    char raw[256];
+    __u64 task, birth, object, flags, resolve;
+    __s32 nr, dirfd, result;
+    __u32 mode;
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 4096);
+    __type(key, struct read_key); __type(value, __u64);
+} ws_recent SEC(".maps");
 struct call {
     __u64 birth, start, flags, resolve, object, user_name;
     __s32 nr, dirfd, installed_fd;
@@ -25,7 +39,8 @@ struct call {
     __u32 lookup_seq, missing;
     // The verifier bounds the helper's offset and length independently.
     // Only the first NAMEBUF bytes are valid or ever exported.
-    char raw[256], names[NAMEBUF+255];
+    struct read_key key;
+    char names[NAMEBUF+255];
 };
 static const struct call empty_call = {};
 struct walk { __u64 address[DEPTH+1]; __u32 seq[DEPTH+1]; };
@@ -113,8 +128,8 @@ static __always_inline int begin(struct enter_ctx *ctx, int two) {
     c->birth=BPF_CORE_READ(t,start_time); c->start=bpf_ktime_get_ns();
     c->flags=flags; c->resolve=resolve; c->nr=ctx->nr; c->dirfd=ctx->args[0];
     c->user_name=ctx->args[1];
-    long n=bpf_probe_read_user_str(c->raw,sizeof(c->raw),(void *)c->user_name);
-    if (n<=0 || n>=sizeof(c->raw)) c->raw[0]=0;
+    long n=bpf_probe_read_user_str(c->key.raw,sizeof(c->key.raw),(void *)c->user_name);
+    if (n<=0 || n>=sizeof(c->key.raw)) c->key.raw[0]=0;
     return 0;
 }
 SEC("tp/syscalls/sys_enter_openat") int ws_open(struct enter_ctx *ctx) { return begin(ctx,0); }
@@ -183,9 +198,9 @@ SEC("fentry/fd_install") int ws_install(__u64 *ctx) {
     struct syscall_ctx *base=bpf_map_lookup_elem(&syscall_calls,&id);
     if (base && base->task_start_ns==c->birth && base->nr==c->nr && base->kind==3 && base->start_ns)
         c->start=base->start_ns;
-    if (!c->raw[0]) {
-        long n=bpf_probe_read_user_str(c->raw,sizeof(c->raw),(void *)c->user_name);
-        if (n<=0 || n>=sizeof(c->raw)) c->status=UNKNOWN;
+    if (!c->key.raw[0]) {
+        long n=bpf_probe_read_user_str(c->key.raw,sizeof(c->key.raw),(void *)c->user_name);
+        if (n<=0 || n>=sizeof(c->key.raw)) c->status=UNKNOWN;
     }
     return 0;
 }
@@ -224,16 +239,33 @@ SEC("fexit/open_last_lookups") int ws_lookup_out(__u64 *ctx) {
     struct qstr leaf={};
     if (bpf_core_read(&leaf,sizeof(leaf),&nd->last) || !leaf.name || !leaf.len || leaf.len>255) return 0;
     const char *original=BPF_CORE_READ(nd,name,name);
-    long n=bpf_probe_read_kernel_str(c->raw,sizeof(c->raw),original);
+    long n=bpf_probe_read_kernel_str(c->key.raw,sizeof(c->key.raw),original);
     // Only the original final component: a symlink expansion's buffer is not
     // the syscall's filename. Require an exact, untruncated kernel string.
-    if (n<=1 || n>=sizeof(c->raw) || leaf.len>=n ||
+    if (n<=1 || n>=sizeof(c->key.raw) || leaf.len>=n ||
         (__u64)leaf.name!=(__u64)original+n-1-leaf.len) return 0;
     if (capture_path(c,m,d)!=VERIFIED || c->mode!=0040000) return 0;
     if (bpf_core_read(&seq,sizeof(seq),&d->d_seq.seqcount.sequence) || seq!=c->lookup_seq) return 0;
     c->missing=1;
     return 0;
 }
+static __always_inline int throttled(struct call *c, __u64 id, __s32 result) {
+    struct read_key *key = &c->key;
+    key->task=id; key->birth=c->birth; key->object=c->object; key->flags=c->flags;
+    key->resolve=c->resolve; key->nr=c->nr; key->dirfd=c->dirfd;
+    key->mode=c->mode; key->result=result;
+    __u64 *last=bpf_map_lookup_elem(&ws_recent,key);
+    int limited=last && c->start>=*last && c->start-*last<ws_repeat_ns;
+    // Under backpressure reserve the last quarter of the ordinary ring for
+    // first-time file reads. The high-priority ring is completely independent.
+    if (!limited && c->mode==0040000)
+        limited=bpf_ringbuf_query(&events,BPF_RB_AVAIL_DATA) >=
+                bpf_ringbuf_query(&events,BPF_RB_RING_SIZE)*3/4;
+    if (limited)
+        inc(result<0 ? LOOKUP_THROTTLE : c->mode==0040000 ? DIR_THROTTLE : READ_THROTTLE);
+    return limited;
+}
+
 static __always_inline int finish(struct trace_event_raw_sys_exit *ctx) {
     __u64 id=bpf_get_current_pid_tgid();
     if (bpf_get_current_cgroup_id()!=ws_cgroup) return left_scope(id);
@@ -245,12 +277,16 @@ static __always_inline int finish(struct trace_event_raw_sys_exit *ctx) {
         int missing=ctx->ret<0;
         if (missing) {
             if (!ws_missing_limit || ctx->ret!=-2 || !c->missing || c->visits) { inc(FAILED_UNRESOLVED); goto done; }
-            if (inc(MISS_CANDIDATES)>=ws_missing_limit) { inc(MISS_BUDGET); goto done; }
         } else {
             if (c->visits!=1 || c->installed_fd!=ctx->ret) { inc(AMBIGUOUS); goto done; }
             if (c->status==EXCLUDED) { inc(OUTSIDE); goto done; }
             if (c->status!=VERIFIED) { inc(UNVERIFIED); goto done; }
-            if (inc(CANDIDATES)>=ws_limit) { inc(KERNEL_BUDGET); goto done; }
+        }
+        if (ws_repeat_ns && throttled(c,id,ctx->ret)) goto done;
+        if (missing) {
+            if (inc(MISS_CANDIDATES)>=ws_missing_limit) { inc(MISS_BUDGET); goto done; }
+        } else if (inc(CANDIDATES)>=ws_limit) {
+            inc(KERNEL_BUDGET); goto done;
         }
         struct sensor_event *e=bpf_ringbuf_reserve(&events,sizeof(*e),0);
         if (!e) inc(missing?MISS_RING_LOSS:RING_LOSS);
@@ -264,8 +300,11 @@ static __always_inline int finish(struct trace_event_raw_sys_exit *ctx) {
             e->dirfd=c->dirfd; e->op_flags=c->flags; e->open_resolve=c->resolve;
             e->scope_id=ws_mount; e->conn=c->object; e->raw_exit_status=c->mode;
             e->daddr=c->used; e->dport=c->depth;
-            __builtin_memcpy(e->args,c->names,NAMEBUF); __builtin_memcpy(e->path,c->raw,sizeof(e->path));
+            __builtin_memcpy(e->args,c->names,NAMEBUF); __builtin_memcpy(e->path,c->key.raw,sizeof(e->path));
             bpf_ringbuf_submit(e,0); inc(missing?MISS_SENT:SENT);
+            // Never suppress a retry if the first reservation failed.
+            if (ws_repeat_ns)
+                bpf_map_update_elem(&ws_recent,&c->key,&c->start,BPF_ANY);
         }
     }
 done:

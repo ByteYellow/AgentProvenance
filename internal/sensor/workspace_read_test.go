@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestWorkspaceMissingLookupIsOptionalOnlyWhenDefaulted(t *testing.T) {
+	scope := WorkspaceReadOptions{Root: "/work", Cgroup: "/sys/fs/cgroup/job", RunID: "test"}
+	d := scope.WithDefaults().WithDefaults()
+	if d.MissingMaxBytes == 0 || !d.implicitMissing {
+		t.Fatal("automatic missing lookup must tolerate a kernel without the optional hook")
+	}
+	scope.MissingMaxBytes = d.MissingMaxBytes
+	if scope.WithDefaults().implicitMissing {
+		t.Fatal("explicit request must fail if the hook cannot be attached")
+	}
+	if (WorkspaceReadOptions{Profile: WorkspaceBalanced}).WithDefaults().enabled() {
+		t.Fatal("a profile must not enroll an empty scope")
+	}
+}
+
 func TestWorkspaceReadWorkloadMountOption(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

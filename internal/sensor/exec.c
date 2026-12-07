@@ -1,7 +1,7 @@
 //go:build ignore
 
 // eBPF programs for the self-owned system-telemetry sensor (CO-RE, compiled by
-// bpf2go with clang). Process, file, network and TLS probes share a ring buffer.
+// bpf2go with clang). Ordinary file observations have a separate default ring.
 // Each event carries pid/tgid/ppid/comm + the kernel cgroup id; the userspace
 // loader (sensor_linux.go) enriches container_id from /proc/<pid>/cgroup and
 // maps to the normalized telemetry schema. Linux-only.
@@ -20,6 +20,7 @@
 char LICENSE[] SEC("license") = "GPL";
 const volatile __u32 tls_auto_discovery = 0;
 const volatile __u32 split_reads = 0;
+const volatile __u32 loop_helpers = 0;
 
 #define EVENT_EXEC 1
 #define EVENT_CONNECT 2
@@ -39,6 +40,7 @@ const volatile __u32 split_reads = 0;
 #define EVENT_THREAD_EXIT 16
 #define EVENT_SSL_CHECKPOINT 17
 #define EVENT_TLS_DISCOVERY 18
+#define EVENT_STATE_HINT 20
 #define AF_INET 2
 #define AF_INET6 10
 
@@ -202,6 +204,14 @@ struct {
 	__type(key, struct process_exit_key);
 	__type(value, __u64);
 } tls_discovery_seen SEC(".maps");
+
+struct state_hint_key { __u64 task, birth, cgroup; };
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 2048);
+	__type(key, struct state_hint_key);
+	__type(value, __u64);
+} state_hints SEC(".maps");
 
 #if defined(__TARGET_ARCH_x86)
 // Resolve procfs addresses separately from the initial-namespace evidence IDs.
@@ -595,6 +605,10 @@ static __always_inline int noise_read_prefix(const char *p) {
 // ring buffer floods and drops real events. Agent-relevant tamper is in
 // /home,/root,/workspace,/app, which are kept.
 static __always_inline int noise_file_prefix(const char *p) {
+	// A workspace or an atomic replacement may legitimately live in /tmp,
+	// /var or a tmpfs. Prefixes are not evidence of an unrelated mutation.
+	if (split_reads >= 3)
+		return 0;
 	if (noise_read_prefix(p))
 		return 1;
 	if (p[0] != '/')
@@ -605,14 +619,17 @@ static __always_inline int noise_file_prefix(const char *p) {
 	return 0;
 }
 
+static __always_inline int tls_library_at(const char *p, __u32 i) {
+	return i < 248 && p[i] == 'l' && (!i || p[i-1] == '/') &&
+		p[i+1] == 'i' && p[i+2] == 'b' && p[i+3] == 's' &&
+		p[i+4] == 's' && p[i+5] == 'l' &&
+		(p[i+6] == '-' || (p[i+6] == '.' && p[i+7] == 's' && p[i+8] == 'o'));
+}
+
 static __always_inline int tls_library_path(const char *p) {
 	for (int i = 0; i < 248; i++) {
 		if (!p[i]) return 0;
-		if (i && p[i-1] != '/') continue;
-		if (p[i] == 'l' && p[i+1] == 'i' && p[i+2] == 'b' &&
-		    p[i+3] == 's' && p[i+4] == 's' && p[i+5] == 'l' &&
-		    (p[i+6] == '-' || (p[i+6] == '.' && p[i+7] == 's' && p[i+8] == 'o')))
-			return 1;
+		if (tls_library_at(p, i)) return 1;
 	}
 	return 0;
 }
@@ -621,18 +638,43 @@ static __always_inline int tls_library_path(const char *p) {
 // protected capacity; only the userspace matcher decides what is saved.
 #define TRIPLE(a,b,c) (((a) << 16) | ((b) << 8) | (c))
 static __always_inline int protected_read(const unsigned char *p) {
-	for (int i = 0; i < 254; i++) {
-		if (!p[i]) break;
-		switch (TRIPLE(p[i],p[i+1],p[i+2])) {
-		case TRIPLE('.','s','s'): case TRIPLE('.','a','w'):
-		case TRIPLE('i','d','_'): case TRIPLE('c','r','e'):
-		case TRIPLE('.','e','n'): case TRIPLE('s','e','c'):
-		case TRIPLE('/','e','t'): case TRIPLE('.','p','e'):
-		case TRIPLE('.','k','u'): case TRIPLE('_','t','o'):
-			return 1;
-		}
+	switch (TRIPLE(p[0],p[1],p[2])) {
+	case TRIPLE('.','s','s'): case TRIPLE('.','a','w'):
+	case TRIPLE('i','d','_'): case TRIPLE('c','r','e'):
+	case TRIPLE('.','e','n'): case TRIPLE('s','e','c'):
+	case TRIPLE('/','e','t'): case TRIPLE('.','p','e'):
+	case TRIPLE('.','k','u'): case TRIPLE('_','t','o'):
+		return 1;
 	}
 	return 0;
+}
+#undef TRIPLE
+
+// Bound verifier work on newer kernels. A match always wins over a hint.
+static __always_inline int check_path(__u32 i, struct syscall_ctx *c) {
+	if (i >= sizeof(c->path)-2 || !c->path[i]) return 1;
+	if (!protected_read((const unsigned char *)&c->path[i])) return 0;
+	c->reserved = 0;
+	return 1;
+}
+
+static long check_path_cb(__u32 i, void *data) {
+	struct syscall_ctx *c = data;
+	if (check_path(i, c)) return 1;
+	if (split_reads >= 3 && tls_auto_discovery && tls_library_at(c->path, i))
+		c->reserved = 2; // TLS hint, unless a later component needs protection.
+	return 0;
+}
+
+static __always_inline void classify_open(struct syscall_ctx *c) {
+	c->reserved = 1;
+	if (loop_helpers & 1) {
+		if (bpf_loop(sizeof(c->path)-2, check_path_cb, c, 0) < 0)
+			c->reserved = 0;
+		return;
+	}
+	for (__u32 i = 0; i < sizeof(c->path)-2; i++)
+		if (check_path(i, c)) break;
 }
 
 static __always_inline struct sensor_event *reserve_open(int ordinary) {
@@ -647,6 +689,35 @@ static __always_inline struct sensor_event *reserve_open(int ordinary) {
 	return e;
 }
 
+// Non-sensitive read events were discarded after the discovery and procfs
+// workers sampled them. Wake those consumers without sending path or result.
+static __always_inline int open_hint(const struct syscall_ctx *call, __u64 id) {
+	__u32 kind;
+	if (call->reserved == 2 || (!(loop_helpers & 1) && tls_auto_discovery && tls_library_path(call->path))) {
+		struct task_struct *t = (void *)bpf_get_current_task();
+		struct process_exit_key key = {.start_ns = BPF_CORE_READ(t, group_leader, start_time), .pid = id >> 32};
+		__u64 *last = bpf_map_lookup_elem(&tls_discovery_seen, &key);
+		if (last && call->start_ns - *last < 100000000ULL) return 0;
+		bpf_map_update_elem(&tls_discovery_seen, &key, &call->start_ns, BPF_ANY);
+		kind = EVENT_TLS_DISCOVERY;
+	} else if (split_reads == 4 && !noise_read_prefix(call->path)) {
+		struct state_hint_key key = {id, call->task_start_ns, bpf_get_current_cgroup_id()};
+		__u64 *last = bpf_map_lookup_elem(&state_hints, &key);
+		if (last && call->start_ns - *last < 2000000000ULL) return 0;
+		bpf_map_update_elem(&state_hints, &key, &call->start_ns, BPF_ANY);
+		kind = EVENT_STATE_HINT;
+	} else {
+		return 0;
+	}
+	struct sensor_event *hint = reserve_open(1);
+	if (!hint) { count_drop(); return 0; }
+	__builtin_memset(hint, 0, sizeof(*hint));
+	fill_common(hint);
+	hint->kind = kind;
+	bpf_ringbuf_submit(hint, 0);
+	return 0;
+}
+
 static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s32 dirfd, __u64 resolve) {
 	__u64 id = bpf_get_current_pid_tgid();
 	bpf_map_delete_elem(&syscall_calls, &id);
@@ -654,7 +725,7 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	struct syscall_ctx call = {};
 	// Filter noise reads BEFORE reserving: a discarded ringbuf record still
 	// occupies space until drained, so the prefix check must precede reserve.
-	if (!is_write) {
+	if (!is_write && split_reads < 3) {
 		char pfx[8] = {};
 		bpf_probe_read_user(pfx, sizeof(pfx), path);
 		if (noise_read_prefix(pfx)) {
@@ -688,7 +759,9 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	call.resolve = resolve;
 	call.path_retry = bpf_probe_read_user_str(call.path, sizeof(call.path), path) <= 0;
 	if (split_reads && !is_write && !call.path_retry) {
-		call.reserved = !protected_read((const unsigned char *)call.path);
+		classify_open(&call);
+		if (split_reads >= 3 && call.reserved)
+			return open_hint(&call, id);
 		// No discovery or state consumer in mode 2. The scoped open
 		// program independently observes both object identity and return.
 		if (split_reads == 2 && call.reserved)
@@ -1185,45 +1258,66 @@ int BPF_UPROBE(handle_ssl_release, void *ssl) {
 	return 0;
 }
 
+struct ssl_chunks {
+	__u64 conn, epoch, generation, call;
+	const char *buf;
+	__u32 kind;
+	int total;
+};
+
+static __always_inline int emit_one_chunk(__u32 i, struct ssl_chunks *c) {
+	if (i >= SSL_MAX_CHUNKS) return 1;
+	int off = i * SSL_CHUNK;
+	if (off >= c->total)
+		return 1;
+	// off < c->total here, so c->total - off > 0: cast to unsigned so the verifier
+	// knows the read size is non-negative, then clamp to the 256B path[].
+	__u32 len = (__u32)(c->total - off);
+	if (len > SSL_CHUNK)
+		len = SSL_CHUNK; // len in [1, SSL_CHUNK]
+	struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop();
+		return 1;
+	}
+	e->kind = c->kind;
+	e->conn = c->conn;
+	e->daddr = len; // valid bytes in this chunk's path[]
+	e->dport = (c->total > SSL_CHUNK * SSL_MAX_CHUNKS && i == SSL_MAX_CHUNKS - 1) ? 1 : 0;
+	e->exit_code = c->total;
+	fill_common(e);
+	e->conn_epoch = c->epoch;
+	e->tls_stream = c->generation;
+	e->tls_call = c->call;
+	e->tls_offset = off;
+	e->args[0] = 0;
+	if (bpf_probe_read_user(&e->path, len, c->buf + off)) {
+		bpf_ringbuf_discard(e, 0);
+		count_drop();
+		return 1;
+	}
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+static long emit_chunk_cb(__u32 i, void *data) {
+	return emit_one_chunk(i, data);
+}
+
 static __always_inline void emit_ssl_chunks(__u32 kind, __u64 conn, __u64 epoch, const char *buf, int total) {
-	__u64 generation = 0;
-	__u64 call = next_tls_call(kind, conn, epoch, &generation);
-	if (!call) {
+	struct ssl_chunks c = {.conn = conn, .epoch = epoch, .buf = buf, .kind = kind, .total = total};
+	c.call = next_tls_call(kind, conn, epoch, &c.generation);
+	if (!c.call) {
 		count_drop();
 		return;
 	}
-	for (int i = 0; i < SSL_MAX_CHUNKS; i++) {
-		int off = i * SSL_CHUNK;
-		if (off >= total)
-			break;
-		// off < total here, so total - off > 0: cast to unsigned so the verifier
-		// knows the read size is non-negative, then clamp to the 256B path[].
-		__u32 len = (__u32)(total - off);
-		if (len > SSL_CHUNK)
-			len = SSL_CHUNK; // len in [1, SSL_CHUNK]
-		struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-		if (!e) {
+	if (loop_helpers & 2) {
+		if (bpf_loop(SSL_MAX_CHUNKS, emit_chunk_cb, &c, 0) < 0)
 			count_drop();
-			return;
-		}
-		e->kind = kind;
-		e->conn = conn;
-		e->daddr = len; // valid bytes in this chunk's path[]
-		e->dport = (total > SSL_CHUNK * SSL_MAX_CHUNKS && i == SSL_MAX_CHUNKS - 1) ? 1 : 0;
-		e->exit_code = total;
-		fill_common(e);
-		e->conn_epoch = epoch;
-		e->tls_stream = generation;
-		e->tls_call = call;
-		e->tls_offset = off;
-		e->args[0] = 0;
-		if (bpf_probe_read_user(&e->path, len, buf + off)) {
-			bpf_ringbuf_discard(e, 0);
-			count_drop();
-			return;
-		}
-		bpf_ringbuf_submit(e, 0);
+		return;
 	}
+	for (__u32 i = 0; i < SSL_MAX_CHUNKS; i++)
+		if (emit_one_chunk(i, &c)) break;
 }
 
 SEC("uprobe/SSL_write")

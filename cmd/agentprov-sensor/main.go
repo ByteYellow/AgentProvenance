@@ -86,6 +86,7 @@ func run(args []string, stdout, stderr io.Writer, capture func(io.Writer, sensor
 		fmt.Fprintln(stderr, "agentprov-sensor:", err)
 		return 2
 	}
+	*w = w.WithDefaults()
 	if err := capture(stdout, opts); err != nil {
 		fmt.Fprintln(stderr, "agentprov-sensor:", i18n.ErrorText(lang, err))
 		return 1

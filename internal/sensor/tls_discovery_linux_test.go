@@ -3,6 +3,8 @@
 package sensor
 
 import (
+	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +13,51 @@ import (
 	"testing"
 	"time"
 )
+
+func TestTLSClassifierRegularDefinitions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func([]byte)
+		want   string
+	}{
+		{"defined", nil, "openssl"},
+		{"undefined", func(b []byte) { binary.LittleEndian.PutUint16(b[0x2000+24+6:], 0) }, ""},
+		{"object", func(b []byte) { b[0x2000+24+4] = byte(elf.STT_OBJECT) }, ""},
+		{"prefix only", func(b []byte) { b[0x2100+10] = 'r' }, ""},
+		{"invalid name", func(b []byte) { binary.LittleEndian.PutUint32(b[0x2000+24:], 0xffffffff) }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := dynamicTLSFixture(t, func(b []byte) {
+				binary.LittleEndian.PutUint32(b[128+2*64+4:], uint32(elf.SHT_SYMTAB))
+				binary.LittleEndian.PutUint64(b[128+4*64+32:], 0)
+				if tc.change != nil {
+					tc.change(b)
+				}
+			})
+			f, err := elf.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			symbols, err := f.Symbols()
+			kind, ok := regularTLSKind(f)
+			if err != nil || !ok || kind != tc.want || kind != tlsSymbolKind(symbols) || classifyTLSExecutable(path).kind != tc.want {
+				t.Fatalf("classification: %q, err=%v", kind, err)
+			}
+		})
+	}
+}
+
+func BenchmarkClassifyTLSExecutable(b *testing.B) {
+	exe, err := os.Executable()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		classifyTLSExecutable(exe)
+	}
+}
 
 func fakeTLSProcess(t *testing.T, root, pid, source string) string {
 	t.Helper()

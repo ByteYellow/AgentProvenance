@@ -552,6 +552,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		copyWorkspaceFields(fields, raw, workspaceCoverageCounters)
 		copyWorkspaceFields(fields, raw, workspaceSpreadKeys)
 		copyWorkspaceFields(fields, raw, workspaceLaneCounters)
+		copyWorkspaceFields(fields, raw, workspaceRateCounters)
 		copyWorkspaceFields(fields, raw, []string{"capture_profile"})
 		copyWorkspaceFields(fields, raw, workspaceMissingCounters)
 		event.Payload = mustJSON(fields)

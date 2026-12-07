@@ -16,18 +16,38 @@ const WorkspaceSpreadCoverageSchema = "agentprov.workspace_open_coverage/v2"
 const WorkspaceMissingSchema = "agentprov.workspace_missing_lookup/v1"
 const WorkspaceMissingCoverageSchema = "agentprov.workspace_open_coverage/v3"
 const WorkspaceLaneCoverageSchema = "agentprov.workspace_open_coverage/v4"
+const WorkspaceBalancedCoverageSchema = "agentprov.workspace_open_coverage/v5"
 
 const (
+	WorkspaceBalanced  = "balanced"
 	WorkspaceSplit     = "split"
 	WorkspaceCompact   = "compact"
 	WorkspaceAggregate = "aggregate"
 )
 
 func (w WorkspaceReadOptions) Split() bool {
-	return w.Profile == WorkspaceSplit || w.Profile == WorkspaceCompact || w.Profile == WorkspaceAggregate
+	return w.Profile == WorkspaceBalanced || w.Profile == WorkspaceSplit || w.Profile == WorkspaceCompact || w.Profile == WorkspaceAggregate
+}
+
+// Scope enrollment is still explicit. The spool and sensor must use the same policy.
+func (w WorkspaceReadOptions) WithDefaults() WorkspaceReadOptions {
+	if w.Profile == "" && w.enabled() {
+		w.Profile = WorkspaceBalanced
+	}
+	if w.Profile == WorkspaceBalanced && w.enabled() && !w.missingConfigured && w.MissingMaxBytes == 0 {
+		w.MissingMaxBytes = 4 << 20
+		w.implicitMissing = true
+	}
+	return w
 }
 
 func (o Options) splitReadMode() uint32 {
+	if o.WorkspaceReads.Profile == "" || o.WorkspaceReads.Profile == WorkspaceBalanced {
+		if o.AppArmorState || o.SeccompState {
+			return 4 // Coalesce sampling hints; TLS discovery is independent.
+		}
+		return 3
+	}
 	if !o.WorkspaceReads.Split() {
 		return 0
 	}
@@ -61,6 +81,8 @@ type WorkspaceReadOptions struct {
 	Exclude                          []string
 	MaxEvents, MaxBytes              int
 	MissingMaxBytes                  int
+	missingConfigured                bool
+	implicitMissing                  bool
 	SpreadOver                       time.Duration
 }
 
@@ -72,7 +94,7 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 	Func(string, string, func(string) error)
 }) {
 	flags.StringVar(&w.RunID, "workspace-read-run", "", "Run ID for scoped read-only open metadata")
-	flags.StringVar(&w.Profile, "workspace-read-profile", "", "scoped capture: legacy, split, compact, or aggregate (lossy)")
+	flags.StringVar(&w.Profile, "workspace-read-profile", "", "scoped capture: balanced (default, rate limited), legacy, split, compact, or aggregate (lossy)")
 	flags.BoolVar(&w.ArgvCommitment, "workspace-argv-commitment", false, "recover missing argv slots and commit to truncated commands from bounded installed arguments in the pinned cgroup")
 	flags.StringVar(&w.Cgroup, "workspace-read-cgroup", "", "dedicated cgroup v2 directory for this Run")
 	flags.StringVar(&w.Root, "workspace-read-root", "", "workspace directory in the sensor or selected workload mount")
@@ -88,7 +110,14 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 	flags.Func("workspace-read-exclude", "omit a resolved workspace-relative file or subtree (repeatable)", func(v string) error { w.Exclude = append(w.Exclude, v); return nil })
 	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "workspace data records per capture (0 selects 16384)")
 	flags.IntVar(&w.MaxBytes, "workspace-read-max-bytes", 0, "workspace JSONL data bytes per capture (0 selects 16 MiB)")
-	flags.IntVar(&w.MissingMaxBytes, "workspace-read-missing-max-bytes", 0, "additional JSONL budget for verified final-component ENOENT results (0: off; maximum 16 MiB)")
+	flags.Func("workspace-read-missing-max-bytes", "additional JSONL budget for verified final-component ENOENT results (balanced: 4 MiB; 0: off; maximum 16 MiB)", func(v string) error {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return err
+		}
+		w.MissingMaxBytes, w.missingConfigured = n, true
+		return nil
+	})
 	flags.Func("workspace-read-spread-over", "spread the existing workspace record and byte budgets over this duration (0: first come, first served)", func(v string) error {
 		d, err := time.ParseDuration(v)
 		if err != nil {

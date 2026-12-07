@@ -89,7 +89,8 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 
 			stderr := cmd.ErrOrStderr()
 			captureOpts.Ingest = ingOpts
-			captureOpts.WorkspaceReadProfile = workspace.Profile
+			scoped := workspace.WithDefaults()
+			captureOpts.WorkspaceReadProfile = scoped.Profile
 			captureOpts.PolicyEnabled = !noPolicy
 			captureOpts.OnCapture = observability.NativeCaptureObserver(db, paths)
 			capture, err := telemetry.NewNativeStream(db, paths, captureOpts)
@@ -117,7 +118,7 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 			var capabilityMu sync.Mutex
 			var capabilityErr error
 			sensorErr := sensor.RunWithOptions(capture, sensor.Options{
-				WorkspaceReads: workspace,
+				WorkspaceReads: scoped,
 				Placement:      placement,
 				SSLLib:         resolvedSSLLib,
 				GoTLSBin:       os.Getenv("AGENTPROV_GO_TLS_BIN"),

@@ -31,7 +31,9 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/i18n"
 	"github.com/byteyellow/agentprovenance/internal/tlsintent"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
+	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
@@ -57,11 +59,23 @@ const (
 	eventThreadExit    = 16
 	eventSSLCheckpoint = 17
 	eventTLSDiscovery  = 18
+	eventStateHint     = 20
 )
 
 type sensorTracepoint struct {
 	group, name string
 	prog        *ebpf.Program
+}
+
+func configureProbeLoops(spec *ebpf.CollectionSpec) error {
+	var helpers uint32
+	if features.HaveProgramHelper(ebpf.TracePoint, asm.FnLoop) == nil {
+		helpers |= 1
+	}
+	if features.HaveProgramHelper(ebpf.Kprobe, asm.FnLoop) == nil {
+		helpers |= 2
+	}
+	return setSensorVariable(spec, "loop_helpers", helpers)
 }
 
 // RunWithOptions loads the configured eBPF probes and writes normalized JSONL
@@ -73,6 +87,8 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	if err := opts.WorkspaceReads.Validate(); err != nil {
 		return err
 	}
+	opts.WorkspaceReads = opts.WorkspaceReads.WithDefaults()
+	readMode := opts.splitReadMode()
 	if len(opts.TLSTargets) > 1024 {
 		return fmt.Errorf("at most 1024 known TLS targets are allowed")
 	}
@@ -89,14 +105,19 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	}
 
 	var objs sensorbpfObjects
+	// CO-RE relocations and fentry/fexit target lookup use the same vmlinux.
+	loadOptions := ebpf.CollectionOptions{Cache: btf.NewCache()}
 	var procfs *procfsResolver
 	spec, err := loadSensorbpf()
 	if err == nil {
+		err = configureProbeLoops(spec)
+	}
+	if err == nil {
 		spec.Maps["events"].MaxEntries = uint32(opts.RingBufferMiB << 20)
-		if opts.WorkspaceReads.Split() {
+		if readMode != 0 {
 			spec.Maps["events"].MaxEntries /= 2
 			spec.Maps["ordinary_events"].MaxEntries = spec.Maps["events"].MaxEntries
-			err = setSensorVariable(spec, "split_reads", opts.splitReadMode())
+			err = setSensorVariable(spec, "split_reads", readMode)
 		} else {
 			spec.Maps["ordinary_events"].MaxEntries = uint32(os.Getpagesize())
 		}
@@ -112,18 +133,6 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 		err = setSensorVariable(spec, "tls_auto_discovery", enabled)
 		if err == nil {
-			// Share the kernel BTF across CO-RE programs in this collection.
-			var loadOptions ebpf.CollectionOptions
-		programs:
-			for _, program := range spec.Programs {
-				iterator := program.Instructions.Iterate()
-				for iterator.Next() {
-					if btf.CORERelocationMetadata(iterator.Ins) != nil {
-						loadOptions.Programs.KernelTypes, _ = btf.LoadKernelSpec()
-						break programs
-					}
-				}
-			}
 			err = spec.LoadAndAssign(&objs, &loadOptions)
 		}
 	}
@@ -226,7 +235,20 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		dns.Reason = strings.Join(dnsErrors, "; ")
 	}
 	reporter.add(dns)
-	ws, err := startWorkspaceReads(opts.WorkspaceReads, &objs)
+	// Some kernels inline open_last_lookups. Keep fd_install capture on
+	// these kernels, but never downgrade an expressly requested probe.
+	if opts.WorkspaceReads.implicitMissing {
+		kernel, err := loadOptions.Cache.Kernel()
+		if err != nil {
+			return fmt.Errorf("resolve workspace lookup target: %w", err)
+		}
+		var lookup *btf.Func
+		if errors.Is(kernel.TypeByName("open_last_lookups", &lookup), btf.ErrNotFound) {
+			opts.WorkspaceReads.MissingMaxBytes = 0
+			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Status: "unsupported", Reason: "open_last_lookups missing from kernel BTF"})
+		}
+	}
+	ws, err := startWorkspaceReads(opts.WorkspaceReads, &objs, loadOptions)
 	if err != nil {
 		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "failed", Reason: err.Error()})
 		return err
@@ -236,8 +258,11 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		defer func() { _ = detachProbes(); ws.close() }()
 		reporter.workspace = &ws.capability
 		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "attached"})
+		if ws.capability.MissingMaxBytes > 0 {
+			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Required: !opts.WorkspaceReads.implicitMissing, Status: "attached"})
+		}
 	}
-	input, err := newSensorInput(&objs, opts.WorkspaceReads.Split(), opts.Checkpointer != nil)
+	input, err := newSensorInput(&objs, readMode != 0, opts.Checkpointer != nil)
 	if err != nil {
 		return i18n.Errorf("open ringbuf: %w", err)
 	}
@@ -334,6 +359,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 					return
 				}
 				m["schema_version"] = WorkspaceLaneCoverageSchema
+				if ws.config.Profile == WorkspaceBalanced {
+					m["schema_version"] = WorkspaceBalancedCoverageSchema
+				}
 				m["capture_profile"] = ws.config.Profile
 				m["protected_failures"], m["ordinary_failures"] = total-ordinary, ordinary
 				m["protected_queue_peak"], m["ordinary_queue_peak"] = input.lanes[0].peak, input.lanes[1].peak
@@ -450,7 +478,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		if opts.AutoTLS && task.PID != 0 && task.PID != uint32(os.Getpid()) && tlsDiscoveryEvent(e) {
 			tlsWake.offer(task.PID, e.ProcessStartNs, e.Kind == eventExec, e.Kind == eventOpen || e.Kind == eventTLSDiscovery, time.Now())
 		}
-		if e.Kind == eventTLSDiscovery {
+		if e.Kind == eventTLSDiscovery || e.Kind == eventStateHint {
 			continue
 		}
 		if e.Kind == eventSSL || e.Kind == eventSSLRead || e.Kind == eventSSLCheckpoint {

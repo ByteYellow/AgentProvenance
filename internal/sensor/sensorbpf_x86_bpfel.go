@@ -126,6 +126,13 @@ type sensorbpfSslReadStack struct {
 	}
 }
 
+type sensorbpfStateHintKey struct {
+	_      structs.HostLayout
+	Task   uint64
+	Birth  uint64
+	Cgroup uint64
+}
+
 type sensorbpfSyscallCtx struct {
 	_           structs.HostLayout
 	TaskStartNs uint64
@@ -179,6 +186,7 @@ const (
 	sensorbpfMapSslEpochs              = "ssl_epochs"
 	sensorbpfMapSslReadBufs            = "ssl_read_bufs"
 	sensorbpfMapSslReadExBufs          = "ssl_read_ex_bufs"
+	sensorbpfMapStateHints             = "state_hints"
 	sensorbpfMapSyscallCalls           = "syscall_calls"
 	sensorbpfMapTlsDiscoverySeen       = "tls_discovery_seen"
 	sensorbpfMapTlsSequences           = "tls_sequences"
@@ -217,6 +225,7 @@ const (
 	sensorbpfProgHandleSslWriteEx      = "handle_ssl_write_ex"
 	sensorbpfProgHandleUnlink          = "handle_unlink"
 	sensorbpfProgHandleUnlinkPlain     = "handle_unlink_plain"
+	sensorbpfVarLoopHelpers            = "loop_helpers"
 	sensorbpfVarProcPidnsIno           = "proc_pidns_ino"
 	sensorbpfVarSplitReads             = "split_reads"
 	sensorbpfVarTlsAutoDiscovery       = "tls_auto_discovery"
@@ -320,6 +329,7 @@ type sensorbpfMapSpecs struct {
 	SslEpochs         *ebpf.MapSpec `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.MapSpec `ebpf:"ssl_read_bufs"`
 	SslReadExBufs     *ebpf.MapSpec `ebpf:"ssl_read_ex_bufs"`
+	StateHints        *ebpf.MapSpec `ebpf:"state_hints"`
 	SyscallCalls      *ebpf.MapSpec `ebpf:"syscall_calls"`
 	TlsDiscoverySeen  *ebpf.MapSpec `ebpf:"tls_discovery_seen"`
 	TlsSequences      *ebpf.MapSpec `ebpf:"tls_sequences"`
@@ -329,6 +339,7 @@ type sensorbpfMapSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type sensorbpfVariableSpecs struct {
+	LoopHelpers       *ebpf.VariableSpec `ebpf:"loop_helpers"`
 	ProcPidnsIno      *ebpf.VariableSpec `ebpf:"proc_pidns_ino"`
 	SplitReads        *ebpf.VariableSpec `ebpf:"split_reads"`
 	TlsAutoDiscovery  *ebpf.VariableSpec `ebpf:"tls_auto_discovery"`
@@ -369,6 +380,7 @@ type sensorbpfMaps struct {
 	SslEpochs         *ebpf.Map `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.Map `ebpf:"ssl_read_bufs"`
 	SslReadExBufs     *ebpf.Map `ebpf:"ssl_read_ex_bufs"`
+	StateHints        *ebpf.Map `ebpf:"state_hints"`
 	SyscallCalls      *ebpf.Map `ebpf:"syscall_calls"`
 	TlsDiscoverySeen  *ebpf.Map `ebpf:"tls_discovery_seen"`
 	TlsSequences      *ebpf.Map `ebpf:"tls_sequences"`
@@ -390,6 +402,7 @@ func (m *sensorbpfMaps) Close() error {
 		m.SslEpochs,
 		m.SslReadBufs,
 		m.SslReadExBufs,
+		m.StateHints,
 		m.SyscallCalls,
 		m.TlsDiscoverySeen,
 		m.TlsSequences,
@@ -400,6 +413,7 @@ func (m *sensorbpfMaps) Close() error {
 //
 // It can be passed to loadSensorbpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type sensorbpfVariables struct {
+	LoopHelpers       *ebpf.Variable `ebpf:"loop_helpers"`
 	ProcPidnsIno      *ebpf.Variable `ebpf:"proc_pidns_ino"`
 	SplitReads        *ebpf.Variable `ebpf:"split_reads"`
 	TlsAutoDiscovery  *ebpf.Variable `ebpf:"tls_auto_discovery"`

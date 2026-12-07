@@ -60,8 +60,10 @@ coverage receipt adds `spread_budget_excluded` and `budget_spread_ms`. Kernel
 buffer loss and hard-limit exclusions still have their own counters. Readers that
 only accept v1 receipts should leave this option off until upgraded.
 
-To investigate missing files, add `--workspace-read-missing-max-bytes 1048576`
-for a **separate 1 MiB budget**. The default is off; the maximum is 16 MiB.
+In an enrolled workspace, the default profile reserves up to 4 MiB separately
+for missing files. If the kernel lacks the VFS probe, coverage records the gap.
+Set `--workspace-read-missing-max-bytes` to zero to disable this stream or to
+a positive byte limit (up to 16 MiB) to require it. Other profiles default to zero.
 A `syscall_result` with `workspace_capture=agentprov.workspace_missing_lookup/v1`
 means that Linux resolved the parent directory inside the pinned workspace,
 looked up the original final name, and the read-only open returned `ENOENT`.
@@ -73,7 +75,7 @@ error when this option is requested; successful-open capture works independently
 
 On graceful shutdown, query `workspace_read_coverage` for exclusions, ring loss,
 unresolved operations and pending work. With missing-file capture enabled, the
-v3 receipt reports its separate bytes, record count, limits and drops under
+coverage receipt (v3 or later) reports its separate bytes, record count, limits and drops under
 `missing_lookup_*`. The event limit for this extra stream equals the configured
 successful-open event limit; its rows do not consume the successful-open byte or
 event allowance. Both use the same kernel ring. Other failed opens produce only
@@ -81,13 +83,19 @@ a cgroup-level count. An abrupt stop leaves final counters unknown.
 
 ### Protect critical operations during scans
 
-Add `--workspace-read-profile split` to the scoped example above to separate
+The default `balanced` profile separates
 ordinary reads from launches, connects, mutations and reads matching sensitive
 markers. This divides the configured ring and drain capacity, and reserves
 at least one batch and a quarter of durable queue capacity for priority data.
 It needs room for two full batches. Each lane is ordered separately. For
 cross-lane chronology use the kernel clock and operation IDs, not line numbers.
-The default (`legacy`) keeps the original single lane.
+Within an enrolled workspace, the kernel limits repeated ordinary reads
+(including directory opens and failed lookups) within 100 ms. Under pressure
+it can also skip directory records. The v5 receipt counts skipped operations
+in `repeat_budget_excluded`, `directory_budget_excluded` and
+`lookup_budget_excluded`. These counts do not preserve individual attempts.
+Use `--workspace-read-profile split` for separate lanes without this rate
+limit, or `legacy` for the original single lane. All profiles have finite budgets.
 
 Use `compact` for the same split plus independent, checksummed Zstandard
 frames (`agentprov.workspace_frame/v1`) for ordinary records when smaller.
@@ -96,7 +104,7 @@ storage savings apply to the transport and spool, not the database. For
 counts only, `aggregate` also suppresses matching repeats in a 100 ms window.
 Avoid it when investigating individual attempts.
 
-The v4 coverage record separates generic probe failures (`protected_failures`,
+From v4, coverage separates generic probe failures (`protected_failures`,
 `ordinary_failures`) from scoped read and lookup losses (`ring_loss`,
 `missing_lookup_ring_loss`). Inspect these alongside queue peaks, budget
 exclusions, `out_of_order_records`, `codec_errors` and `aggregate_suppressed`.

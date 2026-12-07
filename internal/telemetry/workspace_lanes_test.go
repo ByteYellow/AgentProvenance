@@ -76,6 +76,47 @@ func TestOrdinaryCannotSpendLastSpoolBatch(t *testing.T) {
 	}
 }
 
+func TestDefaultKernelLimitIsAnExplicitRunGap(t *testing.T) {
+	raw := map[string]any{"source": "agentprov_ebpf", "event_type": workspaceCoverageEvent,
+		"schema_version": "agentprov.workspace_open_coverage/v5", "capture_profile": "balanced",
+		"workspace_capture_run_id": "run-scope", "workspace_root_inode": "7", "workspace_mount_id": float64(42), "cgroup_id": "17"}
+	for _, keys := range [][]string{workspaceCoverageCounters, workspaceLaneCounters} {
+		for _, k := range keys {
+			raw[k] = float64(0)
+		}
+	}
+	for _, k := range []string{"directory_budget_excluded", "lookup_budget_excluded", "repeat_budget_excluded"} {
+		raw[k] = float64(1)
+	}
+	raw["scoped_read_entries"] = float64(3)
+	opts := JSONLIngestOptions{Format: "native", WorkspaceReadRunID: "run-scope"}
+	e, ok, err := mapJSONLEvent(opts, raw, 1)
+	if err != nil || !ok || e.RunID != "run-scope" || e.ToolCallID != "" {
+		t.Fatalf("invalid admission: %v %v %+v", err, ok, e)
+	}
+	db, _ := nativeTestStore(t)
+	id, err := IngestFiltered(db, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := BuildCorrelationReport(db, CorrelationReportOptions{EventID: id})
+	if err != nil || len(report.Items) != 1 {
+		t.Fatalf("missing receipt: %v %+v", err, report)
+	}
+	if got := report.Items[0].Attribution.Reasons; len(got) != 2 || got[0] != "capture_budget_exhausted" || got[1] != "telemetry_degraded" {
+		t.Fatalf("missing degradation: %v", got)
+	}
+	raw["directory_budget_excluded"] = float64(-1)
+	if _, _, err = mapJSONLEvent(opts, raw, 1); err == nil {
+		t.Fatal("negative suppression count accepted")
+	}
+	raw["directory_budget_excluded"] = float64(1)
+	delete(raw, "lookup_budget_excluded")
+	if _, _, err = mapJSONLEvent(opts, raw, 1); err == nil {
+		t.Fatal("incomplete suppression record accepted")
+	}
+}
+
 func TestCompactRowsCannotExpandScope(t *testing.T) {
 	db, _ := nativeTestStore(t)
 	line := workspaceTestFrame(t)

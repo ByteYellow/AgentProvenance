@@ -58,7 +58,7 @@ func inspectWorkspaceDir(fd int, name string) (*os.File, unix.Statx_t, error) {
 	return f, stat, nil
 }
 
-func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (capture *workspaceReadCapture, err error) {
+func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOptions ebpf.CollectionOptions) (capture *workspaceReadCapture, err error) {
 	if err = w.Validate(); err != nil || !w.enabled() {
 		return nil, err
 	}
@@ -131,6 +131,13 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 		return nil, fmt.Errorf("resolve sensor PID namespace: %w", err)
 	}
 	var missingLimit uint64
+	if w.Profile == WorkspaceBalanced {
+		if err := setSensorVariable(spec, "ws_repeat_ns", uint64(100*time.Millisecond)); err != nil {
+			return nil, err
+		}
+	} else {
+		spec.Maps["ws_recent"].MaxEntries = 1
+	}
 	if w.MissingMaxBytes != 0 {
 		missingLimit = s.capability.KernelCandidateLimit
 	} else {
@@ -149,7 +156,8 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 		buf = base.OrdinaryEvents
 	}
 	spec.Maps["events"].MaxEntries = buf.MaxEntries()
-	s.objects, err = ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{MapReplacements: map[string]*ebpf.Map{"events": buf, "syscall_calls": base.SyscallCalls}})
+	loadOptions.MapReplacements = map[string]*ebpf.Map{"events": buf, "syscall_calls": base.SyscallCalls}
+	s.objects, err = ebpf.NewCollectionWithOptions(spec, loadOptions)
 	if err != nil {
 		return nil, fmt.Errorf("load workspace open probes: %w", err)
 	}
@@ -410,7 +418,13 @@ func (s *workspaceReadCapture) coverage() (map[string]any, error) {
 	if boot := sensorBootID(); boot != "" {
 		m["boot_id"] = boot
 	}
+	if s.config.Profile == WorkspaceBalanced {
+		names = append(names, "directory_budget_excluded", "lookup_budget_excluded", "repeat_budget_excluded")
+	}
 	for i, name := range names {
+		if i >= 12 && s.config.MissingMaxBytes == 0 {
+			i += 4 // Optional lookup counters occupy fixed slots 12..15.
+		}
 		var value uint64
 		if err := s.objects.Maps["ws_stats"].Lookup(uint32(i), &value); err != nil {
 			return nil, err

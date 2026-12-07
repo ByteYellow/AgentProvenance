@@ -103,7 +103,7 @@ func coverageReasons(e EventRecord) []c.Diagnostic {
 			}
 		}
 		switch key {
-		case "context_loss", "ring_loss", "missing_lookup_ring_loss", "codec_errors", "protected_failures", "ordinary_failures", "invalid_record", "aggregate_suppressed", "fd_result_mismatch", "unfinished_at_task_exit", "unfinished_at_shutdown":
+		case "context_loss", "ring_loss", "missing_lookup_ring_loss", "codec_errors", "protected_failures", "ordinary_failures", "invalid_record", "aggregate_suppressed", "fd_result_mismatch", "unfinished_at_task_exit", "unfinished_at_shutdown", "directory_budget_excluded", "lookup_budget_excluded", "repeat_budget_excluded":
 			if !slices.Contains(reasons, c.Degraded) {
 				reasons = append(reasons, c.Degraded)
 			}

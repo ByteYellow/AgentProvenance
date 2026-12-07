@@ -22,6 +22,7 @@ var workspaceFileKeys = []string{"workspace_capture", "workspace_capture_run_id"
 var workspaceCoverageKeys = []string{"schema_version", "workspace_capture_run_id", "workspace_root_inode", "workspace_mount_id",
 	"cgroup_id", "host_id", "boot_id"}
 var workspaceSpreadKeys = []string{"budget_spread_ms", "spread_budget_excluded"}
+var workspaceRateCounters = []string{"directory_budget_excluded", "lookup_budget_excluded", "repeat_budget_excluded"}
 var workspaceLaneCounters = []string{"protected_failures", "ordinary_failures", "protected_queue_peak", "ordinary_queue_peak", "codec_errors",
 	"out_of_order_records", "uncompressed_bytes", "aggregate_suppressed", "aggregate_groups"}
 
@@ -118,7 +119,8 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		return err
 	}
 	schema, _ := body["schema_version"].(string)
-	split := schema == sensor.WorkspaceLaneCoverageSchema
+	balanced := schema == sensor.WorkspaceBalancedCoverageSchema
+	split := schema == sensor.WorkspaceLaneCoverageSchema || balanced
 	_, hasMissing := body["missing_lookup_max_bytes"]
 	missing := schema == sensor.WorkspaceMissingCoverageSchema || split && hasMissing
 	_, hasSpread := body["budget_spread_ms"]
@@ -128,10 +130,14 @@ func validateWorkspaceCoverage(body map[string]any) error {
 	}
 	if split {
 		profile, _ := body["capture_profile"].(string)
-		if !(sensor.WorkspaceReadOptions{Profile: profile}).Split() {
+		if !(sensor.WorkspaceReadOptions{Profile: profile}).Split() || (profile == sensor.WorkspaceBalanced) != balanced {
 			return fmt.Errorf("invalid workspace capture profile")
 		}
-		for _, k := range workspaceLaneCounters {
+		counters := workspaceLaneCounters
+		if balanced {
+			counters = slices.Concat(counters, workspaceRateCounters)
+		}
+		for _, k := range counters {
 			v, ok := numberField(body, k)
 			if !ok || v < 0 || v > 1<<53-1 || math.Trunc(v) != v {
 				return fmt.Errorf("invalid workspace lane counter %q", k)
@@ -144,7 +150,7 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		}
 	}
 	for k := range body {
-		if split && (k == "capture_profile" || slices.Contains(workspaceLaneCounters, k)) {
+		if split && (k == "capture_profile" || slices.Contains(workspaceLaneCounters, k)) || balanced && slices.Contains(workspaceRateCounters, k) {
 			continue
 		}
 		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) && !(spread && slices.Contains(workspaceSpreadKeys, k)) && !(missing && slices.Contains(workspaceMissingCounters, k)) {

@@ -24,11 +24,21 @@ func TestProtectedReadPrefilterCoversUserSpaceMarkers(t *testing.T) {
 }
 
 func TestOpenFastPathRequiresNoGenericConsumer(t *testing.T) {
-	for _, profile := range []string{"", WorkspaceSplit, WorkspaceCompact, WorkspaceAggregate} {
+	for _, profile := range []string{"", WorkspaceBalanced, "legacy", WorkspaceSplit, WorkspaceCompact, WorkspaceAggregate} {
 		for flags := 0; flags < 8; flags++ {
 			o := Options{WorkspaceReads: WorkspaceReadOptions{Profile: profile},
 				AutoTLS: flags&1 != 0, AppArmorState: flags&2 != 0, SeccompState: flags&4 != 0}
-			if (o.splitReadMode() == 2) != (profile != "" && flags == 0) || (o.splitReadMode() == 0) != (profile == "") {
+			if profile == "" || profile == WorkspaceBalanced {
+				want := uint32(3)
+				if flags&6 != 0 {
+					want = 4
+				}
+				if o.splitReadMode() != want {
+					t.Errorf("default mode %d, want %d", o.splitReadMode(), want)
+				}
+				continue
+			}
+			if (o.splitReadMode() == 2) != (profile != "legacy" && flags == 0) || (o.splitReadMode() == 0) != (profile == "legacy") {
 				t.Errorf("unexpected read mode %d for %q flags %d", o.splitReadMode(), profile, flags)
 			}
 		}

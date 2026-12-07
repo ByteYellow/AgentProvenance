@@ -4,6 +4,7 @@ package sensor
 
 import (
 	"bufio"
+	"bytes"
 	"debug/buildinfo"
 	"debug/elf"
 	"errors"
@@ -124,6 +125,9 @@ func (s *tlsProcessScanner) scanAt(base string) {
 		lines := bufio.NewScanner(limited)
 		lines.Buffer(make([]byte, 4096), 64<<10)
 		for lines.Scan() {
+			if !bytes.Contains(lines.Bytes(), []byte("libssl")) {
+				continue
+			}
 			fields := strings.Fields(lines.Text())
 			if len(fields) < 6 || !strings.Contains(fields[1], "x") {
 				continue
@@ -271,6 +275,68 @@ func tlsFileIdentity(path string) (string, error) {
 	return fmt.Sprintf("%x:%x:%d:%d", st.Dev, st.Ino, info.Size(), info.ModTime().UnixNano()), nil
 }
 
+// Inspect the regular ELF64 symbol table without materializing a string and
+// elf.Symbol for every unrelated function. Keep debug/elf for dynamic
+// versioning, unusual layouts, and final resolution at attachment time.
+func regularTLSKind(f *elf.File) (string, bool) {
+	s := f.SectionByType(elf.SHT_SYMTAB)
+	if s == nil {
+		return "", false
+	}
+	if f.Class != elf.ELFCLASS64 {
+		syms, err := f.Symbols()
+		return tlsSymbolKind(syms), err == nil
+	}
+	if s.Size == 0 || s.Size > maxELFSymbolBytes || s.Size%elf.Sym64Size != 0 || s.Link == 0 || int(s.Link) >= len(f.Sections) {
+		return "", false
+	}
+	names := f.Sections[s.Link]
+	if names.Type != elf.SHT_STRTAB || names.Size > maxELFSymbolBytes || (names.Flags|s.Flags)&elf.SHF_COMPRESSED != 0 {
+		return "", false
+	}
+	table, err := names.Data()
+	if err != nil {
+		return "", false
+	}
+	data, err := s.Data()
+	if err != nil {
+		return "", false
+	}
+	// Entry zero is reserved. A string-table hit alone is not a definition.
+	for data = data[elf.Sym64Size:]; len(data) != 0; data = data[elf.Sym64Size:] {
+		if elf.ST_TYPE(data[4]) != elf.STT_FUNC || f.ByteOrder.Uint16(data[6:]) == 0 || f.ByteOrder.Uint64(data[8:]) == 0 {
+			continue
+		}
+		name := int(f.ByteOrder.Uint32(data))
+		if name >= len(table) {
+			continue
+		}
+		tail := table[name:]
+		if bytes.HasPrefix(tail, []byte("crypto/tls.(*Conn).Write\x00")) {
+			return "go", true
+		}
+		if bytes.HasPrefix(tail, []byte("SSL_write\x00")) || bytes.HasPrefix(tail, []byte("SSL_write_ex\x00")) {
+			return "openssl", true
+		}
+	}
+	return "", true
+}
+
+func tlsSymbolKind(syms []elf.Symbol) string {
+	for _, symbol := range syms {
+		if symbol.Section == elf.SHN_UNDEF || symbol.Value == 0 || elf.ST_TYPE(symbol.Info) != elf.STT_FUNC {
+			continue
+		}
+		switch symbol.Name {
+		case "crypto/tls.(*Conn).Write":
+			return "go"
+		case "SSL_write", "SSL_write_ex":
+			return "openssl"
+		}
+	}
+	return ""
+}
+
 func classifyTLSExecutable(path string) executableKind {
 	if err := validateELFMetadata(path); err != nil {
 		if offsets, err := opensslDynamicOffsets(path); err == nil && (offsets["SSL_write"] != 0 || offsets["SSL_write_ex"] != 0) {
@@ -288,22 +354,16 @@ func classifyTLSExecutable(path string) executableKind {
 			return executableKind{unsupported: true}
 		}
 	}
-	syms, symErr := f.Symbols()
-	if dyn, err := f.DynamicSymbols(); err == nil {
-		syms = append(syms, dyn...)
-	}
-	for _, symbol := range syms {
-		if symbol.Section == elf.SHN_UNDEF || symbol.Value == 0 || elf.ST_TYPE(symbol.Info) != elf.STT_FUNC {
-			continue
-		}
-		if symbol.Name == "crypto/tls.(*Conn).Write" {
-			return executableKind{kind: "go"}
-		}
-		if symbol.Name == "SSL_write" || symbol.Name == "SSL_write_ex" {
-			return executableKind{kind: "openssl"}
+	kind, regular := regularTLSKind(f)
+	if kind == "" {
+		if dyn, err := f.DynamicSymbols(); err == nil {
+			kind = tlsSymbolKind(dyn)
 		}
 	}
-	if symErr != nil {
+	if kind != "" {
+		return executableKind{kind: kind}
+	}
+	if !regular {
 		if _, err := buildinfo.ReadFile(path); err == nil {
 			if runtime.GOARCH == "amd64" {
 				if _, _, err := goTLSFunctionLocation(path, "crypto/tls.(*Conn).Write"); err == nil {
