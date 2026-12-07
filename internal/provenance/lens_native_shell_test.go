@@ -50,6 +50,7 @@ func TestClaudeShellLensRequiresPersistedSupport(t *testing.T) {
 		correlation.ClaudeCommittedEdgePrefix: correlation.ClaudeCommittedMethod,
 		correlation.ClaudeParallelEdgePrefix:  correlation.ClaudeParallelMethod,
 		correlation.ClaudeSearchEdgePrefix:    correlation.ClaudeSearchMethod,
+		correlation.ClaudeScriptEdgePrefix:    correlation.ClaudeScriptMethod,
 	} {
 		t.Run(rule, func(t *testing.T) { checkShellLens(t, prefix, rule) })
 	}

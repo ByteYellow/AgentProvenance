@@ -41,10 +41,11 @@ func addExecArgs(ev map[string]any, args *[512]byte, state uint32, installedByte
 		if state == 0 {
 			proof = wire
 		} else if len(bytes.Trim(slots[len(argv)*32:], "\x00")) == 0 {
-			// Faults leave a contiguous prefix and a zero tail. Never fill
-			// a hole between slots or sign a rejected projection.
+			proof = wire
+			// Fill missing slots only on an unmodified vector. Interpreter
+			// handoffs can verify a tail, but never fill the displayed slots.
 			if installed, cut := installedArgs(slots, wire); len(installed) > 0 {
-				argv, limited, proof = installed, cut, wire
+				argv, limited = installed, cut
 				ev["exec_arguments_source"] = "installed_vector"
 			}
 		}
@@ -57,7 +58,15 @@ func addExecArgs(ev map[string]any, args *[512]byte, state uint32, installedByte
 	ev["argv_truncated"] = limited
 	if limited && proof != nil {
 		instance, _ := ev["process_instance_id"].(string)
-		if digest := execproof.Commit(instance, argv, proof); digest != "" {
+		var digest string
+		if state == 0 || ev["exec_arguments_source"] == "installed_vector" {
+			digest = execproof.Commit(instance, argv, proof)
+		}
+		if digest == "" && (state == 0 || state == argvReadFault && ev["exec_arguments_source"] == nil) {
+			file, _ := ev["path"].(string)
+			digest = execproof.CommitScript(instance, file, argv, proof, state == argvReadFault)
+		}
+		if digest != "" {
 			ev["argv_commitment"] = digest
 		}
 	}

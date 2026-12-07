@@ -71,6 +71,74 @@ func TestClaudeInstalledArgvCommitment(t *testing.T) {
 	}
 }
 
+func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
+	for _, mode := range []string{"exact", "partial", "partial collision", "wrong path", "collision", "generation", "parent", "parallel", "incomplete"} {
+		t.Run(mode, func(t *testing.T) {
+			db, _ := openTestStore(t)
+			head := strings.Repeat("k", 31)
+			cmd := "pytest -k " + head + "x"
+			correlationTool(t, db, "call", cmd, 1, 12)
+			addBashDeclaration(t, db, "call", "s")
+			if mode == "parallel" {
+				correlationTool(t, db, "other", cmd, 1, 12)
+				addBashDeclaration(t, db, "other", "s")
+			}
+			addLaunchImage(t, db, "client", "execve", "/bin/claude", []string{"claude"}, 98, 1, 0, 300, 0, 400, false)
+			addLaunchImage(t, db, "shell", "execve", "/bin/bash", []string{"bash", "-c", "source snapshot; eval ..."}, 100, 98, 3, 500, 300, 510, true)
+			parent := uint64(500)
+			if mode == "parent" {
+				parent++
+			}
+			partial := strings.HasPrefix(mode, "partial")
+			observed := []string{"pytest", "-k", head}
+			if partial {
+				observed = observed[:1]
+			}
+			addLaunchImage(t, db, "child", "execve", "/bin/pytest", observed, 101, 100, 6, 550, parent, 560, true)
+			instance, path, tail := generationBoot+":101:550", "/bin/pytest", "x"
+			switch mode {
+			case "wrong path":
+				path = "/tmp/pytest"
+			case "generation":
+				instance = generationBoot + ":101:551"
+			case "collision", "partial collision":
+				tail = "y"
+			case "incomplete":
+				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true'),'$.payload.raw.exec_arguments_source','installed_vector') WHERE id='child'"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wire := "agentprov.script_operand/v1\x00" + instance + "\x00" + path + "\x00pytest\x00-k\x00" + head + tail + "\x00"
+			digest := fmt.Sprintf("script-operand-v1:%x", sha256.Sum256([]byte(wire)))
+			if partial {
+				digest = fmt.Sprintf("script-operand-partial-v1:%x", sha256.Sum256([]byte("partial\x00"+wire)))
+				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true')) WHERE id='child'"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_commitment',?) WHERE id='child'", digest); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, err := CorrelateSyscallsWithReport(db, "run"); err != nil {
+					t.Fatal(err)
+				}
+				var total, verified int
+				if err := db.QueryRow("SELECT COUNT(*),COUNT(CASE WHEN id LIKE 'agent-claude-shell-v5-%' AND from_id='call' THEN 1 END) FROM graph_edges WHERE edge_type='agent_syscall' AND to_id='runtime_event/child'").Scan(&total, &verified); err != nil {
+					t.Fatal(err)
+				}
+				want := 0
+				if mode == "exact" || mode == "partial" {
+					want = 1
+				}
+				if total != want || verified != want {
+					t.Fatalf("child links=%d verified=%d want=%d", total, verified, want)
+				}
+			}
+		})
+	}
+}
+
 func TestCommittedTailContradictsLegacyPrefix(t *testing.T) {
 	for _, shell := range []bool{false, true} {
 		db, _ := openTestStore(t)

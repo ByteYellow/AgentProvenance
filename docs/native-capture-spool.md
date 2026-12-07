@@ -144,6 +144,17 @@ as sensitive: a recipient can test guesses. For workloads with sensitive
 arguments, disable this extra check with `--workspace-argv-commitment=false`.
 This preserves the original entry capture, including visible prefixes.
 
+For a script launched by name, Linux can install the interpreter followed
+by the absolute script path and the original operands. The sensor accepts
+that form only when it sees the complete invoked name, the exact script
+path and matching argument prefixes. It keeps the visible arguments and
+records a separate digest (`script-operand-v1`, or
+`script-operand-partial-v1` for an unreadable tail). The digest binds the
+invocation, path and process lifetime, not the interpreter's identity.
+The Claude Bash matcher (v5) also requires a unique client, direct shell
+and child, and a literal command matching the digest. Interpreter options,
+missing names and ambiguous launches do not qualify for this rule.
+
 Within the same enrolled cgroup, `balanced` also reports failed `execve`
 attempts as `syscall_result` with `operation=process_exec`. A complete
 entry path, when available, identifies the requested name, not a resolved

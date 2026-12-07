@@ -36,7 +36,8 @@ func readNativeImage(raw map[string]any, argv []any) *nativeImage {
 	if v, has := raw["argv_commitment"]; has {
 		image.commitment, _ = v.(string)
 		image.instance, _ = raw["process_instance_id"].(string)
-		if !marked || !trunc || !execproof.Valid(image.commitment) || raw["command"] != strings.Join(image.argv, " ") {
+		if !marked || !trunc || !execproof.Valid(image.commitment) || raw["command"] != strings.Join(image.argv, " ") ||
+			execproof.IsScript(image.commitment) && (!execproof.ScriptEntry(program, image.argv) || (raw["argv_entry_incomplete"] == true) != execproof.IsPartialScript(image.commitment) || raw["exec_arguments_source"] != nil) {
 			return nil
 		}
 	}
@@ -128,6 +129,11 @@ func (e correlationEvent) matchesCommand(cmd string, literals map[string][]strin
 		return i.matches(words) && i.argv[0] == words[0] && e.command == strings.Join(i.argv, " ")
 	}
 	// Keep legacy text and prefix matching, subject to any installed commitment.
+	if i != nil && execproof.IsScript(i.commitment) {
+		// The installed vector has a different argv[0]. Require a verified
+		// client, direct shell and child before interpreting its operand.
+		return false
+	}
 	if !commandMatches(e.command, cmd, e.truncated) {
 		return false
 	}
@@ -150,6 +156,9 @@ func (i *nativeImage) matchesClaudeChild(words []string) bool {
 	if strings.Contains(words[0], "/") && i.path != words[0] || path.Base(i.path) != path.Base(words[0]) {
 		return false
 	}
+	if execproof.IsScript(i.commitment) {
+		return execproof.MatchesScript(i.instance, i.path, i.argv, words, i.commitment)
+	}
 	return execproof.Matches(i.instance, i.argv, words, i.commitment)
 }
 
@@ -166,6 +175,9 @@ func (a shellAnchor) prefix() string {
 	}
 	if a.child.image.complete {
 		return correlation.ClaudeShellEdgePrefix
+	}
+	if execproof.IsScript(a.child.image.commitment) {
+		return correlation.ClaudeScriptEdgePrefix
 	}
 	return correlation.ClaudeCommittedEdgePrefix
 }

@@ -50,3 +50,52 @@ func TestInstalledArgsAreBoundedAndAgreeWithEntry(t *testing.T) {
 		t.Fatal("scope-free kernel argument recovery")
 	}
 }
+
+func TestScriptOperandFaultPreservesVisiblePrefix(t *testing.T) {
+	var buf [512]byte
+	copy(buf[:], "pytest")
+	n := copy(buf[256:], "/bin/python3\x00/bin/pytest\x00-k\x00hello\x00")
+	for _, fault := range []uint32{argvReadFault, argvEmptyArg, argvNoEntry, 0} {
+		ev := map[string]any{"process_instance_id": "b:8:42", "path": "/bin/pytest"}
+		addExecArgs(ev, &buf, fault, uint16(n))
+		proof, _ := ev["argv_commitment"].(string)
+		if (proof != "") != (fault == argvReadFault) || fault == argvReadFault &&
+			(!strings.HasPrefix(proof, "script-operand-partial-v1:") || ev["command"] != "pytest" || ev["argv_entry_incomplete"] != true || ev["argv_truncated"] != true) {
+			t.Fatalf("fault %d: %+v", fault, ev)
+		}
+	}
+}
+
+func TestScriptOperandCapture(t *testing.T) {
+	prefix := strings.Repeat("p", 31)
+	full := "/usr/bin/python3\x00/bin/pytest\x00-k\x00" + prefix + "x\x00"
+	for _, tc := range []struct {
+		name, wire string
+		state      uint32
+		want       bool
+	}{
+		{"direct script", full, 0, true},
+		{"read fault", full, argvReadFault, false},
+		{"unenrolled", "", 0, false},
+		{"different script", strings.Replace(full, "/bin/pytest", "/etc/pytest", 1), 0, false},
+		{"optional flags", strings.Replace(full, "/bin/pytest", "-S\x00/bin/pytest", 1), 0, false},
+		{"wrong prefix", strings.Replace(full, prefix, "b"+prefix, 1), 0, false},
+		{"extra arg", full + "more\x00", 0, false},
+		{"partial tail", full[:len(full)-1], 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf [512]byte
+			for i, s := range []string{"pytest", "-k", prefix} {
+				copy(buf[i*32:], s)
+			}
+			copy(buf[256:], tc.wire)
+			ev := map[string]any{"process_instance_id": "b:10:30", "path": "/bin/pytest"}
+			addExecArgs(ev, &buf, tc.state, uint16(len(tc.wire)))
+			proof, ok := ev["argv_commitment"].(string)
+			if ok != tc.want || ok && !strings.HasPrefix(proof, "script-operand-v1:") ||
+				ev["command"] != "pytest -k "+prefix || ev["argv_truncated"] != true || ev["exec_arguments_source"] != nil {
+				t.Fatalf("unexpected entry or commitment: %v", ev)
+			}
+		})
+	}
+}

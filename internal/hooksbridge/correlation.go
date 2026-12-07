@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/execproof"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
@@ -190,7 +191,12 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if err := terminal.persist(stmt, now); err != nil {
 		return r, err
 	}
-	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND (id LIKE ? OR id LIKE ? OR id LIKE ? OR id LIKE ?)", runID, correlation.NativeShellProofType, correlation.ClaudeShellEdgePrefix+"proof-%", correlation.ClaudeCommittedEdgePrefix+"proof-%", correlation.ClaudeParallelEdgePrefix+"proof-%", correlation.ClaudeSearchEdgePrefix+"proof-%"); err != nil {
+	args := []any{runID, correlation.NativeShellProofType}
+	for _, rule := range correlation.ClaudeShellRules() {
+		args = append(args, rule.Prefix+"proof-%")
+	}
+	filter := "id LIKE ?" + strings.Repeat(" OR id LIKE ?", len(args)-3)
+	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND ("+filter+")", args...); err != nil {
 		return r, err
 	}
 	for _, proof := range proofs {
@@ -384,7 +390,12 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		if !invalidInstance && e.scope.source == "agentprov_ebpf" {
 			readNativeGeneration(&e, layers)
 			e.readLookupEvidence(layers, runID)
-			if e.typ == "execve" && (unavailable || installed && e.image == nil) {
+			// Script proofs check installed operands separately. The abbreviated
+			// entry must never be used as a direct command or shell anchor.
+			partialScript := execproof.IsPartialScript(commitment) && !installed && unavailable
+			if partialScript {
+				e.oneShot = false
+			} else if e.typ == "execve" && (unavailable || installed && e.image == nil) {
 				// A later unreadable slot invalidates the command, not a fully
 				// witnessed client executable. Retain only its parent role.
 				i := e.image

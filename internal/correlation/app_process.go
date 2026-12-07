@@ -18,6 +18,8 @@ const (
 	ClaudeParallelEdgePrefix   = "agent-claude-shell-v3-"
 	ClaudeSearchMethod         = "agentprov.claude_shell_launch/v4"
 	ClaudeSearchEdgePrefix     = "agent-claude-shell-v4-"
+	ClaudeScriptMethod         = "agentprov.claude_shell_launch/v5"
+	ClaudeScriptEdgePrefix     = "agent-claude-shell-v5-"
 	WorkspaceMissingMethod     = "agentprov.workspace_missing/v1"
 	WorkspaceMissingEdgePrefix = "agent-workspace-missing-v1-"
 	NativeShellProofType       = "native_shell_launch_proof"
@@ -26,6 +28,36 @@ const (
 	TerminalProofType          = "native_terminal_receipt"
 )
 
+// Keep the proof, graph and historical-import paths on the same set of
+// known versions. A future prefix must not inherit a current rule.
+func ClaudeShellRules() []struct{ Prefix, Method string } {
+	return []struct{ Prefix, Method string }{
+		{ClaudeShellEdgePrefix, ClaudeShellMethod},
+		{ClaudeCommittedEdgePrefix, ClaudeCommittedMethod},
+		{ClaudeParallelEdgePrefix, ClaudeParallelMethod},
+		{ClaudeSearchEdgePrefix, ClaudeSearchMethod},
+		{ClaudeScriptEdgePrefix, ClaudeScriptMethod},
+	}
+}
+
+func IsClaudeShellProof(id string) bool {
+	for _, rule := range ClaudeShellRules() {
+		if strings.HasPrefix(id, rule.Prefix+"proof-") {
+			return true
+		}
+	}
+	return false
+}
+
+func IsClaudeShellMethod(method string) bool {
+	for _, rule := range ClaudeShellRules() {
+		if method == rule.Method {
+			return true
+		}
+	}
+	return false
+}
+
 // Stored IDs distinguish generations without relabeling imported historical edges.
 func AppProcessRule(id string) string {
 	switch {
@@ -33,20 +65,17 @@ func AppProcessRule(id string) string {
 		return AppProcessMethod
 	case strings.HasPrefix(id, NativeGenerationEdgePrefix):
 		return NativeGenerationMethod
-	case strings.HasPrefix(id, ClaudeShellEdgePrefix):
-		return ClaudeShellMethod
-	case strings.HasPrefix(id, ClaudeCommittedEdgePrefix):
-		return ClaudeCommittedMethod
-	case strings.HasPrefix(id, ClaudeParallelEdgePrefix):
-		return ClaudeParallelMethod
-	case strings.HasPrefix(id, ClaudeSearchEdgePrefix):
-		return ClaudeSearchMethod
 	case strings.HasPrefix(id, WorkspaceMissingEdgePrefix):
 		return WorkspaceMissingMethod
 	case strings.HasPrefix(id, TerminalEdgePrefix):
 		return TerminalMethod
 	case strings.HasPrefix(id, "agent-correlation-v2-"):
 		return "agentprov.command_time_process/v2"
+	}
+	for _, rule := range ClaudeShellRules() {
+		if strings.HasPrefix(id, rule.Prefix) {
+			return rule.Method
+		}
 	}
 	return ""
 }
