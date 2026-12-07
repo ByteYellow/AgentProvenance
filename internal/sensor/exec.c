@@ -50,6 +50,11 @@ const volatile __u32 loop_helpers = 0;
 #define ARG_SLOT 32
 #define MAX_ARGS 16
 #define ARGS_BUF (ARG_SLOT * MAX_ARGS)
+// EVENT_EXEC daddr: only a read fault permits recovery of missing slots.
+#define ARGV_READ_FAULT 1
+#define ARGV_EMPTY_ARG 2
+#define ARGV_ZERO_ARGS 3
+#define ARGV_NO_ENTRY 4
 #define SSL_CHUNK 256      // bytes captured per TLS chunk (= sizeof path[])
 #define SSL_MAX_CHUNKS 16  // cap: up to SSL_CHUNK*SSL_MAX_CHUNKS bytes per SSL call
 
@@ -131,6 +136,8 @@ struct {
 // and start_time, it stays with the calling thread even through de_thread().
 struct argv_val {
 	__u8 args[ARGS_BUF];
+	char requested[256];
+	__u64 scope;
 	__s64 nr;
 	__u64 start_ns;
 	__s32 dirfd;
@@ -390,23 +397,60 @@ static __always_inline int capture_argv(struct named_sys_enter *ctx, int at) {
 	val->limited = val->argc = val->incomplete = 0;
 	val->dirfd = at ? (__s32)ctx->args[0] : 0;
 	val->flags = at ? (__u32)ctx->args[4] : 0;
+	// Failed exec has no sched_process_exec. Save the entry spelling, not
+	// argv[0] or a second read of mutable caller memory at return.
+	val->scope = 0;
+	__builtin_memset(val->requested, 0, sizeof(val->requested));
+	if (split_reads >= 3) {
+		__u64 *scope = bpf_map_lookup_elem(&argv_scope, &zero);
+		if (scope && *scope && *scope == bpf_get_current_cgroup_id()) {
+			val->scope = *scope;
+			long len = bpf_probe_read_user_str(val->requested, sizeof(val->requested),
+				(const char *)ctx->args[at ? 1 : 0]);
+			if (len <= 1 || len >= sizeof(val->requested))
+				__builtin_memset(val->requested, 0, sizeof(val->requested));
+		}
+	}
 	const char *const *argv = (const char *const *)ctx->args[at ? 2 : 1];
 #pragma unroll
 	for (int i = 0; i < MAX_ARGS; i++) {
 		const char *argp = NULL;
-		if (bpf_probe_read_user(&argp, sizeof(argp), &argv[i])) {
-			val->incomplete = 1;
+		if (argv && bpf_probe_read_user(&argp, sizeof(argp), &argv[i])) {
+			val->incomplete = ARGV_READ_FAULT;
 			break;
 		}
-		if (!argp)
+		if (!argp) {
+			if (i == 0)
+				val->incomplete = ARGV_ZERO_ARGS;
 			break;
+		}
+		val->argc = i + 1;
+		// After a fault, enforce the count cap and check for an empty
+		// argument that vetoes recovery. Never populate a later slot.
+		if (val->incomplete == ARGV_READ_FAULT) {
+			if (i >= MAX_ARGS/2)
+				break;
+			char first = 0;
+			if (!bpf_probe_read_user(&first, sizeof(first), argp) && !first) {
+				val->incomplete = ARGV_EMPTY_ARG;
+				break;
+			}
+			continue;
+		}
 		// Constant offset (i unrolled) and constant size -> verifier-safe.
 		long n = bpf_probe_read_user_str(&val->args[i * ARG_SLOT], ARG_SLOT, argp);
-		if (n <= 1)
-			val->incomplete = 1;
+		if (n == 1) {
+			val->incomplete = ARGV_EMPTY_ARG;
+			break;
+		}
+		if (n <= 0) {
+			__builtin_memset(&val->args[i * ARG_SLOT], 0, ARG_SLOT);
+			val->incomplete = ARGV_READ_FAULT;
+			if (i >= MAX_ARGS/2)
+				break;
+		}
 		if (n == ARG_SLOT)
 			val->limited = 1;
-		val->argc = i + 1;
 	}
 	if (bpf_map_update_elem(&argv_scratch, &task, val, BPF_ANY))
 		count_drop();
@@ -419,12 +463,19 @@ int handle_execve(struct named_sys_enter *ctx) { return capture_argv(ctx, 0); }
 SEC("tp/syscalls/sys_enter_execveat")
 int handle_execveat(struct named_sys_enter *ctx) { return capture_argv(ctx, 1); }
 
-SEC("tp/syscalls/sys_exit_execveat")
-int handle_exec_return(struct trace_event_raw_sys_exit *ctx) {
+static __always_inline struct sensor_event *reserve_open(int ordinary);
+
+static __always_inline int finish_exec(struct trace_event_raw_sys_exit *ctx, int at) {
 	__u64 task = bpf_get_current_task();
 	struct argv_val *v = bpf_map_lookup_elem(&argv_scratch, &task);
-	if (v && v->at && v->nr == (__s32)ctx->id && ctx->ret < 0) {
-		struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (v && v->at == at && v->nr == (__s32)ctx->id && ctx->ret < 0) {
+		int enrolled = v->scope && v->scope == bpf_get_current_cgroup_id();
+		if (!at && !enrolled)
+			goto done;
+		// PATH search can issue many ENOENTs. Keep successful launches
+		// and permission failures independent of that channel.
+		int ordinary = !at && ctx->ret == -2;
+		struct sensor_event *e = reserve_open(ordinary);
 		if (!e) { count_drop(); }
 		else {
 			fill_common(e);
@@ -436,19 +487,27 @@ int handle_exec_return(struct trace_event_raw_sys_exit *ctx) {
 			e->dirfd = v->dirfd;
 			e->op_flags = v->flags;
 			e->exit_code = e->daddr = e->dport = 0;
-			e->path[0] = e->args[0] = 0;
+			__builtin_memset(e->args, 0, sizeof(e->args));
+			if (enrolled && v->scope == e->cgroup_id)
+				__builtin_memcpy(e->path, v->requested, sizeof(e->path));
+			else
+				__builtin_memset(e->path, 0, sizeof(e->path));
 			bpf_ringbuf_submit(e, 0);
 		}
 	}
+done:
 	bpf_map_delete_elem(&argv_scratch, &task);
 	return 0;
 }
 
+SEC("tp/syscalls/sys_exit_execveat")
+int handle_exec_return(struct trace_event_raw_sys_exit *ctx) {
+	return finish_exec(ctx, 1);
+}
+
 SEC("tp/syscalls/sys_exit_execve")
 int handle_execve_cleanup(struct trace_event_raw_sys_exit *ctx) {
-	__u64 task = bpf_get_current_task();
-	bpf_map_delete_elem(&argv_scratch, &task);
-	return 0;
+	return finish_exec(ctx, 0);
 }
 
 SEC("tp/sched/sched_process_exec")
@@ -485,7 +544,8 @@ int handle_exec(struct trace_event_raw_sched_process_exec *ctx) {
 		// Keep the original eight slots. Use the unused half only when the
 		// installed vector fits in full. Never read past arg_end into env.
 		e->daddr = val->incomplete;
-		if ((val->limited || val->incomplete) && val->argc <= MAX_ARGS/2) {
+		if ((val->incomplete == ARGV_READ_FAULT || (!val->incomplete && val->limited)) &&
+		    val->argc <= MAX_ARGS/2) {
 			__u32 zero = 0;
 			__u64 *scope = bpf_map_lookup_elem(&argv_scope, &zero);
 			if (scope && *scope && *scope == e->cgroup_id) {
@@ -505,7 +565,8 @@ int handle_exec(struct trace_event_raw_sched_process_exec *ctx) {
 		e->op_flags = val->flags;
 		bpf_map_delete_elem(&argv_scratch, &task);
 	} else {
-		e->args[0] = 0;
+		e->daddr = ARGV_NO_ENTRY;
+		__builtin_memset(e->args, 0, sizeof(e->args));
 	}
 	bpf_ringbuf_submit(e, 0);
 	return 0;

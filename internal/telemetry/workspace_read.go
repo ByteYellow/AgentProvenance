@@ -71,38 +71,74 @@ func validateWorkspaceIdentity(body map[string]any) error {
 	return nil
 }
 
+func validateWorkspaceFlags(schema string, body map[string]any) error {
+	// Linux syscall bits apply even when verifying a bundle on macOS.
+	const incompatible = 0o3 | 0o100 | 0o1000 // access mode, O_CREAT, O_TRUNC
+	const oPath = 0o10000000
+	v, present := body["open_flags"]
+	if !present && schema == sensor.WorkspaceOpenSchema {
+		return nil // Legacy open receipts predate open_flags.
+	}
+	text, _ := v.(string)
+	if n, ok := v.(float64); ok && schema != sensor.WorkspacePathSchema && n >= 0 && n <= 1<<53-1 && n == math.Trunc(n) {
+		text = strconv.FormatUint(uint64(n), 10)
+	}
+	flags, err := strconv.ParseUint(text, 10, 64)
+	if schema == sensor.WorkspacePathSchema {
+		if err != nil || flags&(incompatible|oPath) != oPath {
+			return fmt.Errorf("workspace metadata lookup requires string O_PATH flags without access, create or truncate")
+		}
+	} else if err != nil || flags&(incompatible|oPath) != 0 {
+		return fmt.Errorf("workspace open flags must describe a read-only file open")
+	}
+	return nil
+}
+
 func validateWorkspaceOpen(eventType string, body map[string]any) error {
 	if err := validateWorkspaceIdentity(body); err != nil {
 		return err
 	}
-	missing := body["workspace_capture"] == sensor.WorkspaceMissingSchema
-	if v, present := body["open_flags"]; present || missing {
-		// These are Linux syscall flags even when verifying a bundle on macOS.
-		const incompatible = 0o3 | 0o100 | 0o1000 | 0o10000000 // access mode, O_CREAT, O_TRUNC, O_PATH
-		text, _ := v.(string)
-		if n, ok := v.(float64); ok && n >= 0 && n <= 1<<53-1 && n == math.Trunc(n) {
-			text = strconv.FormatUint(uint64(n), 10)
+	schema, _ := body["workspace_capture"].(string)
+	missing := schema == sensor.WorkspaceMissingSchema
+	switch schema {
+	case sensor.WorkspacePathSchema:
+		if eventType != "syscall_result" || body["operation"] != "file_lookup" || body["mode"] != "metadata" || body["observation_stage"] != "result" {
+			return fmt.Errorf("workspace O_PATH evidence requires a metadata lookup result")
 		}
-		flags, err := strconv.ParseUint(text, 10, 64)
-		if err != nil || flags&incompatible != 0 {
-			return fmt.Errorf("workspace open flags must describe a read-only file open")
+		missing = body["syscall_outcome"] == "failure"
+		if !missing {
+			_, parent := body["workspace_parent_inode"]
+			if errno, present := body["errno"]; parent || (present && errno != float64(0)) {
+				return fmt.Errorf("successful workspace lookup cannot claim a missing parent receipt or an error")
+			}
 		}
+	case sensor.WorkspaceMissingSchema:
+		if eventType != "syscall_result" || body["operation"] != "file_open" || body["mode"] != "read" || body["observation_stage"] != "result" {
+			return fmt.Errorf("workspace missing lookup requires a read-only open result")
+		}
+	case sensor.WorkspaceOpenSchema:
+		if (eventType != "file_open" && eventType != "secret_path") || body["mode"] != "read" {
+			return fmt.Errorf("workspace open requires a read-only file event")
+		}
+	default:
+		return fmt.Errorf("unknown workspace file schema")
+	}
+	if err := validateWorkspaceFlags(schema, body); err != nil {
+		return err
 	}
 	fd, ok := numberField(body, "syscall_result")
 	if missing {
 		errno, number := numberField(body, "errno")
 		_, file := body["workspace_file_inode"]
 		_, typ := body["workspace_object_type"]
-		if eventType != "syscall_result" || body["operation"] != "file_open" || body["mode"] != "read" ||
-			body["path_observation"] != "failed_final_lookup_verified_parent" || body["observation_stage"] != "result" ||
+		if body["path_observation"] != "failed_final_lookup_verified_parent" ||
 			body["syscall_outcome"] != "failure" || !ok || fd != -2 || !number || errno != 2 || file || typ || !positiveDecimal(body["workspace_parent_inode"]) {
 			return fmt.Errorf("workspace missing lookup requires ENOENT at a verified parent, without an opened file")
 		}
-	} else if (eventType != "file_open" && eventType != "secret_path") || body["workspace_capture"] != sensor.WorkspaceOpenSchema ||
-		body["path_observation"] != "installed_file_verified_ancestry" || body["mode"] != "read" ||
+	} else if body["path_observation"] != "installed_file_verified_ancestry" ||
 		body["syscall_outcome"] != "success" || !ok || fd < 0 || fd > math.MaxInt32 || fd != math.Trunc(fd) ||
 		body["workspace_parent_inode"] != nil || !positiveDecimal(body["workspace_file_inode"]) || (body["workspace_object_type"] != "regular_file" && body["workspace_object_type"] != "directory") {
-		return fmt.Errorf("workspace open requires a verified installed file and successful read-only open")
+		return fmt.Errorf("workspace open requires a verified installed file and successful descriptor result")
 	}
 	rel, _ := body["workspace_relative_path"].(string)
 	name, _ := body["path"].(string)
@@ -217,7 +253,7 @@ func ValidateWorkspaceScope(e EventRecord) error {
 			return fmt.Errorf("unexpected workspace scope field %q", k)
 		}
 	}
-	if body["workspace_capture"] != sensor.WorkspaceOpenSchema && body["workspace_capture"] != sensor.WorkspaceMissingSchema {
+	if _, present := body["workspace_capture"]; !present {
 		return fmt.Errorf("workspace file schema is missing")
 	}
 	return validateRawBody(e.EventType, body)

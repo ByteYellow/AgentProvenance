@@ -683,6 +683,18 @@ Open the relation to see the client, launcher and child exec records. A second
 plausible invocation, an intervening image or a reused PID interrupts this
 path. This inferred relation names the tool call, not a retry number.
 
+When the visible arguments are truncated, `agentprov.claude_shell_launch/v2`
+can check the original command against a commitment to the installed arguments.
+Version 3 handles a different case: a built-in `Read` overlaps `Bash`.
+Both original inputs must be verifiable in the same session and transcript.
+The child must have a complete, separately matched argument vector. A second
+shell command or an unknown tool remains a conflict.
+
+`agentprov.workspace_missing/v1` links a verified final-component
+`ENOENT` to a direct command only between two existing observations on
+the same thread, with closed parent and child lifetimes. It preserves the
+failed lookup as a separate result and does not create a launch or retry.
+
 For Codex, a command can yield a terminal handle before its process exits.
 `agentprov.codex_terminal_continuation/v1` keeps the original call as owner
 only when its unique shell generation and a complete native receipt chain

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
 )
@@ -26,6 +27,8 @@ var workspaceReadObject []byte
 const eventWorkspaceOpen = 19
 
 type workspaceReadCapture struct {
+	pathLookup                                                       ProbeCapability
+	openReserve, lookupReserve                                       readReserve
 	repeats                                                          map[repeatKey]repeatReceipt
 	collapsed, groups, codecErrors, uncompressed                     uint64
 	config                                                           WorkspaceReadOptions
@@ -56,6 +59,25 @@ func inspectWorkspaceDir(fd int, name string) (*os.File, unix.Statx_t, error) {
 		return nil, stat, fmt.Errorf("cannot pin directory inode and mount ID: %s", name)
 	}
 	return f, stat, nil
+}
+
+// The O_PATH final-component probe is optional, even on kernels which
+// implement ordinary final opens. Its fexit program reads the third slot.
+func pathLookupABI(fn *btf.Func) bool {
+	if fn == nil {
+		return false
+	}
+	p, ok := fn.Type.(*btf.FuncProto)
+	if !ok || len(p.Params) != 2 {
+		return false
+	}
+	nd, ok := btf.UnderlyingType(p.Params[0].Type).(*btf.Pointer)
+	if !ok || btf.UnderlyingType(nd.Target).TypeName() != "nameidata" {
+		return false
+	}
+	_, flags := btf.UnderlyingType(p.Params[1].Type).(*btf.Int)
+	_, ptr := btf.UnderlyingType(p.Return).(*btf.Pointer)
+	return flags && ptr
 }
 
 func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOptions ebpf.CollectionOptions) (capture *workspaceReadCapture, err error) {
@@ -137,6 +159,7 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 		}
 	} else {
 		spec.Maps["ws_recent"].MaxEntries = 1
+		spec.Maps["ws_activity"].MaxEntries = 1
 	}
 	if w.MissingMaxBytes != 0 {
 		missingLimit = s.capability.KernelCandidateLimit
@@ -151,6 +174,20 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 			return nil, err
 		}
 	}
+	var pathProbe bool
+	if missingLimit != 0 && w.Profile == WorkspaceBalanced {
+		s.pathLookup = ProbeCapability{Name: "workspace_missing_path_handle", Category: "workspace", Status: "unsupported", Reason: "walk_component ABI unavailable"}
+		kernel, e := loadOptions.Cache.Kernel()
+		var fn *btf.Func
+		pathProbe = e == nil && kernel.TypeByName("walk_component", &fn) == nil && pathLookupABI(fn)
+	}
+	omitPathProbe := func() {
+		delete(spec.Programs, "ws_path_in")
+		delete(spec.Programs, "ws_path_out")
+	}
+	if !pathProbe {
+		omitPathProbe()
+	}
 	buf := base.Events
 	if w.Split() {
 		buf = base.OrdinaryEvents
@@ -158,6 +195,12 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 	spec.Maps["events"].MaxEntries = buf.MaxEntries()
 	loadOptions.MapReplacements = map[string]*ebpf.Map{"events": buf, "syscall_calls": base.SyscallCalls}
 	s.objects, err = ebpf.NewCollectionWithOptions(spec, loadOptions)
+	if err != nil && pathProbe {
+		s.pathLookup.Reason = capabilityFailure(err)
+		pathProbe = false
+		omitPathProbe()
+		s.objects, err = ebpf.NewCollectionWithOptions(spec, loadOptions)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("load workspace open probes: %w", err)
 	}
@@ -174,6 +217,22 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 			l, err := link.AttachTracing(link.TracingOptions{Program: s.objects.Programs[name]})
 			if err != nil {
 				return nil, fmt.Errorf("attach workspace missing lookup %s: %w", name, err)
+			}
+			s.links = append(s.links, l)
+		}
+	}
+	if pathProbe {
+		start := len(s.links)
+		s.pathLookup.Status, s.pathLookup.Reason = "attached", ""
+		for _, name := range []string{"ws_path_out", "ws_path_in"} {
+			l, e := link.AttachTracing(link.TracingOptions{Program: s.objects.Programs[name]})
+			if e != nil {
+				s.pathLookup.Status, s.pathLookup.Reason = "unsupported", capabilityFailure(e)
+				for _, l := range s.links[start:] {
+					l.Close()
+				}
+				s.links = s.links[:start]
+				break
 			}
 			s.links = append(s.links, l)
 		}
@@ -314,6 +373,11 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 			return nil
 		}
 	}
+	// A path descriptor can locate an object, but cannot read its bytes.
+	if e.OpFlags&unix.O_PATH != 0 {
+		m["event_type"], m["observation_stage"], m["workspace_capture"] = "syscall_result", "result", WorkspacePathSchema
+		m["operation"], m["mode"] = "file_lookup", "metadata"
+	}
 	encoded, err := json.Marshal(m)
 	if err != nil {
 		s.malformed++
@@ -331,6 +395,18 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		if s.missingBytes+size > uint64(s.config.MissingMaxBytes) {
 			s.missingByteBudget++
 			return nil
+		}
+		if s.config.Profile == WorkspaceBalanced {
+			count, bytes := s.lookupReserve.admit(e.Pid, e.ProcessStartNs, false, s.missingKept, s.missingBytes, size,
+				uint64(s.config.MaxEvents), uint64(s.config.MissingMaxBytes))
+			if count {
+				s.missingEventBudget++
+				return nil
+			}
+			if bytes {
+				s.missingByteBudget++
+				return nil
+			}
 		}
 		s.missingKept++
 		s.missingBytes += size
@@ -352,6 +428,18 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		if s.kept+1 > workspaceAllowance(uint64(s.config.MaxEvents), elapsed, ms) ||
 			s.bytes+size > workspaceAllowance(uint64(s.config.MaxBytes), elapsed, ms) {
 			s.spreadExcluded++
+			return nil
+		}
+	}
+	if s.config.Profile == WorkspaceBalanced {
+		count, bytes := s.openReserve.admitFamily(readProcess{e.Pid, e.ProcessStartNs}, readProcess{e.Ppid, e.ParentStartNs}, e.RawExitStatus == unix.S_IFDIR, s.kept, s.bytes, size,
+			uint64(s.config.MaxEvents), uint64(s.config.MaxBytes))
+		if count {
+			s.eventBudget++
+			return nil
+		}
+		if bytes {
+			s.byteBudget++
 			return nil
 		}
 	}

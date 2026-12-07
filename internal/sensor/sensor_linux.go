@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/accesscontrol"
-	"github.com/byteyellow/agentprovenance/internal/execproof"
 	"github.com/byteyellow/agentprovenance/internal/i18n"
 	"github.com/byteyellow/agentprovenance/internal/tlsintent"
 	"github.com/cilium/ebpf"
@@ -257,6 +256,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		links = append(links, ws.links...)
 		defer func() { _ = detachProbes(); ws.close() }()
 		reporter.workspace = &ws.capability
+		if ws.pathLookup.Name != "" {
+			reporter.add(ws.pathLookup)
+		}
 		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "attached"})
 		if ws.capability.MissingMaxBytes > 0 {
 			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Required: !opts.WorkspaceReads.implicitMissing, Status: "attached"})
@@ -897,32 +899,7 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 	case eventExec:
 		ev["event_type"] = "execve"
 		ev["path"] = cstr(e.Path[:])
-		slots := e.Args[:]
-		if e.Dport != 0 {
-			slots = slots[:len(slots)/2]
-		}
-		argv, limited := capturedArgs(slots)
-		if e.Daddr != 0 {
-			ev["argv_entry_incomplete"] = true
-			limited = true
-			if n := int(e.Dport); n > 0 && n <= len(slots) {
-				if installed, cut := installedArgs(slots, e.Args[len(slots):len(slots)+n]); len(installed) > 0 {
-					argv, limited = installed, cut
-					ev["exec_arguments_source"] = "installed_vector"
-				}
-			}
-		}
-		if len(argv) > 0 {
-			ev["command"] = strings.Join(argv, " ")
-			ev["argv"] = argv
-			ev["argv_truncated"] = limited
-			if n := int(e.Dport); limited && n > 0 && n <= len(slots) {
-				instance, _ := ev["process_instance_id"].(string)
-				if digest := execproof.Commit(instance, argv, e.Args[len(slots):len(slots)+n]); digest != "" {
-					ev["argv_commitment"] = digest
-				}
-			}
-		}
+		addExecArgs(ev, &e.Args, e.Daddr, e.Dport)
 	case eventConnect:
 		ev["event_type"] = "network_connect"
 		ev["observation_stage"] = "attempt"
@@ -932,6 +909,13 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 			ev["event_type"] = "syscall_result"
 			if e.SyscallKind == eventConnect {
 				addSocketDestination(ev, e)
+			} else {
+				if e.SyscallNr == unix.SYS_EXECVE {
+					ev["syscall_name"] = "execve"
+				}
+				if requested := cstr(e.Path[:]); requested != "" && workspaceText(requested) {
+					ev["path"], ev["path_observation"] = requested, "requested_executable_at_entry"
+				}
 			}
 			addSyscallResult(ev, e)
 			break
@@ -947,6 +931,14 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 		if mode == "read" && !sensitiveReadPath(path) {
 			return nil
 		}
+		// The open probe's read bit also covers path-only descriptors. Keep
+		// their original attempt/result pairing without claiming byte access.
+		const accessMask = unix.O_ACCMODE | unix.O_CREAT | unix.O_TRUNC
+		if mode == "read" && e.OpFlags&(unix.O_PATH|accessMask) == unix.O_PATH {
+			mode = "metadata"
+			ev["operation"] = "file_lookup"
+			ev["open_flags"] = strconv.FormatUint(e.OpFlags, 10)
+		}
 		ev["event_type"] = "file_open"
 		ev["observation_stage"] = "attempt"
 		ev["path"] = path
@@ -956,6 +948,8 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 			ev["syscall_result"] = int64(e.Conn)
 			if e.SyscallStartNs != 0 {
 				addSyscallResult(ev, e)
+			}
+			if e.SyscallStartNs != 0 || mode == "metadata" {
 				ev["observation_stage"] = "attempt_and_result"
 			}
 		}

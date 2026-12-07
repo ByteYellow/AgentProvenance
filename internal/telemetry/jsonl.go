@@ -17,6 +17,7 @@ import (
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/execproof"
+	"github.com/byteyellow/agentprovenance/internal/sensor"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
@@ -533,14 +534,48 @@ func detectFormat(raw map[string]any) string {
 	return "loongcollector"
 }
 
+// An unscoped lookup has the same Linux flag constraints as a workspace
+// path descriptor, but conveys no workspace identity or Run authority.
+func validateNativePathLookup(raw map[string]any) error {
+	kind, _ := raw["event_type"].(string)
+	if raw["source"] != "agentprov_ebpf" || (kind != "file_open" && kind != "syscall_result") ||
+		raw["mode"] != "metadata" || raw["operation"] != "file_lookup" {
+		return fmt.Errorf("metadata requires a native file_lookup attempt or result")
+	}
+	if alias, present := raw["type"]; present && alias != kind {
+		return fmt.Errorf("conflicting metadata event types")
+	}
+	stage := "attempt"
+	if kind == "syscall_result" {
+		stage = "result"
+	} else if stringAt(raw, "path_observation") == "syscall_exit_retry" {
+		stage = "attempt_and_result"
+	}
+	if raw["observation_stage"] != stage {
+		return fmt.Errorf("inconsistent file_lookup observation stage")
+	}
+	// In particular, a pathname retry must not synthesize fd 0 via intAt.
+	if stage == "attempt" {
+		if _, present := raw["syscall_result"]; present {
+			return fmt.Errorf("file_lookup entry cannot carry a result")
+		}
+	} else if _, ok := numberField(raw, "syscall_result"); !ok {
+		return fmt.Errorf("file_lookup requires a numeric result")
+	}
+	return validateWorkspaceFlags(sensor.WorkspacePathSchema, raw)
+}
+
 // mapNative maps the normalized schema emitted by the self-owned agentprov eBPF
 // sensor (internal/sensor) into an IngestEvent. The sensor already writes one
 // flat JSON object per line with source="agentprov_ebpf"; we apply the same
 // security classification as the Falco mapper so own-sensor telemetry drives the
 // identical correlation -> risk -> unified-signal path. The sensor captures file
-// writes and, now, sensitive READS (mode=read on the event); a secret-looking
-// path -- read or write -- maps to secret_path so the policy engine flags it.
+// writes and sensitive reads; only reads can map to secret_path.
 func mapNative(raw map[string]any) (IngestEvent, bool, error) {
+	// Other event mappers can discard workspace fields before payload validation.
+	if raw["workspace_capture"] == sensor.WorkspacePathSchema && raw["event_type"] != "syscall_result" {
+		return IngestEvent{}, false, fmt.Errorf("workspace O_PATH evidence requires syscall_result")
+	}
 	event := baseMappedEvent(raw, "agentprov_ebpf")
 	comm := stringAt(raw, "comm")
 	switch strings.ToLower(firstNonEmpty(stringAt(raw, "event_type"), stringAt(raw, "type"))) {
@@ -670,6 +705,12 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		// keep their existing mapping (file_write; the policy engine still flags a
 		// secret-path write via its path rules) so write behavior is unchanged.
 		switch {
+		case mode == "metadata":
+			if err := validateNativePathLookup(raw); err != nil {
+				return IngestEvent{}, false, err
+			}
+			path, _ = raw["path"].(string)
+			event.EventType = "file_open"
 		case mode == "read" && secretPath(path):
 			event.EventType = "secret_path"
 		case mode == "read":
@@ -692,6 +733,11 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		}
 		event.Payload = mustJSON(payload)
 	case "syscall_result":
+		if _, scoped := raw["workspace_capture"]; !scoped && stringAt(raw, "mode") == "metadata" {
+			if err := validateNativePathLookup(raw); err != nil {
+				return IngestEvent{}, false, err
+			}
+		}
 		event.EventType = "syscall_result"
 		payload := map[string]any{"comm": comm}
 		for _, key := range []string{"path", "mode", "dst_ip", "dst_port"} {

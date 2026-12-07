@@ -241,6 +241,138 @@ func TestWorkspaceMissingLookupIsAFailedResultNotAFile(t *testing.T) {
 	}
 }
 
+func workspacePathFixture(missing bool) map[string]any {
+	raw := workspaceFileFixture()
+	maps.Copy(raw, map[string]any{
+		"workspace_capture": "agentprov.workspace_path/v1", "event_type": "syscall_result",
+		"operation": "file_lookup", "mode": "metadata", "observation_stage": "result",
+		"open_flags": "2621440", "syscall_result": float64(0), // O_PATH | O_CLOEXEC, fd 0
+		"path": "/work/lib/.env", "workspace_relative_path": "lib/.env",
+	})
+	if missing {
+		delete(raw, "workspace_file_inode")
+		delete(raw, "workspace_object_type")
+		maps.Copy(raw, map[string]any{"workspace_parent_inode": "33", "path_observation": "failed_final_lookup_verified_parent",
+			"syscall_outcome": "failure", "syscall_result": float64(-2), "errno": float64(2)})
+	}
+	return raw
+}
+
+func TestWorkspacePathIsOnlyAMetadataResult(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  map[string]any
+	}{
+		{"regular_file", workspacePathFixture(false)},
+		{"root_directory", workspacePathFixture(false)},
+		{"missing", workspacePathFixture(true)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := tc.raw
+			if tc.name == "root_directory" {
+				maps.Copy(raw, map[string]any{"path": "/work", "workspace_relative_path": ".", "workspace_object_type": "directory",
+					"workspace_file_inode": "7", "open_flags": "2097152", "syscall_result": float64(9)})
+			}
+			opts := JSONLIngestOptions{Format: "native", WorkspaceReadRunID: "run-scope"}
+			ev, ok, err := mapJSONLEvent(opts, raw, 1)
+			if err != nil || !ok || ev.EventType != "syscall_result" || ev.WorkspaceCaptureRun != "run-scope" || ev.RunID != "run-scope" {
+				t.Fatalf("metadata mapping: %+v %v %v", ev, ok, err)
+			}
+			body, err := decodePayloadObject(ev.Payload)
+			if err != nil || body["body"] != nil {
+				t.Fatalf("unexpected metadata payload: %s %v", ev.Payload, err)
+			}
+			for _, k := range append([]string{"path", "operation", "mode", "observation_stage", "open_flags", "operation_id",
+				"syscall_outcome", "syscall_result", "errno"}, workspaceFileKeys...) {
+				if body[k] != raw[k] {
+					t.Errorf("lost %s: got %v, want %v", k, body[k], raw[k])
+				}
+			}
+			db, _ := nativeTestStore(t)
+			id, err := IngestFiltered(db, ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stored EventRecord
+			err = db.QueryRow("SELECT event_type,source,run_id,cgroup_id,COALESCE(tool_call_id,''),correlation_method,correlation_confidence,payload FROM events WHERE id=?", id).
+				Scan(&stored.EventType, &stored.Source, &stored.RunID, &stored.CgroupID, &stored.ToolCallID, &stored.CorrelationMethod, &stored.CorrelationConfidence, &stored.Payload)
+			if err != nil || stored.EventType != "syscall_result" || stored.RunID != "run-scope" || stored.CorrelationMethod != WorkspaceScopeMethod {
+				t.Fatalf("stored lookup: %+v %v", stored, err)
+			}
+			if err := ValidateStoredPayload(stored.EventType, stored.Payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidateWorkspaceScope(stored); err != nil {
+				t.Fatal(err)
+			}
+			stored.RunID = "different"
+			if err := ValidateWorkspaceScope(stored); err == nil {
+				t.Fatal("stored lookup passed for a different Run")
+			}
+			for _, bad := range []JSONLIngestOptions{{Format: "native", RunID: "different"}, {Format: "native", WorkspaceReadRunID: "different"}} {
+				if _, _, err := mapJSONLEvent(bad, raw, 1); err == nil {
+					t.Fatal("accepted conflicting receiver Run")
+				}
+			}
+		})
+	}
+}
+
+func TestWorkspacePathRejectsInvalidClaims(t *testing.T) {
+	reject := func(raw map[string]any) {
+		t.Helper()
+		_, _, importErr := mapJSONLEvent(JSONLIngestOptions{Format: "native"}, raw, 1)
+		stored := mustJSON(map[string]any{"raw": raw})
+		verifyErr := ValidateStoredPayload(raw["event_type"].(string), stored)
+		if importErr == nil || verifyErr == nil {
+			t.Errorf("invalid lookup: import=%v stored=%v row=%v", importErr, verifyErr, raw)
+		}
+	}
+	for _, missing := range []bool{false, true} {
+		base := workspacePathFixture(missing)
+		delete(base, "open_flags")
+		reject(base)
+		for _, flags := range []any{nil, "0", float64(2097152), "O_PATH", "-1", "2097153", "2097154", "2097155", "2097216", "2097664"} {
+			base["open_flags"] = flags
+			reject(base)
+		}
+		for _, change := range []map[string]any{
+			{"event_type": "file_open"}, {"event_type": "secret_path"}, {"event_type": "execve", "command": "true"},
+			{"operation": "file_open"}, {"mode": "read"}, {"observation_stage": "attempt_and_result"},
+			{"workspace_root_inode": "0"}, {"workspace_mount_id": 0}, {"workspace_capture_run_id": ""},
+			{"workspace_relative_path": "../escape"}, {"path": "/work/unrelated"}, {"path_observation": "estimated"},
+		} {
+			row := workspacePathFixture(missing)
+			maps.Copy(row, change)
+			reject(row)
+		}
+	}
+	for _, change := range []map[string]any{
+		{"syscall_result": -1}, {"syscall_result": 0.5}, {"syscall_result": "3"}, {"syscall_outcome": "failure"},
+		{"workspace_file_inode": "0"}, {"workspace_parent_inode": "33"}, {"workspace_object_type": "symlink"},
+		{"path_observation": "failed_final_lookup_verified_parent"}, {"errno": 2},
+	} {
+		row := workspacePathFixture(false)
+		maps.Copy(row, change)
+		reject(row)
+	}
+	for _, change := range []map[string]any{
+		{"syscall_result": -13}, {"syscall_result": 0}, {"errno": 13}, {"errno": nil}, {"syscall_outcome": "success"},
+		{"workspace_parent_inode": "0"}, {"workspace_file_inode": "11"}, {"workspace_object_type": "directory"},
+		{"path_observation": "installed_file_verified_ancestry"}, {"workspace_relative_path": ".", "path": "/work"},
+	} {
+		row := workspacePathFixture(true)
+		maps.Copy(row, change)
+		reject(row)
+	}
+	for _, flags := range []any{"2097152", float64(2621440)} {
+		row := workspacePathFixture(true)
+		maps.Copy(row, map[string]any{"workspace_capture": "agentprov.workspace_missing_lookup/v1",
+			"operation": "file_open", "mode": "read", "open_flags": flags})
+		reject(row)
+	}
+}
+
 func TestWorkspaceMissingCoverageUsesSeparateBudget(t *testing.T) {
 	base := map[string]any{"schema_version": "agentprov.workspace_open_coverage/v3", "workspace_capture_run_id": "run", "workspace_root_inode": "7", "workspace_mount_id": float64(3), "cgroup_id": "9"}
 	for _, keys := range [][]string{workspaceCoverageCounters, workspaceMissingCounters} {

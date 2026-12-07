@@ -41,11 +41,16 @@ without symlink components. The PID is needed only at enrollment and is
 not evidence of ownership by a tool call. Re-enroll a replacement container.
 
 `file_open` reports a successful read-only open of a regular file or directory.
-A client can inspect the same path with `O_PATH` before opening the file. This
-workspace stream excludes those path handles. Import and offline verification
-check the recorded flags when present. An open records metadata, not the bytes
-read. The scope identifies a Run, and a
-specific Tool Call still needs its own binding. Built-in sensitive-path handling
+In an enrolled workspace, the default profile reports verified `O_PATH`
+handles and eligible final-component misses separately as `syscall_result`
+with `operation=file_lookup` and `mode=metadata`. A path handle does not
+grant access to the file contents. Other profiles exclude these handles.
+Upgrade importers before using `agentprov.workspace_path/v1`.
+Missing path handles also require a compatible `walk_component` probe;
+check `workspace_missing_path_handle` in the probe report. Import and offline
+verification check the recorded flags. A path lookup can trigger a path
+alert but cannot establish a content read. The scope identifies a Run, and
+a specific Tool Call still needs its own binding. Built-in sensitive-path handling
 is independent. Exclusions apply to this additional stream. The default limits
 per sensor invocation are 16,384 records and 16 MiB of JSONL data, plus the
 accounting record. Split invocations have separate budgets.
@@ -89,13 +94,27 @@ markers. This divides the configured ring and drain capacity, and reserves
 at least one batch and a quarter of durable queue capacity for priority data.
 It needs room for two full batches. Each lane is ordered separately. For
 cross-lane chronology use the kernel clock and operation IDs, not line numbers.
-Within an enrolled workspace, the kernel limits repeated ordinary reads
-(including directory opens and failed lookups) within 100 ms. Under pressure
-it can also skip directory records. The v5 receipt counts skipped operations
+Within an enrolled workspace, each thread has a burst allowance of 16 opens,
+replenished at one per millisecond. When exhausted, the kernel limits repeat
+reads, directory opens and failed lookups within 100 ms. At 75% occupancy of
+the ordinary ring it also limits sparse repeats and directory records.
+The v5 receipt counts skipped operations
 in `repeat_budget_excluded`, `directory_budget_excluded` and
 `lookup_budget_excluded`. These counts do not preserve individual attempts.
 Use `--workspace-read-profile split` for separate lanes without this rate
 limit, or `legacy` for the original single lane. All profiles have finite budgets.
+
+In `balanced`, directory records can use up to three quarters of the
+ordinary record and byte budgets. Once two workers with the same observed
+parent lifetime scan directories, their family stops adding directory rows
+at half of either budget. Earlier rows remain in place. This accounting
+tracks up to 1,024 parents and is independent of tool attribution.
+In each stream (opens and failed lookups),
+the last eighth is available only to the first 32 retained operations per
+process lifetime. The sensor tracks up to 1,024 lifetimes per stream.
+This protects later tools during scans and may leave some capacity unused.
+Record and byte budget counters include these exclusions. Limits below
+256 records or 256 KiB skip these reservations.
 
 Use `compact` for the same split plus independent, checksummed Zstandard
 frames (`agentprov.workspace_frame/v1`) for ordinary records when smaller.
@@ -124,6 +143,13 @@ bytes per slot. For clipped vectors the sensor records an
 as sensitive: a recipient can test guesses. For workloads with sensitive
 arguments, disable this extra check with `--workspace-argv-commitment=false`.
 This preserves the original entry capture, including visible prefixes.
+
+Within the same enrolled cgroup, `balanced` also reports failed `execve`
+attempts as `syscall_result` with `operation=process_exec`. A complete
+entry path, when available, identifies the requested name, not a resolved
+executable. The record includes errno, never a new process or argument list.
+Disabling the argument check also disables this extra capture. An empty
+argument ends the displayed prefix; arguments beyond it are not recovered.
 
 The Claude Bash matcher checks a literal argument vector, shell and client
 lifetimes, cgroup and other active calls. A conflicting commitment vetoes

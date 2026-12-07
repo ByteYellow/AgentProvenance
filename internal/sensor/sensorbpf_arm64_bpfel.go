@@ -16,6 +16,8 @@ import (
 type sensorbpfArgvVal struct {
 	_          structs.HostLayout
 	Args       [512]uint8
+	Requested  [256]int8
+	Scope      uint64
 	Nr         int64
 	StartNs    uint64
 	Dirfd      int32

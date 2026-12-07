@@ -11,6 +11,7 @@ import (
 )
 
 const WorkspaceOpenSchema = "agentprov.workspace_open/v1"
+const WorkspacePathSchema = "agentprov.workspace_path/v1"
 const WorkspaceOpenCoverageSchema = "agentprov.workspace_open_coverage/v1"
 const WorkspaceSpreadCoverageSchema = "agentprov.workspace_open_coverage/v2"
 const WorkspaceMissingSchema = "agentprov.workspace_missing_lookup/v1"

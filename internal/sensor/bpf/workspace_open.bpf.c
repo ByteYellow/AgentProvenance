@@ -31,6 +31,11 @@ struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 4096);
     __type(key, struct read_key); __type(value, __u64);
 } ws_recent SEC(".maps");
+struct rate_state { __u64 birth, deadline; };
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 4096);
+    __type(key, __u64); __type(value, struct rate_state);
+} ws_activity SEC(".maps");
 struct call {
     __u64 birth, start, flags, resolve, object, user_name;
     __s32 nr, dirfd, installed_fd;
@@ -111,7 +116,8 @@ static __always_inline int begin(struct enter_ctx *ctx, int two) {
         }
         flags=how.flags; resolve=how.resolve;
     }
-    if (flags & (3 | 00000100 | 00001000 | 010000000)) return 0; // write/create/truncate/O_PATH
+    if (flags & (3 | 00000100 | 00001000)) return 0; // write/create/truncate
+    if ((flags & 010000000) && !ws_repeat_ns) return 0; // O_PATH: balanced metadata only
     inc(STARTED);
     __u32 k=CANDIDATES;
     __u64 *spent=bpf_map_lookup_elem(&ws_stats,&k);
@@ -191,6 +197,10 @@ SEC("fentry/fd_install") int ws_install(__u64 *ctx) {
     if (++c->visits!=1) { c->status=UNKNOWN; return 0; }
     c->installed_fd=(__s32)ctx[0];
     struct file *f=(struct file *)ctx[1];
+    if ((BPF_CORE_READ(f,f_flags) ^ c->flags) & 010000000) {
+        c->status=UNKNOWN;
+        return 0;
+    }
     c->status=capture_path(c,BPF_CORE_READ(f,f_path.mnt),BPF_CORE_READ(f,f_path.dentry));
     if (c->status!=VERIFIED) return 0;
     // Both programs observed this very syscall on the same live task. Keep
@@ -208,11 +218,11 @@ SEC("fentry/fd_install") int ws_install(__u64 *ctx) {
 // Pin the identity of the final lookup, not the user's lexical path. The
 // kernel may restart a lookup or follow a symlink; a later lookup supersedes
 // an earlier sample. Nested/internal filenames cannot identify this syscall.
-SEC("fentry/open_last_lookups") int ws_lookup_in(__u64 *ctx) {
+static __always_inline int lookup_start(__u64 *ctx, int path_only) {
     __u64 id=bpf_get_current_pid_tgid();
     if (bpf_get_current_cgroup_id()!=ws_cgroup) return left_scope(id);
     struct call *c=bpf_map_lookup_elem(&ws_pending,&id);
-    if (!c) return 0;
+    if (!c || !!(c->flags & 010000000)!=path_only) return 0;
     c->missing=0; c->lookup_nd=0;
     struct nameidata *nd=(void *)ctx[0];
     if (!nd || BPF_CORE_READ(nd,last_type)!=0 || BPF_CORE_READ(nd,dfd)!=c->dirfd ||
@@ -224,13 +234,12 @@ SEC("fentry/open_last_lookups") int ws_lookup_in(__u64 *ctx) {
     c->lookup_seq=seq; c->lookup_nd=(__u64)nd;
     return 0;
 }
-SEC("fexit/open_last_lookups") int ws_lookup_out(__u64 *ctx) {
+static __always_inline int lookup_end(__u64 *ctx, int path_only) {
     __u64 id=bpf_get_current_pid_tgid();
     if (bpf_get_current_cgroup_id()!=ws_cgroup) return left_scope(id);
-    if ((__s64)ctx[3]!=-2) return 0;
     struct call *c=bpf_map_lookup_elem(&ws_pending,&id);
     struct nameidata *nd=(void *)ctx[0];
-    if (!c || !nd || c->lookup_nd!=(__u64)nd || c->visits) return 0;
+    if (!c || !!(c->flags & 010000000)!=path_only || !nd || c->lookup_nd!=(__u64)nd || c->visits) return 0;
     struct dentry *d=BPF_CORE_READ(nd,path.dentry);
     struct vfsmount *m=BPF_CORE_READ(nd,path.mnt);
     __u32 seq;
@@ -249,16 +258,46 @@ SEC("fexit/open_last_lookups") int ws_lookup_out(__u64 *ctx) {
     c->missing=1;
     return 0;
 }
+SEC("fentry/open_last_lookups") int ws_lookup_in(__u64 *ctx) { return lookup_start(ctx,0); }
+SEC("fexit/open_last_lookups") int ws_lookup_out(__u64 *ctx) {
+    return (__s64)ctx[3]==-2 ? lookup_end(ctx,0) : 0;
+}
+// O_PATH bypasses open_last_lookups. Only the original final component
+// qualifies, even when walk_component also traverses a symlink or a parent.
+SEC("fentry/walk_component") int ws_path_in(__u64 *ctx) {
+    if (bpf_get_current_cgroup_id()!=ws_cgroup) return 0;
+    return lookup_start(ctx,1);
+}
+SEC("fexit/walk_component") int ws_path_out(__u64 *ctx) {
+    return (__s64)ctx[2]==-2 ? lookup_end(ctx,1) : 0;
+}
+// Charge verified opens to this thread only. A short, sparse retry is often a
+// separate operation. Limit repeats only after a burst or under ring pressure.
+static __always_inline int busy(struct call *c, __u64 id) {
+    const __u64 unit=1000000, burst=16*unit;
+    struct rate_state *r=bpf_map_lookup_elem(&ws_activity,&id);
+    if (!r) {
+        struct rate_state first={c->birth,c->start+unit};
+        bpf_map_update_elem(&ws_activity,&id,&first,BPF_ANY);
+        return 0;
+    }
+    __u64 debt=r->birth==c->birth && r->deadline>c->start ? r->deadline-c->start : 0;
+    r->birth=c->birth;
+    r->deadline=c->start+(debt+unit>burst ? burst : debt+unit);
+    return debt+unit>burst;
+}
 static __always_inline int throttled(struct call *c, __u64 id, __s32 result) {
     struct read_key *key = &c->key;
     key->task=id; key->birth=c->birth; key->object=c->object; key->flags=c->flags;
     key->resolve=c->resolve; key->nr=c->nr; key->dirfd=c->dirfd;
     key->mode=c->mode; key->result=result;
+    int hot=busy(c,id);
     __u64 *last=bpf_map_lookup_elem(&ws_recent,key);
-    int limited=last && c->start>=*last && c->start-*last<ws_repeat_ns;
+    int repeat=last && c->start>=*last && c->start-*last<ws_repeat_ns;
+    int limited=repeat && hot;
     // Under backpressure reserve the last quarter of the ordinary ring for
     // first-time file reads. The high-priority ring is completely independent.
-    if (!limited && c->mode==0040000)
+    if (!limited && (repeat || c->mode==0040000))
         limited=bpf_ringbuf_query(&events,BPF_RB_AVAIL_DATA) >=
                 bpf_ringbuf_query(&events,BPF_RB_RING_SIZE)*3/4;
     if (limited)

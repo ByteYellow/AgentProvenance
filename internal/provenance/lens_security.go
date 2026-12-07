@@ -1,8 +1,10 @@
 package provenance
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -30,12 +32,64 @@ func isSourceEvent(eventType, path string) bool {
 	return strings.Contains(path, ".ssh") || strings.Contains(path, ".aws") || strings.Contains(path, "credential") || strings.Contains(path, "secret") || strings.Contains(path, "token")
 }
 
+// A native O_PATH attempt is still path evidence, but cannot supply file bytes.
+// Match the stored native body as a unit, never a mix of wrapper and raw fields.
+func isNativePathLookup(source, kind, payload string) bool {
+	if source != "agentprov_ebpf" || kind != "file_open" {
+		return false
+	}
+	// The lens visits each source once per sink. Avoid decoding ordinary opens
+	// on every pair; an escaped operation name still needs JSON decoding.
+	if !strings.Contains(payload, "file_lookup") && !strings.Contains(payload, `\u`) {
+		return false
+	}
+	var p map[string]any
+	if json.Unmarshal([]byte(payload), &p) != nil {
+		return false
+	}
+	for _, key := range []string{"payload", "raw"} {
+		if inner, wrapped := p[key]; wrapped {
+			// A correlation or attempt wrapper must not override the observation.
+			for _, field := range []string{"path", "mode", "operation", "open_flags", "observation_stage", "path_observation", "syscall_result"} {
+				if _, override := p[field]; override {
+					return false
+				}
+			}
+			p, _ = inner.(map[string]any)
+		}
+	}
+	for key, want := range map[string]string{"source": source, "event_type": kind, "type": kind} {
+		if got, present := p[key]; present && got != want {
+			return false
+		}
+	}
+	if p["mode"] != "metadata" || p["operation"] != "file_lookup" || p["workspace_capture"] != nil {
+		return false
+	}
+	// Linux O_PATH, O_ACCMODE, O_CREAT and O_TRUNC, also on non-Linux replay.
+	const oPath = 0o10000000
+	text, _ := p["open_flags"].(string)
+	flags, err := strconv.ParseUint(text, 10, 64)
+	if err != nil || flags&(oPath|0o3|0o100|0o1000) != oPath {
+		return false
+	}
+	result, present := p["syscall_result"]
+	if p["path_observation"] == "syscall_exit_retry" {
+		n, ok := result.(float64)
+		return p["observation_stage"] == "attempt_and_result" && ok && n == float64(int64(n))
+	}
+	return p["observation_stage"] == "attempt" && !present
+}
+
 // taintFlowScope returns the scope a (source, sink) pair shares for a sensitive
 // data-flow edge — the from-node, a grouping key, the rule and confidence. It
 // prefers a captured process lifetime. Unversioned evidence keeps its legacy
 // numeric-PID grouping; new observation-local PIDs do not establish a flow.
 // Explicit application/endpoint joins remain available for PID-less evidence.
 func taintFlowScope(src, sink lensEvent, allowFallback bool) (fromNode, scopeKey, rule string, conf float64) {
+	if isNativePathLookup(src.Source, src.Type, src.Payload) {
+		return "", "", "", 0
+	}
 	// Versioned captures already carry their complete candidate set. A generic
 	// same-process rule must not invent a second, stronger attribution for them.
 	if sink.Source == "endpoint_capture" {

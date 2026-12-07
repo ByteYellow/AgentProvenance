@@ -187,7 +187,7 @@ func buildEndpointAssociation(db *sql.Tx, run string, m endpointMeta, body []byt
 	}
 	versions := endpointBodyVersions(body, m.WorkingDirectory)
 	resolved := map[string]bool{}
-	rows, err := db.Query(`SELECT id,COALESCE(process_id,''),COALESCE(tool_call_id,''),payload,created_at FROM events
+	rows, err := db.Query(`SELECT id,COALESCE(process_id,''),COALESCE(tool_call_id,''),source,event_type,payload,created_at FROM events
 		WHERE run_id=? AND source!='endpoint_capture' AND event_type IN ('secret_path','file_open','openat') ORDER BY id`, run)
 	if err != nil {
 		return a, err
@@ -195,9 +195,12 @@ func buildEndpointAssociation(db *sql.Tx, run string, m endpointMeta, body []byt
 	defer rows.Close()
 	linked := 0
 	for rows.Next() {
-		var id, process, tool, raw, at string
-		if err := rows.Scan(&id, &process, &tool, &raw, &at); err != nil {
+		var id, process, tool, source, kind, raw, at string
+		if err := rows.Scan(&id, &process, &tool, &source, &kind, &raw, &at); err != nil {
 			return a, err
+		}
+		if isNativePathLookup(source, kind, raw) {
+			continue
 		}
 		p := endpointFields(raw)
 		file, absolute := endpointFilePath(endpointString(p, "path"), endpointString(p, "cwd", "working_directory"))

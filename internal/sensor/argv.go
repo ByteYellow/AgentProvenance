@@ -4,7 +4,64 @@ import (
 	"bytes"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/byteyellow/agentprovenance/internal/execproof"
 )
+
+// EVENT_EXEC daddr in exec.c. Zero argc, missing entry and unknown states
+// carry no usable slots. An empty argument preserves only the visible prefix.
+const (
+	argvReadFault = 1
+	argvEmptyArg  = 2
+	argvNoEntry   = 4
+)
+
+func addExecArgs(ev map[string]any, args *[512]byte, state uint32, installedBytes uint16) {
+	if state != 0 {
+		ev["argv_entry_incomplete"] = true
+		// A missing entry leaves only the kernel image, not a truncated vector.
+		if state == argvNoEntry {
+			return
+		}
+		ev["argv_truncated"] = true
+		if state != argvReadFault && state != argvEmptyArg {
+			return
+		}
+	}
+	slots := args[:]
+	n := int(installedBytes)
+	if n != 0 {
+		slots = slots[:len(slots)/2]
+	}
+	argv, limited := capturedArgs(slots)
+	limited = limited || state != 0
+	var proof []byte
+	if state != argvEmptyArg && n > 0 && n <= len(slots) {
+		wire := args[len(slots) : len(slots)+n]
+		if state == 0 {
+			proof = wire
+		} else if len(bytes.Trim(slots[len(argv)*32:], "\x00")) == 0 {
+			// Faults leave a contiguous prefix and a zero tail. Never fill
+			// a hole between slots or sign a rejected projection.
+			if installed, cut := installedArgs(slots, wire); len(installed) > 0 {
+				argv, limited, proof = installed, cut, wire
+				ev["exec_arguments_source"] = "installed_vector"
+			}
+		}
+	}
+	if len(argv) == 0 {
+		return
+	}
+	ev["command"] = strings.Join(argv, " ")
+	ev["argv"] = argv
+	ev["argv_truncated"] = limited
+	if limited && proof != nil {
+		instance, _ := ev["process_instance_id"].(string)
+		if digest := execproof.Commit(instance, argv, proof); digest != "" {
+			ev["argv_commitment"] = digest
+		}
+	}
+}
 
 // These limits mirror ARG_SLOT/MAX_ARGS in exec.c. Reaching either boundary
 // means argv may be truncated; the current ABI cannot prove the original length.
