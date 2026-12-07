@@ -199,7 +199,9 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 		if err != nil {
 			return CorrelationEvidence{}, err
 		}
-		if ok {
+		// Keep the recorded ID, but never follow a stale or imported pointer
+		// across the boundary of the event's Run.
+		if ok && event.RunID != "" && found.RunID == event.RunID {
 			view := bindingView(found)
 			binding = &view
 		}

@@ -7,6 +7,28 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
 
+func TestReportDoesNotExpandBindingFromAnotherRun(t *testing.T) {
+	db, _ := nativeTestStore(t)
+	if _, err := correlation.RecordBinding(db, correlation.Binding{ID: "stale", RunID: "foreign", SessionID: "private", PID: 45, StartedAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := IngestFiltered(db, IngestEvent{RunID: "selected", Source: "agentprov_ebpf", EventType: "file_open", Payload: `{"path":"config.json"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE events SET payload='{"raw":{},"correlation":{"binding_id":"stale","method":"pid_time_window:pid+time","confidence":0.9}}' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	report, err := BuildCorrelationReport(db, CorrelationReportOptions{RunID: "selected", EventID: id})
+	if err != nil || len(report.Items) != 1 {
+		t.Fatalf("report: %+v, %v", report, err)
+	}
+	item := report.Items[0]
+	if item.Binding != nil || item.Match.TimeWindow != "" || item.Match.BindingID != "stale" {
+		t.Fatalf("must retain the local reference without expanding another Run: %+v", item.Binding)
+	}
+}
+
 func TestSharedLaunchDoesNotAdmitExternalProcess(t *testing.T) {
 	db, _ := nativeTestStore(t)
 	if _, err := correlation.RecordBinding(db, correlation.Binding{ID: "launch", RunID: "target", SessionID: "s", AttemptID: "a", ProcessID: "p", ToolCallID: "call",
