@@ -417,6 +417,9 @@ static __always_inline int capture_argv(struct named_sys_enter *ctx, int at) {
 		const char *argp = NULL;
 		if (argv && bpf_probe_read_user(&argp, sizeof(argp), &argv[i])) {
 			val->incomplete = ARGV_READ_FAULT;
+			// The pointer array itself was unreadable: no exact argc.
+			if (i <= MAX_ARGS/2)
+				val->argc = 0;
 			break;
 		}
 		if (!argp) {
@@ -553,9 +556,11 @@ int handle_exec(struct trace_event_raw_sched_process_exec *ctx) {
 				unsigned long start = BPF_CORE_READ(mm, arg_start);
 				unsigned long len = BPF_CORE_READ(mm, arg_end) - start;
 				if (start && len && len <= ARGS_BUF/2) {
-					if (!bpf_probe_read_user(&e->args[ARGS_BUF/2], len, (void *)start))
+					if (!bpf_probe_read_user(&e->args[ARGS_BUF/2], len, (void *)start)) {
 						e->dport = len;
-					else
+						if (val->incomplete == ARGV_READ_FAULT)
+							e->daddr |= (__u32)val->argc << 8;
+					} else
 						e->args[ARGS_BUF/2] = 0;
 				}
 			}

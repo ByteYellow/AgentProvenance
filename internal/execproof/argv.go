@@ -12,13 +12,17 @@ import (
 )
 
 const (
-	prefix        = "installed-v1:"
-	scriptPrefix  = "script-operand-v1:"
-	partialPrefix = "script-operand-partial-v1:"
+	prefix                = "installed-v1:"
+	scriptPrefix          = "script-operand-v1:"
+	partialPrefix         = "script-operand-partial-v1:"
+	installedScriptPrefix = "script-installed-v1:"
 )
 
-func IsPartialScript(s string) bool { return strings.HasPrefix(s, partialPrefix) }
-func IsScript(s string) bool        { return strings.HasPrefix(s, scriptPrefix) || IsPartialScript(s) }
+func IsPartialScript(s string) bool   { return strings.HasPrefix(s, partialPrefix) }
+func IsInstalledScript(s string) bool { return strings.HasPrefix(s, installedScriptPrefix) }
+func IsScript(s string) bool {
+	return strings.HasPrefix(s, scriptPrefix) || IsPartialScript(s) || IsInstalledScript(s)
+}
 
 func Valid(s string) bool {
 	_, digest, _ := strings.Cut(s, ":")
@@ -30,21 +34,24 @@ func Valid(s string) bool {
 }
 
 // Check the original entry, before any display-only command reconstruction.
-func ValidEntry(digest, file string, argv []string, incomplete, recovered bool) bool {
+func ValidEntry(digest, file string, argv []string, incomplete bool, source any) bool {
 	if !Valid(digest) || len(argv) == 0 {
 		return false
 	}
-	return !IsScript(digest) || (!recovered && incomplete == IsPartialScript(digest) && ScriptEntry(file, argv))
+	if IsInstalledScript(digest) {
+		return incomplete && source == "installed_vector" && len(argv) >= 2 && cleanExecutable(file) && argv[1] == file[:min(31, len(file))]
+	}
+	return !IsScript(digest) || (source == nil && incomplete == IsPartialScript(digest) && ScriptEntry(file, argv))
 }
 
 // Commit accepts only the exact projection of the installed NUL-delimited
 // vector onto the original 31-byte entry prefixes. Missing slots, invalid
 // encodings, interpreter rewrites and incomplete reads get no commitment.
 func Commit(instance string, observed []string, wire []byte) string {
-	return commit(instance, observed, wire, "", false)
+	return commit(instance, observed, wire, "", prefix)
 }
 
-func commit(instance string, observed []string, wire []byte, script string, partial bool) string {
+func commit(instance string, observed []string, wire []byte, script, tag string) string {
 	if instance == "" || strings.ContainsRune(instance, 0) || len(observed) == 0 || len(observed) > 8 || len(wire) == 0 || len(wire) > 256 {
 		return ""
 	}
@@ -66,22 +73,22 @@ func commit(instance string, observed []string, wire []byte, script string, part
 		left = rest
 	}
 	// Only a read fault permits extra installed operands beyond the entry prefix.
-	if partial {
+	if tag == partialPrefix {
 		if count <= len(observed) || count >= 8 {
 			return ""
 		}
-	} else if count != len(observed) || !limited {
+	} else if count != len(observed) || (!limited && tag != installedScriptPrefix) {
 		return ""
 	}
 	h := sha256.New()
-	tag := prefix
 	if script == "" {
 		h.Write([]byte("agentprov.argv/v1\x00" + instance + "\x00"))
 	} else {
-		tag = scriptPrefix
-		if partial {
-			tag = partialPrefix
+		switch tag {
+		case partialPrefix:
 			h.Write([]byte("partial\x00"))
+		case installedScriptPrefix:
+			h.Write([]byte("installed\x00"))
 		}
 		h.Write([]byte("agentprov.script_operand/v1\x00" + instance + "\x00" + script + "\x00"))
 	}
@@ -105,7 +112,8 @@ func matches(instance string, observed, words []string, signature, script string
 			return false
 		}
 	}
-	return commit(instance, observed, []byte(strings.Join(words, "\x00")+"\x00"), script, partial) == signature
+	tag := signature[:len(signature)-sha256.Size*2]
+	return commit(instance, observed, []byte(strings.Join(words, "\x00")+"\x00"), script, tag) == signature
 }
 
 func cleanExecutable(file string) bool {
@@ -120,24 +128,48 @@ func ScriptEntry(file string, observed []string) bool {
 		cleanExecutable(file) && observed[0] == path.Base(file)
 }
 
-// CommitScript checks only the direct interpreter + exact script path + tail
-// form. Options, nested interpreters and rewritten operands stay unverified.
+// Only accept the direct interpreter + exact script path + tail form.
+func scriptOperands(file string, wire []byte) []byte {
+	interpreter, operands, _ := bytes.Cut(wire, []byte{0})
+	if len(wire) > 256 || !cleanExecutable(string(interpreter)) || string(interpreter) == file ||
+		!bytes.HasPrefix(operands, []byte(file+"\x00")) {
+		return nil
+	}
+	return operands
+}
+
 func CommitScript(instance, file string, observed []string, wire []byte, partial bool) string {
-	if len(wire) > 256 || !ScriptEntry(file, observed) {
+	operands := scriptOperands(file, wire)
+	if operands == nil || !ScriptEntry(file, observed) {
 		return ""
 	}
-	interpreter, left, ok := bytes.Cut(wire, []byte{0})
-	if !ok || !cleanExecutable(string(interpreter)) || string(interpreter) == file {
-		return ""
-	}
-	operand, tail, ok := bytes.Cut(left, []byte{0})
+	tail := operands[len(file)+1:]
 	// An interpreter option identical to the script path is ambiguous on a fault.
-	if !ok || string(operand) != file || partial && bytes.HasPrefix(tail, []byte(file+"\x00")) {
+	if partial && bytes.HasPrefix(tail, []byte(file+"\x00")) {
 		return ""
 	}
-	return commit(instance, observed, append([]byte(observed[0]+"\x00"), tail...), file, partial)
+	tag := scriptPrefix
+	if partial {
+		tag = partialPrefix
+	}
+	return commit(instance, observed, append([]byte(observed[0]+"\x00"), tail...), file, tag)
+}
+
+// CommitInstalledScript uses the kernel filename and the full installed tail.
+// The sensor has already checked that the kernel added one argument.
+func CommitInstalledScript(instance, file string, argv []string, wire []byte) string {
+	if len(argv) < 2 || !cleanExecutable(file) {
+		return ""
+	}
+	return commit(instance, argv[1:], scriptOperands(file, wire), file, installedScriptPrefix)
 }
 
 func MatchesScript(instance, file string, observed, words []string, signature string) bool {
+	if IsInstalledScript(signature) {
+		if len(observed) < 2 || len(words) == 0 || words[0] != path.Base(file) && words[0] != file {
+			return false
+		}
+		return matches(instance, observed[1:], append([]string{file}, words[1:]...), signature, file)
+	}
 	return IsScript(signature) && ScriptEntry(file, observed) && matches(instance, observed, words, signature, file)
 }

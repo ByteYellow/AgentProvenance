@@ -16,7 +16,8 @@ const (
 	argvNoEntry   = 4
 )
 
-func addExecArgs(ev map[string]any, args *[512]byte, state uint32, installedBytes uint16) {
+func addExecArgs(ev map[string]any, args *[512]byte, entry uint32, installedBytes uint16) {
+	state, argc := entry&0xff, int(entry>>8)
 	if state != 0 {
 		ev["argv_entry_incomplete"] = true
 		// A missing entry leaves only the kernel image, not a truncated vector.
@@ -35,18 +36,29 @@ func addExecArgs(ev map[string]any, args *[512]byte, state uint32, installedByte
 	}
 	argv, limited := capturedArgs(slots)
 	limited = limited || state != 0
-	var proof []byte
+	var digest string
 	if state != argvEmptyArg && n > 0 && n <= len(slots) {
 		wire := args[len(slots) : len(slots)+n]
+		instance, _ := ev["process_instance_id"].(string)
+		file, _ := ev["path"].(string)
 		if state == 0 {
-			proof = wire
+			digest = execproof.Commit(instance, argv, wire)
+			if digest == "" {
+				digest = execproof.CommitScript(instance, file, argv, wire, false)
+			}
 		} else if len(bytes.Trim(slots[len(argv)*32:], "\x00")) == 0 {
-			proof = wire
-			// Fill missing slots only on an unmodified vector. Interpreter
-			// handoffs can verify a tail, but never fill the displayed slots.
 			if installed, cut := installedArgs(slots, wire); len(installed) > 0 {
+				// A direct #! expansion adds exactly one operand. Keep
+				// the installed display; never manufacture the lost argv[0].
+				if len(argv) == 0 && argc > 0 && len(installed) == argc+1 {
+					digest = execproof.CommitInstalledScript(instance, file, installed, wire)
+				} else if cut {
+					digest = execproof.Commit(instance, installed, wire)
+				}
 				argv, limited = installed, cut
 				ev["exec_arguments_source"] = "installed_vector"
+			} else {
+				digest = execproof.CommitScript(instance, file, argv, wire, true)
 			}
 		}
 	}
@@ -55,20 +67,9 @@ func addExecArgs(ev map[string]any, args *[512]byte, state uint32, installedByte
 	}
 	ev["command"] = strings.Join(argv, " ")
 	ev["argv"] = argv
-	ev["argv_truncated"] = limited
-	if limited && proof != nil {
-		instance, _ := ev["process_instance_id"].(string)
-		var digest string
-		if state == 0 || ev["exec_arguments_source"] == "installed_vector" {
-			digest = execproof.Commit(instance, argv, proof)
-		}
-		if digest == "" && (state == 0 || state == argvReadFault && ev["exec_arguments_source"] == nil) {
-			file, _ := ev["path"].(string)
-			digest = execproof.CommitScript(instance, file, argv, proof, state == argvReadFault)
-		}
-		if digest != "" {
-			ev["argv_commitment"] = digest
-		}
+	ev["argv_truncated"] = limited || digest != ""
+	if digest != "" {
+		ev["argv_commitment"] = digest
 	}
 }
 

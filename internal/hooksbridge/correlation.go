@@ -391,7 +391,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 			e.readLookupEvidence(layers, runID)
 			// Script proofs check installed operands separately. The abbreviated
 			// entry must never be used as a direct command or shell anchor.
-			if e.image.script() && !installed {
+			if e.image.script() {
 				e.oneShot = false
 			} else if e.typ == "execve" && (unavailable || installed && e.image == nil) {
 				// A later unreadable slot invalidates the command, not a fully

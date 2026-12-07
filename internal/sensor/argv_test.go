@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/byteyellow/agentprovenance/internal/execproof"
 )
 
 func TestCapturedArgsReportsLimits(t *testing.T) {
@@ -48,6 +50,29 @@ func TestInstalledArgsAreBoundedAndAgreeWithEntry(t *testing.T) {
 	}
 	if (WorkspaceReadOptions{ArgvCommitment: true}).Validate() == nil {
 		t.Fatal("scope-free kernel argument recovery")
+	}
+}
+
+func TestScriptWithColdNameRequiresOriginalCount(t *testing.T) {
+	const file = "/workspace/venv/bin/pytest"
+	const instance = "b:8:42"
+	const interpreter = "/workspace/long-virtual-environment/bin/python3"
+	word := strings.Repeat("a", 36)
+	var buf [512]byte
+	n := copy(buf[256:], interpreter+"\x00"+file+"\x00-k\x00"+word+"\x00")
+	for _, count := range []uint32{0, 2, 3, 4} {
+		ev := map[string]any{"process_instance_id": instance, "path": file}
+		addExecArgs(ev, &buf, argvReadFault|count<<8, uint16(n))
+		sig, _ := ev["argv_commitment"].(string)
+		argv, _ := ev["argv"].([]string)
+		if execproof.IsScript(sig) != (count == 3) {
+			t.Fatalf("count=%d: expected a script only for a one-operand expansion", count)
+		}
+		if count == 3 && (ev["exec_arguments_source"] != "installed_vector" || len(argv) != 4 || argv[0] != interpreter[:31] ||
+			!execproof.MatchesScript(instance, file, argv, []string{"pytest", "-k", word}, sig) ||
+			execproof.MatchesScript(instance, file, argv, []string{"pytest", "-k", word+"x"}, sig)) {
+			t.Fatal("installed vector must stay visible and bind the full script operands")
+		}
 	}
 }
 

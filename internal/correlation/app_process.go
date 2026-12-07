@@ -20,6 +20,8 @@ const (
 	ClaudeSearchEdgePrefix     = "agent-claude-shell-v4-"
 	ClaudeScriptMethod         = "agentprov.claude_shell_launch/v5"
 	ClaudeScriptEdgePrefix     = "agent-claude-shell-v5-"
+	ClaudeInstalledMethod      = "agentprov.claude_shell_launch/v6"
+	ClaudeInstalledEdgePrefix  = "agent-claude-shell-v6-"
 	WorkspaceMissingMethod     = "agentprov.workspace_missing/v1"
 	WorkspaceMissingEdgePrefix = "agent-workspace-missing-v1-"
 	NativeShellProofType       = "native_shell_launch_proof"
@@ -37,6 +39,7 @@ func ClaudeShellRules() []struct{ Prefix, Method string } {
 		{ClaudeParallelEdgePrefix, ClaudeParallelMethod},
 		{ClaudeSearchEdgePrefix, ClaudeSearchMethod},
 		{ClaudeScriptEdgePrefix, ClaudeScriptMethod},
+		{ClaudeInstalledEdgePrefix, ClaudeInstalledMethod},
 	}
 }
 

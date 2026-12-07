@@ -37,7 +37,7 @@ func readNativeImage(raw map[string]any, argv []any) *nativeImage {
 		image.commitment, _ = v.(string)
 		image.instance, _ = raw["process_instance_id"].(string)
 		if !trunc || raw["command"] != strings.Join(image.argv, " ") ||
-			!execproof.ValidEntry(image.commitment, program, image.argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"] != nil) {
+			!execproof.ValidEntry(image.commitment, program, image.argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"]) {
 			return nil
 		}
 	}
@@ -174,7 +174,10 @@ func (a shellAnchor) prefix() string {
 	if a.child.image.complete {
 		return correlation.ClaudeShellEdgePrefix
 	}
-	if execproof.IsScript(a.child.image.commitment) {
+	if execproof.IsInstalledScript(a.child.image.commitment) {
+		return correlation.ClaudeInstalledEdgePrefix
+	}
+	if a.child.image.script() {
 		return correlation.ClaudeScriptEdgePrefix
 	}
 	return correlation.ClaudeCommittedEdgePrefix

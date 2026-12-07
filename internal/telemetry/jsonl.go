@@ -637,7 +637,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		if evidence, present := raw["argv_commitment"]; present {
 			digest, _ := evidence.(string)
 			if raw["argv_truncated"] != true || path == "" || command != strings.Join(argv, " ") || stringAt(raw, "process_instance_id") == "" ||
-				!execproof.ValidEntry(digest, path, argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"] != nil) {
+				!execproof.ValidEntry(digest, path, argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"]) {
 				return event, false, fmt.Errorf("invalid installed argv commitment")
 			}
 		}

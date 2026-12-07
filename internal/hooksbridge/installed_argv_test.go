@@ -72,7 +72,7 @@ func TestClaudeInstalledArgvCommitment(t *testing.T) {
 }
 
 func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
-	for _, mode := range []string{"exact", "partial", "partial collision", "wrong path", "collision", "generation", "parent", "parallel", "incomplete", "competing parent", "script client", "script shell"} {
+	for _, mode := range []string{"exact", "partial", "partial collision", "wrong path", "collision", "generation", "parent", "parallel", "incomplete", "competing parent", "script client", "script shell", "cold", "cold collision"} {
 		t.Run(mode, func(t *testing.T) {
 			db, _ := openTestStore(t)
 			head := strings.Repeat("k", 31)
@@ -104,6 +104,10 @@ func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
 			}
 			partial := strings.HasPrefix(mode, "partial")
 			observed := []string{"pytest", "-k", head}
+			cold := strings.HasPrefix(mode, "cold")
+			if cold {
+				observed = []string{"/bin/python3", "/bin/pytest", "-k", head}
+			}
 			if partial {
 				observed = observed[:1]
 			}
@@ -114,7 +118,7 @@ func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
 				path = "/tmp/pytest"
 			case "generation":
 				instance = generationBoot + ":101:551"
-			case "collision", "partial collision":
+			case "collision", "partial collision", "cold collision":
 				tail = "y"
 			case "incomplete":
 				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true'),'$.payload.raw.exec_arguments_source','installed_vector') WHERE id='child'"); err != nil {
@@ -123,6 +127,15 @@ func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
 			}
 			wire := "agentprov.script_operand/v1\x00" + instance + "\x00" + path + "\x00pytest\x00-k\x00" + head + tail + "\x00"
 			digest := fmt.Sprintf("script-operand-v1:%x", sha256.Sum256([]byte(wire)))
+			rule := "agent-claude-shell-v5-%"
+			if cold {
+				rule = "agent-claude-shell-v6-%"
+				wire = strings.Replace(wire, "\x00pytest\x00", "\x00/bin/pytest\x00", 1)
+				digest = fmt.Sprintf("script-installed-v1:%x", sha256.Sum256([]byte("installed\x00"+wire)))
+				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true'),'$.payload.raw.exec_arguments_source','installed_vector') WHERE id='child'"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if partial {
 				digest = fmt.Sprintf("script-operand-partial-v1:%x", sha256.Sum256([]byte("partial\x00"+wire)))
 				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_entry_incomplete',json('true')) WHERE id='child'"); err != nil {
@@ -137,11 +150,11 @@ func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
 					t.Fatal(err)
 				}
 				var total, verified int
-				if err := db.QueryRow("SELECT COUNT(*),COUNT(CASE WHEN id LIKE 'agent-claude-shell-v5-%' AND from_id='call' THEN 1 END) FROM graph_edges WHERE edge_type='agent_syscall' AND to_id='runtime_event/child'").Scan(&total, &verified); err != nil {
+				if err := db.QueryRow("SELECT COUNT(*),COUNT(CASE WHEN id LIKE ? AND from_id='call' THEN 1 END) FROM graph_edges WHERE edge_type='agent_syscall' AND to_id='runtime_event/child'", rule).Scan(&total, &verified); err != nil {
 					t.Fatal(err)
 				}
 				want := 0
-				if mode == "exact" || mode == "partial" {
+				if mode == "exact" || mode == "partial" || mode == "cold" {
 					want = 1
 				}
 				if total != want || verified != want {

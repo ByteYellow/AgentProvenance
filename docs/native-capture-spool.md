@@ -155,6 +155,13 @@ The Claude Bash matcher (v5) also requires a unique client, direct shell
 and child, and a literal command matching the digest. Interpreter options,
 missing names and ambiguous launches do not qualify for this rule.
 
+If the entry name is unreadable, the sensor can still count arguments when
+it sees the end of the pointer array. Rule v6 requires exactly one extra
+installed argument, the exact kernel script path and a matching digest of
+all script operands ('script-installed-v1'). The displayed vector is the
+installed one. The original name stays unknown. The same client, shell and
+child checks apply; the script itself cannot establish a client or shell.
+
 Within the same enrolled cgroup, `balanced` also reports failed `execve`
 attempts as `syscall_result` with `operation=process_exec`. A complete
 entry path, when available, identifies the requested name, not a resolved
