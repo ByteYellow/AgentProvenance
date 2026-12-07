@@ -44,6 +44,40 @@ func TestNativeTerminalLensCountsOnlyIndexedReceipts(t *testing.T) {
 	}
 }
 
+func TestClaudeSequenceLensRequiresBothSteps(t *testing.T) {
+	db := newLensTestDB(t)
+	add := func(id, from, to, kind, source string) {
+		t.Helper()
+		if _, err := db.Exec("INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at) VALUES (?,'run-lens',?,?,?,?, 'now')",
+			correlation.ClaudeSequenceEdgePrefix+id, from, to, kind, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("association", "call", "runtime_event/shell", "agent_syscall", "second")
+	add("proof-last", "runtime_event/first", "runtime_event/second", correlation.NativeShellProofType, "exit")
+	for _, complete := range []bool{false, true} {
+		if complete {
+			add("proof-first", "runtime_event/shell", "runtime_event/first", correlation.NativeShellProofType, "client")
+		}
+		edges, err := graphLensEdges(db, "run-lens")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(edges, func(e GraphLensEdge) bool { return e.EdgeType == "agent_syscall" })
+		if i < 0 {
+			t.Fatal("missing shell link")
+		}
+		e := edges[i]
+		if !complete {
+			if e.Data["support_status"] != "launcher_proof_missing_or_ambiguous" {
+				t.Fatal("partial sequence presented as complete")
+			}
+		} else if !slices.Equal(e.EvidenceRefs, []string{"call", "runtime_event/shell", "runtime_event/second", "runtime_event/first", "runtime_event/exit", "runtime_event/client"}) {
+			t.Fatal(e.EvidenceRefs)
+		}
+	}
+}
+
 func TestClaudeShellLensRequiresPersistedSupport(t *testing.T) {
 	for prefix, rule := range map[string]string{
 		correlation.ClaudeShellEdgePrefix:     correlation.ClaudeShellMethod,

@@ -78,6 +78,7 @@ type correlationEvent struct {
 	ambiguousExec    bool
 	oneShot, result  bool
 	kernelFork       bool
+	exitOK           bool
 	assignedCall     string
 	image            *nativeImage
 	imageWithoutArgs string
@@ -198,9 +199,20 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 	if _, err := tx.Exec("DELETE FROM graph_edges WHERE run_id=? AND edge_type=? AND ("+filter+")", args...); err != nil {
 		return r, err
 	}
+	persistProof := func(prefix, source, from, to string) error {
+		sum := sha256.Sum256([]byte(runID + "\x00" + source + "\x00" + from + "\x00" + to))
+		_, err := stmt.Exec(prefix+"proof-"+hex.EncodeToString(sum[:]), runID, "runtime_event/"+from, "runtime_event/"+to, correlation.NativeShellProofType, source, now)
+		return err
+	}
 	for _, proof := range proofs {
-		sum := sha256.Sum256([]byte(runID + "\x00" + proof.client + "\x00" + proof.shell + "\x00" + proof.child))
-		if _, err := stmt.Exec(proof.prefix+"proof-"+hex.EncodeToString(sum[:]), runID, "runtime_event/"+proof.shell, "runtime_event/"+proof.child, correlation.NativeShellProofType, proof.client, now); err != nil {
+		source, from := proof.client, proof.shell
+		if proof.first != "" {
+			if err := persistProof(proof.prefix, source, from, proof.first); err != nil {
+				return r, err
+			}
+			source, from = proof.exit, proof.first
+		}
+		if err := persistProof(proof.prefix, source, from, proof.child); err != nil {
 			return r, err
 		}
 	}

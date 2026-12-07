@@ -164,15 +164,20 @@ func (i *nativeImage) matchesClaudeChild(words []string) bool {
 type shellProof struct {
 	client, shell, child, call, prefix string
 	childUntil                         time.Time
+	first, exit                        string
 }
 type shellAnchor struct {
 	call                 correlationCall
 	client, shell, child *correlationEvent
 	overlapProof         string
 	childUntil           time.Time
+	step                 int // 0: one command, 1 and 2: literal AND list
 }
 
 func (a shellAnchor) prefix() string {
+	if a.step != 0 {
+		return correlation.ClaudeSequenceEdgePrefix
+	}
 	if a.overlapProof != "" {
 		return a.overlapProof
 	}
@@ -252,6 +257,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 	type spec struct {
 		call  correlationCall
 		words []string
+		step  int
 	}
 	byProgram := map[string][]spec{}
 	for _, c := range calls {
@@ -261,7 +267,19 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 		v := launchWords(c.command)
 		if len(v) > 0 {
 			key := path.Base(v[0])
-			byProgram[key] = append(byProgram[key], spec{c, v})
+			byProgram[key] = append(byProgram[key], spec{c, v, 0})
+			continue
+		}
+		// An AND list needs both literal commands. Splitting inside quotes
+		// leaves an unmatched quote, which launchWords rejects.
+		if left, right, ok := strings.Cut(c.command, "&&"); ok {
+			first, second := launchWords(left), launchWords(right)
+			if len(first) > 0 && len(second) > 0 && !slices.Equal(first, second) {
+				for i, words := range [][]string{first, second} {
+					key := path.Base(words[0])
+					byProgram[key] = append(byProgram[key], spec{c, words, i + 1})
+				}
+			}
 		}
 	}
 	if len(byProgram) == 0 {
@@ -401,7 +419,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 					limit = other.start
 				}
 				search := other.command == "Grep" || other.command == "Glob"
-				if e.image.complete && linked[e.id] == c.id && other.command != c.command && (search || strings.HasPrefix(other.command, "read ")) {
+				if sp.step == 0 && e.image.complete && linked[e.id] == c.id && other.command != c.command && (search || strings.HasPrefix(other.command, "read ")) {
 					b, err := input(c.id)
 					if err != nil {
 						return nil, nil, err
@@ -440,7 +458,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				break
 			}
 			if !busy {
-				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, overlapProof, childUntil})
+				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, overlapProof, childUntil, sp.step})
 			}
 		}
 		if comparisons > maxCorrelationComparisons {
@@ -453,16 +471,45 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 	var proofs []shellProof
 	valid := map[processScope]shellAnchor{}
 	for s, aa := range anchors {
-		if len(aa) != 1 || counts[aa[0].call.id] != 1 {
+		a := aa[0]
+		if counts[a.call.id] != len(aa) {
 			continue
 		}
-		a := aa[0]
-		valid[s] = a
-		if linked[a.child.id] == "" && a.child.assignedCall == "" {
-			out = append(out, correlationLink{a.call.id, a.child.id, a.child.id, a.prefix()})
-			report.MatchedExecs++
+		var first, exit string
+		if a.step != 0 {
+			if len(aa) != 2 {
+				continue
+			}
+			left, right := aa[0], aa[1]
+			if left.step == 2 {
+				left, right = right, left
+			}
+			// The first process must finish successfully before the second
+			// is born. Ordering two exec timestamps alone would admit pipes.
+			b := boundaries[left.child.scope]
+			if left.step != 1 || right.step != 2 || left.call.id != right.call.id || left.shell.id != right.shell.id ||
+				len(b) != 2 || b[0] != left.child || !b[1].exitOK || b[0].nativeTick >= b[1].nativeTick || b[1].nativeTick >= right.child.nativeBirth {
+				continue
+			}
+			d, err := input(a.call.id)
+			if err != nil {
+				return nil, nil, err
+			}
+			if d.tool != "Bash" || d.command != a.call.command || d.at.After(a.shell.at) {
+				continue
+			}
+			a, first, exit = right, left.child.id, b[1].id
+		} else if len(aa) != 1 {
+			continue
 		}
-		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id, a.call.id, a.prefix(), a.childUntil})
+		valid[s] = a
+		for _, member := range aa {
+			if linked[member.child.id] == "" && member.child.assignedCall == "" {
+				out = append(out, correlationLink{a.call.id, member.child.id, a.child.id, a.prefix()})
+				report.MatchedExecs++
+			}
+		}
+		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id, a.call.id, a.prefix(), a.childUntil, first, exit})
 	}
 	for i, rows := range [][]correlationEvent{events, extra} {
 		for n := range rows {

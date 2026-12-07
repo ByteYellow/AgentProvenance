@@ -163,7 +163,18 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
 			continue
 		}
-		for _, ref := range matches[0].EvidenceRefs {
+		refs := matches[0].EvidenceRefs
+		if e.DerivationRule == correlation.ClaudeSequenceMethod {
+			// The last exec is corroborated by the first exec's exit.
+			// The preceding proof supplies the shell and its client.
+			first := proofs[matches[0].FromID]
+			if len(first) != 1 || first[0].DerivationRule != e.DerivationRule {
+				e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
+				continue
+			}
+			refs = append(refs, first[0].EvidenceRefs...)
+		}
+		for _, ref := range refs {
 			if !slices.Contains(e.EvidenceRefs, ref) {
 				e.EvidenceRefs = append(e.EvidenceRefs, ref)
 			}

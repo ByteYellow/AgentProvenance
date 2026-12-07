@@ -33,6 +33,71 @@ func addLaunchImage(t *testing.T, db *sql.DB, id, kind, path string, argv []stri
 	}
 }
 
+func TestClaudeConditionalLaunch(t *testing.T) {
+	for _, mode := range []string{"ordered", "failed", "missing exit", "overlap", "reused parent", "truncated", "duplicate", "competitor", "different command", "pipeline", "different declaration"} {
+		t.Run(mode, func(t *testing.T) {
+			db, paths := openTestStore(t)
+			cmd := "git status && git diff -- 'some file'"
+			if mode == "pipeline" {
+				cmd = strings.Replace(cmd, "&&", "|", 1)
+			}
+			correlationTool(t, db, "call", cmd, 1, 12)
+			saved := cmd
+			if mode == "different declaration" {
+				saved = "git log"
+			}
+			saveLaunchDeclaration(t, db, paths, "claude", "s", "call", saved, 1)
+			if mode == "competitor" {
+				correlationTool(t, db, "other", "git status", 4, 6)
+			}
+			addLaunchImage(t, db, "client", "execve", "/bin/claude", []string{"claude"}, 98, 1, 0, 300, 0, 400, false)
+			addLaunchImage(t, db, "shell", "execve", "/bin/bash", []string{"bash", "-c", "source a-snapshot; eval ..."}, 100, 98, 3, 500, 300, 510, true)
+			first := []string{"git", "status"}
+			if mode == "different command" {
+				first[1] = "log"
+			}
+			addLaunchImage(t, db, "first", "execve", "/bin/git", first, 101, 100, 4, 520, 500, 530, mode == "truncated")
+			if mode == "duplicate" {
+				addLaunchImage(t, db, "again", "execve", "/bin/git", first, 103, 100, 4, 521, 500, 531, false)
+			}
+			code, tick, parent := 0, uint64(540), uint64(500)
+			switch mode {
+			case "failed":
+				code = 1
+			case "overlap":
+				tick = 551
+			case "reused parent":
+				parent++
+			}
+			if mode != "missing exit" {
+				putGenerationFixture(t, db, generationFixture{id: "exit", kind: "process_exit", pid: 101, sec: 5, birth: 520, tick: tick,
+					fields: map[string]any{"termination": "exit", "exit_code": code, "raw_exit_status": code << 8}})
+			}
+			addLaunchImage(t, db, "second", "execve", "/bin/git", []string{"git", "diff", "--", "some file"}, 102, 100, 6, 550, parent, 560, false)
+			for range 2 {
+				report, err := CorrelateSyscallsWithReport(db, "run")
+				if err != nil {
+					t.Fatal(err)
+				}
+				owner := correlationLinks(t, db)["shell"]
+				if mode != "ordered" {
+					if owner != "" || report.PhysicalLaunches != 0 {
+						t.Fatalf("unsupported launch: %q, %d", owner, report.PhysicalLaunches)
+					}
+					continue
+				}
+				if owner != "call" || report.PhysicalLaunches != 1 {
+					t.Fatalf("lost literal sequence: %q, %d launches", owner, report.PhysicalLaunches)
+				}
+				var n int
+				if err := db.QueryRow("SELECT count(*) FROM graph_edges WHERE edge_type='native_shell_launch_proof' AND source_event_id IN ('client','exit')").Scan(&n); err != nil || n != 2 {
+					t.Fatalf("sequence support: %d, %v", n, err)
+				}
+			}
+		})
+	}
+}
+
 func TestClaudeNativeLaunchFindsWrapperOperations(t *testing.T) {
 	for _, mode := range []string{"valid", "incomplete client", "incomplete alias", "incomplete conflict", "incomplete child", "shared shell", "wrong client", "argv0 alias", "unreliable argv", "wrong parent birth", "competing session", "competing Bash", "unlocated call", "conflicting assignment", "second instance", "client exits", "shell changes image", "two clients", "second exact child", "other host"} {
 		t.Run(mode, func(t *testing.T) {
