@@ -95,7 +95,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		if opts.WorkspaceReads.Split() {
 			spec.Maps["events"].MaxEntries /= 2
 			spec.Maps["ordinary_events"].MaxEntries = spec.Maps["events"].MaxEntries
-			err = setSensorVariable(spec, "split_reads", uint32(1))
+			err = setSensorVariable(spec, "split_reads", opts.splitReadMode())
 		} else {
 			spec.Maps["ordinary_events"].MaxEntries = uint32(os.Getpagesize())
 		}
@@ -976,18 +976,6 @@ func addSocketDestination(ev map[string]any, e sensorbpfSensorEvent) {
 // coarsely (noise prefixes dropped); this is the precise filter that decides
 // which reads reach the store. Mirrors the policy engine's secret patterns and
 // adds key/cred file markers.
-func sensitiveReadPath(p string) bool {
-	for _, s := range []string{
-		".ssh", ".aws", "id_rsa", "id_ed25519", "credentials", ".env",
-		"secret", "/etc/shadow", "/etc/passwd", ".pem", ".kube/config", "_token",
-	} {
-		if strings.Contains(p, s) {
-			return true
-		}
-	}
-	return false
-}
-
 // libcCandidates returns libc paths to try for the getaddrinfo uprobe: the
 // explicit override first, then the common multiarch/system locations.
 func libcCandidates(override string) []string {

@@ -648,8 +648,13 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	call.dirfd = dirfd;
 	call.resolve = resolve;
 	call.path_retry = bpf_probe_read_user_str(call.path, sizeof(call.path), path) <= 0;
-	if (split_reads && !is_write && !call.path_retry)
+	if (split_reads && !is_write && !call.path_retry) {
 		call.reserved = !protected_read((const unsigned char *)call.path);
+		// No discovery or state consumer in mode 2. The scoped open
+		// program independently observes both object identity and return.
+		if (split_reads == 2 && call.reserved)
+			return 0;
+	}
 	if (bpf_map_update_elem(&syscall_calls, &id, &call, BPF_ANY))
 		count_drop();
 	// The kernel may fault the pathname in before return. Keep that later

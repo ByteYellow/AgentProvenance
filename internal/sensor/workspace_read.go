@@ -27,6 +27,32 @@ func (w WorkspaceReadOptions) Split() bool {
 	return w.Profile == WorkspaceSplit || w.Profile == WorkspaceCompact || w.Profile == WorkspaceAggregate
 }
 
+func (o Options) splitReadMode() uint32 {
+	if !o.WorkspaceReads.Split() {
+		return 0
+	}
+	if o.AutoTLS || o.AppArmorState || o.SeccompState {
+		return 1
+	}
+	// The generic open probe normally feeds discovery and state sampling.
+	// Only its sensitive reads reach normalize's output.
+	return 2
+}
+
+var sensitiveReadMarkers = [...]string{
+	".ssh", ".aws", "id_rsa", "id_ed25519", "credentials", ".env",
+	"secret", "/etc/shadow", "/etc/passwd", ".pem", ".kube/config", "_token",
+}
+
+func sensitiveReadPath(p string) bool {
+	for _, s := range sensitiveReadMarkers {
+		if strings.Contains(p, s) {
+			return true
+		}
+	}
+	return false
+}
+
 type WorkspaceReadOptions struct {
 	Profile                          string
 	RunID, Cgroup, Root, DisplayRoot string
