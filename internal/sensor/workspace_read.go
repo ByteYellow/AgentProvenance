@@ -15,8 +15,20 @@ const WorkspaceOpenCoverageSchema = "agentprov.workspace_open_coverage/v1"
 const WorkspaceSpreadCoverageSchema = "agentprov.workspace_open_coverage/v2"
 const WorkspaceMissingSchema = "agentprov.workspace_missing_lookup/v1"
 const WorkspaceMissingCoverageSchema = "agentprov.workspace_open_coverage/v3"
+const WorkspaceLaneCoverageSchema = "agentprov.workspace_open_coverage/v4"
+
+const (
+	WorkspaceSplit     = "split"
+	WorkspaceCompact   = "compact"
+	WorkspaceAggregate = "aggregate"
+)
+
+func (w WorkspaceReadOptions) Split() bool {
+	return w.Profile == WorkspaceSplit || w.Profile == WorkspaceCompact || w.Profile == WorkspaceAggregate
+}
 
 type WorkspaceReadOptions struct {
+	Profile                          string
 	RunID, Cgroup, Root, DisplayRoot string
 	RootPID                          int
 	Exclude                          []string
@@ -32,6 +44,7 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 	Func(string, string, func(string) error)
 }) {
 	flags.StringVar(&w.RunID, "workspace-read-run", "", "Run ID for scoped read-only open metadata")
+	flags.StringVar(&w.Profile, "workspace-read-profile", "", "scoped capture: legacy, split, compact, or aggregate (lossy)")
 	flags.StringVar(&w.Cgroup, "workspace-read-cgroup", "", "dedicated cgroup v2 directory for this Run")
 	flags.StringVar(&w.Root, "workspace-read-root", "", "workspace directory in the sensor or selected workload mount")
 	flags.Func("workspace-read-root-pid", "resolve the workspace in the mount of this host-visible workload PID in the selected cgroup", func(v string) error {
@@ -58,6 +71,7 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 }
 
 type WorkspaceReadCapability struct {
+	Profile              string `json:"profile,omitempty"`
 	Mode                 string `json:"mode"`
 	RunID                string `json:"run_id,omitempty"`
 	CgroupID             string `json:"cgroup_id,omitempty"`
@@ -81,6 +95,12 @@ func (w WorkspaceReadOptions) enabled() bool {
 }
 
 func (w WorkspaceReadOptions) Validate() error {
+	if w.Profile != "" && w.Profile != "legacy" && !w.Split() {
+		return errors.New("invalid workspace read profile")
+	}
+	if w.Split() && !w.enabled() {
+		return errors.New("split capture requires an enrolled workspace")
+	}
 	if !w.enabled() {
 		return nil
 	}

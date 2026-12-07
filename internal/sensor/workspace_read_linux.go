@@ -26,6 +26,8 @@ var workspaceReadObject []byte
 const eventWorkspaceOpen = 19
 
 type workspaceReadCapture struct {
+	repeats                                                          map[repeatKey]repeatReceipt
+	collapsed, groups, codecErrors, uncompressed                     uint64
 	config                                                           WorkspaceReadOptions
 	capability                                                       WorkspaceReadCapability
 	root, cg                                                         *os.File
@@ -111,6 +113,7 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 	if w.RootPID != 0 {
 		s.capability.RootSource = "workload_mount"
 	}
+	s.capability.Profile = w.Profile
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(workspaceReadObject))
 	if err != nil {
 		return nil, err
@@ -135,8 +138,12 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects) (captur
 			return nil, err
 		}
 	}
-	spec.Maps["events"].MaxEntries = base.Events.MaxEntries()
-	s.objects, err = ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{MapReplacements: map[string]*ebpf.Map{"events": base.Events, "syscall_calls": base.SyscallCalls}})
+	buf := base.Events
+	if w.Split() {
+		buf = base.OrdinaryEvents
+	}
+	spec.Maps["events"].MaxEntries = buf.MaxEntries()
+	s.objects, err = ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{MapReplacements: map[string]*ebpf.Map{"events": buf, "syscall_calls": base.SyscallCalls}})
 	if err != nil {
 		return nil, fmt.Errorf("load workspace open probes: %w", err)
 	}
@@ -198,6 +205,34 @@ func (s *workspaceReadCapture) close() {
 	}
 }
 
+// Aggregation is opt-in. Bound state per capture; when full, keep individual
+// events. Only a retained representative starts a 100 ms window.
+type repeatKey struct {
+	path                                 string
+	pid, tid, kind                       uint32
+	birth, thread, inode, flags, resolve uint64
+	dirfd                                int32
+	number, result                       int64
+}
+type repeatReceipt struct {
+	start   uint64
+	counted bool
+}
+
+func (s *workspaceReadCapture) repeated(k repeatKey, ns uint64) bool {
+	prev, ok := s.repeats[k]
+	if !ok || ns < prev.start || ns-prev.start >= uint64(100*time.Millisecond) {
+		return false
+	}
+	if !prev.counted {
+		s.groups++
+		prev.counted = true
+		s.repeats[k] = prev
+	}
+	s.collapsed++
+	return true
+}
+
 func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, task procTaskIDs) json.RawMessage {
 	missing := e.SyscallResult == -int64(unix.ENOENT) && s.config.MissingMaxBytes > 0 && e.RawExitStatus == unix.S_IFDIR
 	if strconv.FormatUint(e.CgroupId, 10) != s.capability.CgroupID || e.ScopeId != s.capability.MountID || e.Conn == 0 ||
@@ -228,6 +263,13 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 	if s.config.excluded(rel) || sensitiveReadPath(strings.ToLower(display)) || sensitiveReadPath(strings.ToLower(raw)) {
 		s.privacy++
 		return nil
+	}
+	var key repeatKey
+	if s.config.Profile == WorkspaceAggregate {
+		key = repeatKey{rel, e.Pid, e.Tid, e.RawExitStatus, e.ProcessStartNs, e.ThreadStartNs, e.Conn, e.OpFlags, e.OpenResolve, e.Dirfd, e.SyscallNr, e.SyscallResult}
+		if s.repeated(key, e.KtimeNs) {
+			return nil
+		}
 	}
 	if missing && s.missingKept >= uint64(s.config.MaxEvents) {
 		s.missingEventBudget++
@@ -263,6 +305,13 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		s.malformed++
 		return nil
 	}
+	original := uint64(len(encoded) + 1)
+	if s.config.Profile == WorkspaceCompact || s.config.Profile == WorkspaceAggregate {
+		encoded, err = PackWorkspaceRow(encoded)
+		if err != nil {
+			s.codecErrors++
+		}
+	}
 	size := uint64(len(encoded) + 1)
 	if missing {
 		if s.missingBytes+size > uint64(s.config.MissingMaxBytes) {
@@ -271,6 +320,7 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 		}
 		s.missingKept++
 		s.missingBytes += size
+		s.retained(key, e.KtimeNs, original)
 		return encoded
 	}
 	if s.bytes+size > uint64(s.config.MaxBytes) {
@@ -293,7 +343,21 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 	}
 	s.kept++
 	s.bytes += size
+	s.retained(key, e.KtimeNs, original)
 	return encoded
+}
+
+func (s *workspaceReadCapture) retained(key repeatKey, ns, original uint64) {
+	s.uncompressed += original
+	if s.config.Profile != WorkspaceAggregate {
+		return
+	}
+	if s.repeats == nil {
+		s.repeats = make(map[repeatKey]repeatReceipt)
+	}
+	if _, exists := s.repeats[key]; exists || len(s.repeats) < 1024 {
+		s.repeats[key] = repeatReceipt{start: ns}
+	}
 }
 
 func (s *workspaceReadCapture) coverage() (map[string]any, error) {

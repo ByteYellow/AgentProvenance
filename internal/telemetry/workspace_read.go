@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"path"
@@ -21,6 +22,17 @@ var workspaceFileKeys = []string{"workspace_capture", "workspace_capture_run_id"
 var workspaceCoverageKeys = []string{"schema_version", "workspace_capture_run_id", "workspace_root_inode", "workspace_mount_id",
 	"cgroup_id", "host_id", "boot_id"}
 var workspaceSpreadKeys = []string{"budget_spread_ms", "spread_budget_excluded"}
+var workspaceLaneCounters = []string{"protected_failures", "ordinary_failures", "protected_queue_peak", "ordinary_queue_peak", "codec_errors",
+	"out_of_order_records", "uncompressed_bytes", "aggregate_suppressed", "aggregate_groups"}
+
+func decodeNativeRow(line []byte, target any) error {
+	row, err := sensor.UnpackWorkspaceRow(line)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(row, target)
+}
+
 var workspaceMissingCounters = []string{"missing_lookup_records", "missing_lookup_bytes", "missing_lookup_max_bytes", "missing_lookup_max_events",
 	"missing_lookup_event_budget_excluded", "missing_lookup_byte_budget_excluded", "missing_lookup_candidates",
 	"missing_lookup_kernel_budget_excluded", "missing_lookup_ring_loss", "missing_lookup_submitted"}
@@ -106,13 +118,35 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		return err
 	}
 	schema, _ := body["schema_version"].(string)
-	missing := schema == sensor.WorkspaceMissingCoverageSchema
+	split := schema == sensor.WorkspaceLaneCoverageSchema
+	_, hasMissing := body["missing_lookup_max_bytes"]
+	missing := schema == sensor.WorkspaceMissingCoverageSchema || split && hasMissing
 	_, hasSpread := body["budget_spread_ms"]
-	spread := schema == sensor.WorkspaceSpreadCoverageSchema || missing && hasSpread
-	if (!missing && !spread && schema != sensor.WorkspaceOpenCoverageSchema) || !positiveDecimal(body["cgroup_id"]) {
+	spread := schema == sensor.WorkspaceSpreadCoverageSchema || (missing || split) && hasSpread
+	if (!split && !missing && !spread && schema != sensor.WorkspaceOpenCoverageSchema) || !positiveDecimal(body["cgroup_id"]) {
 		return fmt.Errorf("workspace read coverage requires its schema and pinned cgroup ID")
 	}
+	if split {
+		profile, _ := body["capture_profile"].(string)
+		if !(sensor.WorkspaceReadOptions{Profile: profile}).Split() {
+			return fmt.Errorf("invalid workspace capture profile")
+		}
+		for _, k := range workspaceLaneCounters {
+			v, ok := numberField(body, k)
+			if !ok || v < 0 || v > 1<<53-1 || math.Trunc(v) != v {
+				return fmt.Errorf("invalid workspace lane counter %q", k)
+			}
+		}
+		groups, _ := numberField(body, "aggregate_groups")
+		suppressed, _ := numberField(body, "aggregate_suppressed")
+		if groups > suppressed || (suppressed > 0 && (profile != sensor.WorkspaceAggregate || groups == 0)) {
+			return fmt.Errorf("invalid workspace aggregation counts")
+		}
+	}
 	for k := range body {
+		if split && (k == "capture_profile" || slices.Contains(workspaceLaneCounters, k)) {
+			continue
+		}
 		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) && !(spread && slices.Contains(workspaceSpreadKeys, k)) && !(missing && slices.Contains(workspaceMissingCounters, k)) {
 			return fmt.Errorf("unexpected workspace read coverage field %q", k)
 		}

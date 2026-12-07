@@ -178,7 +178,7 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 		}
 		result.Read++
 		var raw map[string]any
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+		if err := decodeNativeRow([]byte(line), &raw); err != nil {
 			result.Failed++
 			msg := fmt.Sprintf("line %d: invalid JSON: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
@@ -550,6 +550,8 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		copyWorkspaceFields(fields, raw, workspaceCoverageKeys)
 		copyWorkspaceFields(fields, raw, workspaceCoverageCounters)
 		copyWorkspaceFields(fields, raw, workspaceSpreadKeys)
+		copyWorkspaceFields(fields, raw, workspaceLaneCounters)
+		copyWorkspaceFields(fields, raw, []string{"capture_profile"})
 		copyWorkspaceFields(fields, raw, workspaceMissingCounters)
 		event.Payload = mustJSON(fields)
 		event.WorkspaceCaptureRun = stringField(fields, "workspace_capture_run_id")

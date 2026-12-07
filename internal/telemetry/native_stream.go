@@ -28,16 +28,17 @@ import (
 // NativeStreamOptions bounds both resident memory and the on-disk backlog.
 // PendingTTL starts at capture, not at replay, so restarts cannot renew it.
 type NativeStreamOptions struct {
-	CaptureWindow    *NativeCaptureWindow  `json:"capture_window,omitempty"`
-	OnCapture        NativeCaptureObserver `json:"-"`
-	Ingest           JSONLIngestOptions
-	BatchEvents      int
-	BatchBytes       int64
-	FlushInterval    time.Duration
-	PendingTTL       time.Duration
-	MaxQueuedBytes   int64
-	MaxQueuedBatches int
-	PolicyEnabled    bool
+	WorkspaceReadProfile string                `json:"workspace_read_profile,omitempty"`
+	CaptureWindow        *NativeCaptureWindow  `json:"capture_window,omitempty"`
+	OnCapture            NativeCaptureObserver `json:"-"`
+	Ingest               JSONLIngestOptions
+	BatchEvents          int
+	BatchBytes           int64
+	FlushInterval        time.Duration
+	PendingTTL           time.Duration
+	MaxQueuedBytes       int64
+	MaxQueuedBatches     int
+	PolicyEnabled        bool
 }
 
 func (o NativeStreamOptions) defaults() NativeStreamOptions {
@@ -131,6 +132,7 @@ func readStreamStatus(ctx context.Context, db *sql.DB, format string) (NativeStr
 // Only counters and one partial JSON line are retained in memory. A store lock
 // prevents two collectors from reclaiming each other's in-flight batches.
 type NativeStream struct {
+	protectedBatch  bool
 	service         SpoolService
 	opts            NativeStreamOptions
 	format          string
@@ -164,6 +166,11 @@ func NewNativeStream(db *sql.DB, paths store.Paths, options NativeStreamOptions)
 func newRuntimeStream(db *sql.DB, paths store.Paths, options NativeStreamOptions, format string) (*NativeStream, error) {
 	opts := options.defaults()
 	opts.Ingest.Format = format
+	if opts.WorkspaceReadProfile != "" && opts.WorkspaceReadProfile != "legacy" {
+		if format != "native" || !(sensor.WorkspaceReadOptions{Profile: opts.WorkspaceReadProfile}).Split() || opts.MaxQueuedBytes < 2*opts.BatchBytes || opts.MaxQueuedBatches < 2 {
+			return nil, fmt.Errorf("split workspace capture requires a native queue with room for two batches")
+		}
+	}
 	if opts.BatchEvents < 1 || opts.BatchEvents > 4096 || opts.BatchBytes < 1024 || opts.BatchBytes > 16<<20 || opts.PendingTTL < time.Millisecond || opts.FlushInterval < time.Millisecond || opts.MaxQueuedBytes < opts.BatchBytes || opts.MaxQueuedBatches < 1 {
 		return nil, i18n.Errorf("invalid native spool limits: batch events 1..4096, batch bytes 1 KiB..16 MiB, positive intervals, queue >= batch")
 	}
@@ -218,6 +225,10 @@ func (n *NativeStream) increment(db sqlStore, name string, value int64) error {
 }
 
 func (n *NativeStream) openBatch() error {
+	return n.reserveBatch(false)
+}
+
+func (n *NativeStream) reserveBatch(ordinary bool) error {
 	// Reserve a whole batch: queue limits remain conservative even if the
 	// process dies between a file write and updating its durable row count.
 	// Successfully committed evidence does not free disk capacity until its
@@ -247,7 +258,12 @@ func (n *NativeStream) openBatch() error {
 		if err := tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(size_bytes),0) FROM telemetry_spool_batches WHERE status IN ('initializing','capturing','queued','processing') OR (format IN ('native','gvisor_seccheck') AND status='processed' AND spool_path!='')`).Scan(&queued, &queuedBytes); err != nil {
 			return err
 		}
-		if queued >= n.opts.MaxQueuedBatches || queuedBytes+n.opts.BatchBytes > n.opts.MaxQueuedBytes {
+		// Reserve at least one batch and one quarter of capacity for the
+		// protected lane. Keep one producer sequence across both lanes.
+		n.protectedBatch = (sensor.WorkspaceReadOptions{Profile: n.opts.WorkspaceReadProfile}).Split() &&
+			(queued+1 > n.opts.MaxQueuedBatches-max(1, n.opts.MaxQueuedBatches/4) ||
+				queuedBytes+n.opts.BatchBytes > n.opts.MaxQueuedBytes-max(n.opts.BatchBytes, n.opts.MaxQueuedBytes/4))
+		if queued >= n.opts.MaxQueuedBatches || queuedBytes+n.opts.BatchBytes > n.opts.MaxQueuedBytes || (n.protectedBatch && ordinary) {
 			return SpoolBackpressureError{Queued: queued, QueuedBytes: queuedBytes, IncomingBytes: n.opts.BatchBytes, MaxQueued: n.opts.MaxQueuedBatches, MaxQueuedBytes: n.opts.MaxQueuedBytes, MaxBatchBytes: n.opts.BatchBytes, Reason: "telemetry_native_spool_capacity_full"}
 		}
 		_, err := tx.Exec(`INSERT INTO telemetry_spool_batches (id,format,source_path,spool_path,status,size_bytes,native_options,expires_at,policy_enabled,created_at,updated_at,native_collector_id,native_first_sequence) VALUES (?,?,?,?,'initializing',?,?,?,?,?,?,?,?)`, id, n.format, sourcePath, path, n.opts.BatchBytes, string(options), now.Add(n.opts.PendingTTL).UnixMilli(), policy, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), collector, first)
@@ -308,7 +324,7 @@ func (n *NativeStream) Write(p []byte) (int, error) {
 func (n *NativeStream) appendLine(line []byte) error {
 	n.counters["read"]++
 	var raw map[string]any
-	if err := json.Unmarshal(line, &raw); err != nil {
+	if err := decodeNativeRow(line, &raw); err != nil {
 		n.counters["invalid"]++
 		n.counters["invalid_json"]++
 		return nil
@@ -359,6 +375,13 @@ func (n *NativeStream) appendEvent(event IngestEvent) error {
 	if err != nil {
 		return err
 	}
+	ordinary := event.WorkspaceCaptureRun != "" && event.EventType != workspaceCoverageEvent
+	if ordinary && (n.opts.WorkspaceReadProfile == sensor.WorkspaceCompact || n.opts.WorkspaceReadProfile == sensor.WorkspaceAggregate) {
+		encoded, err = sensor.PackWorkspaceRow(encoded)
+		if err != nil {
+			n.counters["workspace_codec_errors"]++
+		}
+	}
 	encoded = append(encoded, '\n')
 	if int64(len(encoded)) > n.opts.BatchBytes || len(encoded) >= 1<<20 {
 		err := n.increment(n.service.DB, "dropped_oversize", 1)
@@ -366,6 +389,10 @@ func (n *NativeStream) appendEvent(event IngestEvent) error {
 			return errors.Join(err, fmt.Errorf("runtime observation exceeds spool row limit"))
 		}
 		return err
+	}
+	if n.file != nil && n.protectedBatch && ordinary {
+		n.counters["dropped_ordinary_queue"]++
+		return n.increment(n.service.DB, "dropped_queue_full", 1)
 	}
 	if n.file != nil && (n.count >= n.opts.BatchEvents || n.size+int64(len(encoded)) > n.opts.BatchBytes) {
 		if err := n.seal(); err != nil {
@@ -378,9 +405,14 @@ func (n *NativeStream) appendEvent(event IngestEvent) error {
 				return err
 			}
 		}
-		if err := n.openBatch(); err != nil {
+		if err := n.reserveBatch(ordinary); err != nil {
 			var pressure SpoolBackpressureError
 			if errors.As(err, &pressure) {
+				if ordinary {
+					n.counters["dropped_ordinary_queue"]++
+				} else {
+					n.counters["dropped_protected_queue"]++
+				}
 				countErr := n.increment(n.service.DB, "dropped_queue_full", 1)
 				if n.format != "native" {
 					return errors.Join(err, countErr)
@@ -499,7 +531,7 @@ func (n *NativeStream) sealFileContext(ctx context.Context, id string) error {
 			return i18n.Errorf("native spool batch exceeds event limit")
 		}
 		var event IngestEvent
-		if json.Unmarshal(line, &event) != nil {
+		if decodeNativeRow(line, &event) != nil {
 			scopes[""]++
 		} else {
 			scopes[nativeScopeKey(event)]++
@@ -1091,7 +1123,7 @@ func (n *NativeStream) processNativeChunk(ctx context.Context, id, path, expecte
 		}
 		var event IngestEvent
 		outcome, eventID := "", ""
-		if err := json.Unmarshal(lines[line-1], &event); err != nil {
+		if err := decodeNativeRow(lines[line-1], &event); err != nil {
 			event = IngestEvent{}
 			outcome = "invalid"
 			failed++

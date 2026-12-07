@@ -92,6 +92,13 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	spec, err := loadSensorbpf()
 	if err == nil {
 		spec.Maps["events"].MaxEntries = uint32(opts.RingBufferMiB << 20)
+		if opts.WorkspaceReads.Split() {
+			spec.Maps["events"].MaxEntries /= 2
+			spec.Maps["ordinary_events"].MaxEntries = spec.Maps["events"].MaxEntries
+			err = setSensorVariable(spec, "split_reads", uint32(1))
+		} else {
+			spec.Maps["ordinary_events"].MaxEntries = uint32(os.Getpagesize())
+		}
 	}
 	if err == nil {
 		procfs, err = configureProcfsNamespace(spec)
@@ -229,13 +236,11 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		reporter.workspace = &ws.capability
 		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "attached"})
 	}
-	rd, err := ringbuf.NewReader(objs.Events)
+	input, err := newSensorInput(&objs, opts.WorkspaceReads.Split(), opts.Checkpointer != nil)
 	if err != nil {
 		return i18n.Errorf("open ringbuf: %w", err)
 	}
-	defer rd.Close()
-	records, readResult, stopRecords := readSensorEvents(rd)
-	defer stopRecords()
+	defer input.stop()
 
 	ctx, stop := sensorContext(opts)
 	defer stop()
@@ -262,10 +267,10 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			// so shutdown drains a finite tail even on a continuously busy node.
 			shutdownErr = stopProducers()
 			if shutdownErr == nil {
-				shutdownErr = rd.Flush()
+				shutdownErr = input.flush()
 			}
 			if shutdownErr != nil {
-				_ = rd.Close()
+				input.closeReaders()
 			}
 		case <-stopReader:
 		}
@@ -298,7 +303,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 		if err := enc.Encode(v); err != nil {
 			writeErr = i18n.Errorf("write sensor event: %w", err)
-			_ = rd.Close()
+			input.closeReaders()
 		}
 	}
 	states := newStateSampler(opts, accesscontrol.ReadTask, emit)
@@ -320,6 +325,20 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			if err != nil {
 				runErr = errors.Join(runErr, fmt.Errorf("read workspace capture accounting: %w", err))
 				return
+			}
+			if ws.config.Split() {
+				var total, ordinary uint64
+				if err := errors.Join(objs.Drops.Lookup(uint32(0), &total), objs.Drops.Lookup(uint32(1), &ordinary)); err != nil {
+					runErr = errors.Join(runErr, fmt.Errorf("read capture lane losses: %w", err))
+					return
+				}
+				m["schema_version"] = WorkspaceLaneCoverageSchema
+				m["capture_profile"] = ws.config.Profile
+				m["protected_failures"], m["ordinary_failures"] = total-ordinary, ordinary
+				m["protected_queue_peak"], m["ordinary_queue_peak"] = input.lanes[0].peak, input.lanes[1].peak
+				m["out_of_order_records"], m["codec_errors"] = input.late, ws.codecErrors
+				m["uncompressed_bytes"] = ws.uncompressed
+				m["aggregate_groups"], m["aggregate_suppressed"] = ws.groups, ws.collapsed
 			}
 			emit(m)
 		}()
@@ -360,15 +379,10 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	}
 	defer reportTLSLoss(true)
 	if opts.Checkpointer != nil {
-		marker, err := newKernelCheckpointer(objs.Events)
-		if err != nil {
-			return fmt.Errorf("prepare sensor checkpoint: %w", err)
-		}
-		if err := opts.Checkpointer.bind(marker.inject); err != nil {
-			marker.close()
+		if err := opts.Checkpointer.bind(input.inject); err != nil {
 			return err
 		}
-		defer func() { opts.Checkpointer.stop(); marker.close() }()
+		defer opts.Checkpointer.stop()
 		reporter.add(ProbeCapability{Name: "capture_checkpoint", Category: "buffer", Required: true, Status: "attached"})
 	}
 	prepareBoundary := func(ctx context.Context, b *CaptureBoundary, callback func(CaptureBoundary) error) error {
@@ -403,9 +417,8 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	// Drain independently of JSON/procfs work. The queue is bounded and blocks
 	// when full: overload remains visible through the kernel drop counter.
 	for {
-		e, ok := <-records
-		if !ok {
-			err := <-readResult
+		e, err := input.next()
+		if err != nil {
 			if errors.Is(err, ringbuf.ErrClosed) || errors.Is(err, ringbuf.ErrFlushed) {
 				encMu.Lock()
 				err = writeErr

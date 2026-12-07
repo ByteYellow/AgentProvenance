@@ -170,6 +170,7 @@ const (
 	sensorbpfMapEvents                 = "events"
 	sensorbpfMapExitedGroups           = "exited_groups"
 	sensorbpfMapGoReadBufs             = "go_read_bufs"
+	sensorbpfMapOrdinaryEvents         = "ordinary_events"
 	sensorbpfMapProcTasks              = "proc_tasks"
 	sensorbpfMapSslEpochs              = "ssl_epochs"
 	sensorbpfMapSslReadBufs            = "ssl_read_bufs"
@@ -213,6 +214,7 @@ const (
 	sensorbpfProgHandleUnlink          = "handle_unlink"
 	sensorbpfProgHandleUnlinkPlain     = "handle_unlink_plain"
 	sensorbpfVarProcPidnsIno           = "proc_pidns_ino"
+	sensorbpfVarSplitReads             = "split_reads"
 	sensorbpfVarTlsAutoDiscovery       = "tls_auto_discovery"
 	sensorbpfVarUnusedSensorEvent      = "unused_sensor_event"
 )
@@ -308,6 +310,7 @@ type sensorbpfMapSpecs struct {
 	Events            *ebpf.MapSpec `ebpf:"events"`
 	ExitedGroups      *ebpf.MapSpec `ebpf:"exited_groups"`
 	GoReadBufs        *ebpf.MapSpec `ebpf:"go_read_bufs"`
+	OrdinaryEvents    *ebpf.MapSpec `ebpf:"ordinary_events"`
 	ProcTasks         *ebpf.MapSpec `ebpf:"proc_tasks"`
 	SslEpochs         *ebpf.MapSpec `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.MapSpec `ebpf:"ssl_read_bufs"`
@@ -322,6 +325,7 @@ type sensorbpfMapSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type sensorbpfVariableSpecs struct {
 	ProcPidnsIno      *ebpf.VariableSpec `ebpf:"proc_pidns_ino"`
+	SplitReads        *ebpf.VariableSpec `ebpf:"split_reads"`
 	TlsAutoDiscovery  *ebpf.VariableSpec `ebpf:"tls_auto_discovery"`
 	UnusedSensorEvent *ebpf.VariableSpec `ebpf:"unused_sensor_event"`
 }
@@ -354,6 +358,7 @@ type sensorbpfMaps struct {
 	Events            *ebpf.Map `ebpf:"events"`
 	ExitedGroups      *ebpf.Map `ebpf:"exited_groups"`
 	GoReadBufs        *ebpf.Map `ebpf:"go_read_bufs"`
+	OrdinaryEvents    *ebpf.Map `ebpf:"ordinary_events"`
 	ProcTasks         *ebpf.Map `ebpf:"proc_tasks"`
 	SslEpochs         *ebpf.Map `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.Map `ebpf:"ssl_read_bufs"`
@@ -373,6 +378,7 @@ func (m *sensorbpfMaps) Close() error {
 		m.Events,
 		m.ExitedGroups,
 		m.GoReadBufs,
+		m.OrdinaryEvents,
 		m.ProcTasks,
 		m.SslEpochs,
 		m.SslReadBufs,
@@ -388,6 +394,7 @@ func (m *sensorbpfMaps) Close() error {
 // It can be passed to loadSensorbpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type sensorbpfVariables struct {
 	ProcPidnsIno      *ebpf.Variable `ebpf:"proc_pidns_ino"`
+	SplitReads        *ebpf.Variable `ebpf:"split_reads"`
 	TlsAutoDiscovery  *ebpf.Variable `ebpf:"tls_auto_discovery"`
 	UnusedSensorEvent *ebpf.Variable `ebpf:"unused_sensor_event"`
 }

@@ -19,6 +19,7 @@
 
 char LICENSE[] SEC("license") = "GPL";
 const volatile __u32 tls_auto_discovery = 0;
+const volatile __u32 split_reads = 0;
 
 #define EVENT_EXEC 1
 #define EVENT_CONNECT 2
@@ -56,7 +57,7 @@ const volatile __u32 tls_auto_discovery = 0;
 // userspace can surface a coverage gap instead of going silently blind.
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, 1);
+	__uint(max_entries, 2); // all failures, ordinary read ring failures
 	__type(key, __u32);
 	__type(value, __u64);
 } drops SEC(".maps");
@@ -157,6 +158,11 @@ struct {
 	__uint(type, BPF_MAP_TYPE_RINGBUF);
 	__uint(max_entries, 1 << 24);
 } events SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, 4096);
+} ordinary_events SEC(".maps");
 
 // One in-flight syscall per thread. Lifetime and syscall checks prevent a
 // missing return/exec/exit from pairing a later call with a stale entry.
@@ -572,6 +578,36 @@ static __always_inline int tls_library_path(const char *p) {
 	return 0;
 }
 
+// Conservative prefixes of sensitiveReadPath. False positives consume
+// protected capacity; only the userspace matcher decides what is saved.
+#define TRIPLE(a,b,c) (((a) << 16) | ((b) << 8) | (c))
+static __always_inline int protected_read(const unsigned char *p) {
+	for (int i = 0; i < 254; i++) {
+		if (!p[i]) break;
+		switch (TRIPLE(p[i],p[i+1],p[i+2])) {
+		case TRIPLE('.','s','s'): case TRIPLE('.','a','w'):
+		case TRIPLE('i','d','_'): case TRIPLE('c','r','e'):
+		case TRIPLE('.','e','n'): case TRIPLE('s','e','c'):
+		case TRIPLE('/','e','t'): case TRIPLE('.','p','e'):
+		case TRIPLE('.','k','u'): case TRIPLE('_','t','o'):
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static __always_inline struct sensor_event *reserve_open(int ordinary) {
+	if (!ordinary)
+		return bpf_ringbuf_reserve(&events, sizeof(struct sensor_event), 0);
+	struct sensor_event *e = bpf_ringbuf_reserve(&ordinary_events, sizeof(*e), 0);
+	if (!e) {
+		__u32 k = 1;
+		__u64 *n = bpf_map_lookup_elem(&drops, &k);
+		if (n) __sync_fetch_and_add(n, 1);
+	}
+	return e;
+}
+
 static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s32 dirfd, __u64 resolve) {
 	__u64 id = bpf_get_current_pid_tgid();
 	bpf_map_delete_elem(&syscall_calls, &id);
@@ -612,13 +648,15 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	call.dirfd = dirfd;
 	call.resolve = resolve;
 	call.path_retry = bpf_probe_read_user_str(call.path, sizeof(call.path), path) <= 0;
+	if (split_reads && !is_write && !call.path_retry)
+		call.reserved = !protected_read((const unsigned char *)call.path);
 	if (bpf_map_update_elem(&syscall_calls, &id, &call, BPF_ANY))
 		count_drop();
 	// The kernel may fault the pathname in before return. Keep that later
 	// observation separate from paths already read at entry.
 	if (call.path_retry)
 		return 0;
-	struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	struct sensor_event *e = reserve_open(call.reserved);
 	if (!e) {
 		count_drop();
 		return 0;
@@ -662,7 +700,7 @@ static __always_inline int emit_syscall_result(struct trace_event_raw_sys_exit *
 		bpf_map_delete_elem(&syscall_calls, &id);
 		return 0;
 	}
-	struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	struct sensor_event *e = reserve_open(kind == EVENT_OPEN && p->reserved);
 	if (!e) {
 		count_drop();
 		bpf_map_delete_elem(&syscall_calls, &id);

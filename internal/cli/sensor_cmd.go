@@ -89,6 +89,7 @@ func sensorStreamCmd(dataDir *string) *cobra.Command {
 
 			stderr := cmd.ErrOrStderr()
 			captureOpts.Ingest = ingOpts
+			captureOpts.WorkspaceReadProfile = workspace.Profile
 			captureOpts.PolicyEnabled = !noPolicy
 			captureOpts.OnCapture = observability.NativeCaptureObserver(db, paths)
 			capture, err := telemetry.NewNativeStream(db, paths, captureOpts)
