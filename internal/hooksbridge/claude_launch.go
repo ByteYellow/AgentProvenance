@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/execproof"
@@ -160,11 +161,15 @@ func (i *nativeImage) matchesClaudeChild(words []string) bool {
 	return execproof.Matches(i.instance, i.argv, words, i.commitment)
 }
 
-type shellProof struct{ client, shell, child, prefix string }
+type shellProof struct {
+	client, shell, child, call, prefix string
+	childUntil                         time.Time
+}
 type shellAnchor struct {
 	call                 correlationCall
 	client, shell, child *correlationEvent
 	overlapProof         string
+	childUntil           time.Time
 }
 
 func (a shellAnchor) prefix() string {
@@ -373,47 +378,60 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				continue
 			}
 			busy, overlapProof := false, ""
+			var childUntil time.Time
 			for _, other := range calls {
 				comparisons++
 				if comparisons > maxCorrelationComparisons {
 					busy = true
 					break
 				}
-				if other.id != c.id && !other.start.After(e.at) && !other.end.Before(shell.at) {
-					search := other.command == "Grep" || other.command == "Glob"
-					if e.image.complete && linked[e.id] == c.id && other.command != c.command && (search || strings.HasPrefix(other.command, "read ")) {
-						b, err := input(c.id)
-						if err != nil {
-							return nil, nil, err
+				if other.id == c.id || other.end.Before(shell.at) || other.start.After(c.end) ||
+					!childUntil.IsZero() && !other.start.Before(childUntil) {
+					continue
+				}
+				// A competing dispatch before exec invalidates the launch. A later
+				// one only cuts off subsequent effects of this particular child.
+				limit := e.at
+				if other.start.After(e.at) {
+					limit = other.start
+				}
+				search := other.command == "Grep" || other.command == "Glob"
+				if e.image.complete && linked[e.id] == c.id && other.command != c.command && (search || strings.HasPrefix(other.command, "read ")) {
+					b, err := input(c.id)
+					if err != nil {
+						return nil, nil, err
+					}
+					o, err := input(other.id)
+					if err != nil {
+						return nil, nil, err
+					}
+					if budget < 0 {
+						report.Issues = append(report.Issues, "claude_launch_input_limit")
+						return nil, nil, nil
+					}
+					if b.tool == "Bash" && b.harness == "claude" && o.harness == "claude" && b.session == o.session && b.source == o.source &&
+						b.command == c.command && o.command == other.command && !b.at.After(shell.at) && !o.at.After(limit) {
+						if search && o.tool == other.command && !possibleSearchHelper(sp.words) {
+							overlapProof = correlation.ClaudeSearchEdgePrefix
+							continue
 						}
-						o, err := input(other.id)
-						if err != nil {
-							return nil, nil, err
-						}
-						if budget < 0 {
-							report.Issues = append(report.Issues, "claude_launch_input_limit")
-							return nil, nil, nil
-						}
-						if b.tool == "Bash" && b.harness == "claude" && o.harness == "claude" && b.session == o.session && b.source == o.source &&
-							b.command == c.command && o.command == other.command && !b.at.After(shell.at) && !o.at.After(e.at) {
-							if search && o.tool == other.command && !possibleSearchHelper(sp.words) {
-								overlapProof = correlation.ClaudeSearchEdgePrefix
-								continue
+						if o.tool == "Read" {
+							if overlapProof == "" {
+								overlapProof = correlation.ClaudeParallelEdgePrefix
 							}
-							if o.tool == "Read" {
-								if overlapProof == "" {
-									overlapProof = correlation.ClaudeParallelEdgePrefix
-								}
-								continue
-							}
+							continue
 						}
 					}
-					busy = true
-					break
 				}
+				if other.start.After(e.at) {
+					childUntil = other.start
+					continue
+				}
+				busy = true
+				break
 			}
 			if !busy {
-				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, overlapProof})
+				anchors[shell.scope] = append(anchors[shell.scope], shellAnchor{c, client, shell, e, overlapProof, childUntil})
 			}
 		}
 		if comparisons > maxCorrelationComparisons {
@@ -435,7 +453,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 			out = append(out, correlationLink{a.call.id, a.child.id, a.child.id, a.prefix()})
 			report.MatchedExecs++
 		}
-		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id, a.prefix()})
+		proofs = append(proofs, shellProof{a.client.id, a.shell.id, a.child.id, a.call.id, a.prefix(), a.childUntil})
 	}
 	for i, rows := range [][]correlationEvent{events, extra} {
 		for n := range rows {

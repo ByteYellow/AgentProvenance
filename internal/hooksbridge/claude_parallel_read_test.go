@@ -29,7 +29,8 @@ func TestSearchCompetition(t *testing.T) {
 
 func TestClaudeBashAndParallelRead(t *testing.T) {
 	for _, mode := range []string{"confirmed", "mismatched path", "unverified", "foreign session", "unknown tool", "another Bash", "command in read", "late", "no child", "partial child",
-		"confirmed Grep", "confirmed Glob", "mixed search", "search wrong source", "search late", "search wrong name", "search partial child", "search with command", "search malformed option", "search lacks pattern", "search plus Bash", "search nested provider", "search duplicate child"} {
+		"confirmed Grep", "confirmed Glob", "mixed search", "search wrong source", "search late", "search wrong name", "search partial child", "search with command", "search malformed option", "search lacks pattern", "search plus Bash", "search nested provider", "search duplicate child",
+		"later Glob", "later unverified", "later foreign", "later Glob then Bash"} {
 		t.Run(mode, func(t *testing.T) {
 			db, paths := openTestStore(t)
 			db.SetMaxOpenConns(1)
@@ -117,9 +118,42 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 				addLaunchImage(t, db, "other", "execve", "/usr/bin/git", []string{"git", "diff", "--", "README.md"}, 102, 100, 5, 540, 500, 550, false)
 			}
 			putGenerationFixture(t, db, generationFixture{id: "result", kind: "syscall_result", sec: 7, pid: 100, birth: 500, tick: 580})
+			if strings.HasPrefix(mode, "later ") {
+				correlationTool(t, db, "next", "Glob", 5, 10)
+				if mode != "later unverified" {
+					session := "s"
+					if mode == "later foreign" {
+						session = "other"
+					}
+					save(session, "next", "Glob", 5, map[string]string{"pattern": "**/*.go"})
+				}
+				if mode == "later Glob then Bash" {
+					correlationTool(t, db, "rival", "git status", 6, 10)
+					save("s", "rival", "Bash", 6, map[string]string{"command": "git status"})
+				}
+				putGenerationFixture(t, db, generationFixture{id: "child-effect", kind: "syscall_result", sec: 7, pid: 101, birth: 520, tick: 580,
+					fields: map[string]any{"parent_process_instance_id": generationBoot + ":100:500", "syscall_start_ns": 570}})
+				if _, err := db.Exec("UPDATE events SET ppid=100 WHERE id='child-effect'"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for range 2 {
 				if _, err := CorrelateSyscallsWithReport(db, "run"); err != nil {
 					t.Fatal(err)
+				}
+				if strings.HasPrefix(mode, "later ") {
+					var count int
+					if err := db.QueryRow("SELECT count(*) FROM graph_edges WHERE edge_type='native_launch_child_effect' AND from_id='shell-call' AND to_id='runtime_event/child-effect'").Scan(&count); err != nil {
+						t.Fatal(err)
+					}
+					want := 0
+					if mode == "later Glob" {
+						want = 1
+					}
+					if count != want {
+						t.Fatalf("child effects after a new dispatch: got %d want %d", count, want)
+					}
+					continue
 				}
 				var n, roots, readers int
 				err := db.QueryRow("SELECT COUNT(*),COUNT(CASE WHEN edge_type='native_launch_effect' AND from_id='shell-call' AND source_event_id='shell' THEN 1 END),COUNT(CASE WHEN from_id='reader' THEN 1 END) FROM graph_edges WHERE run_id='run' AND edge_type IN ('agent_syscall','native_launch_effect') AND to_id='runtime_event/result'").Scan(&n, &roots, &readers)

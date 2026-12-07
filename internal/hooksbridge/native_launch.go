@@ -175,7 +175,7 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 			if childOwner == "" {
 				childOwner = corroboration.assignedCall
 			}
-			if owner != "" && owner != childOwner {
+			if childOwner != p.call || owner != "" && owner != childOwner {
 				continue
 			}
 			owner = childOwner
@@ -225,33 +225,28 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 				continue
 			}
 		}
-		conflict := false
-		for _, other := range calls {
-			comparisons++
-			if comparisons > maxCorrelationComparisons {
-				report.Issues = append(report.Issues, "native_launch_comparison_limit")
-				return nil, nil
+		// Claude's shell proof already checked competing calls in this transaction.
+		if name == "codex" {
+			conflict := false
+			for _, other := range calls {
+				comparisons++
+				if comparisons > maxCorrelationComparisons {
+					report.Issues = append(report.Issues, "native_launch_comparison_limit")
+					return nil, nil
+				}
+				if other.id != owner && !other.start.After(corroboration.at) && !other.end.Before(root.at) {
+					conflict = true
+					break
+				}
 			}
-			// The v3/v4 proof checked every overlap against the same immutable
-			// call list, shell, child and original transcript in this transaction.
-			if other.id != owner && !other.start.After(corroboration.at) && !other.end.Before(root.at) &&
-				!(name == "claude" && (claude[root.id].prefix == correlation.ClaudeParallelEdgePrefix || claude[root.id].prefix == correlation.ClaudeSearchEdgePrefix)) {
-				conflict = true
-				break
+			if conflict {
+				continue
 			}
-		}
-		if conflict {
-			continue
 		}
 		roots[owner] = append(roots[owner], physicalLaunch{c, root, client, corroboration, d})
 	}
 	var out []launchEdge
 	var launchCount, effectCount int
-	starts := make([]time.Time, 0, len(calls))
-	for _, c := range calls {
-		starts = append(starts, c.start)
-	}
-	sort.Slice(starts, func(i, j int) bool { return starts[i].Before(starts[j]) })
 	for call, list := range roots {
 		if len(list) != 1 {
 			continue
@@ -319,7 +314,7 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 			!blocked[generationKey(child.scope)] && child.nativeBirth > a.root.nativeTick && child.image.matchesClaudeChild(launchWords(a.decl.command)) {
 			// The very exec that corroborated this declaration is a child of
 			// the shell, not an arbitrary descendant sharing its time window.
-			out = appendChildEffects(out, a, bounds, byGen[generationKey(child.scope)], graphOwner, starts)
+			out = appendChildEffects(out, a, bounds, byGen[generationKey(child.scope)], graphOwner, claude[a.root.id].childUntil)
 		}
 		out = append(out, launchEdge{correlation.LaunchParent, "runtime_event/" + a.root.id, "runtime_event/" + a.client.id, a.corroboration.id},
 			launchEdge{correlation.LaunchDeclaration, call, a.decl.ref, a.root.id},
@@ -332,7 +327,7 @@ func physicalLaunchEdges(tx *sql.Tx, run string, calls []correlationCall, events
 	return out, nil
 }
 
-func appendChildEffects(out []launchEdge, a physicalLaunch, bounds map[processScope][]*correlationEvent, events []*correlationEvent, owners map[string]string, starts []time.Time) []launchEdge {
+func appendChildEffects(out []launchEdge, a physicalLaunch, bounds map[processScope][]*correlationEvent, events []*correlationEvent, owners map[string]string, until time.Time) []launchEdge {
 	child := a.corroboration
 	cb := bounds[child.scope]
 	if len(cb) == 0 || cb[0].id != child.id {
@@ -355,11 +350,10 @@ func appendChildEffects(out []launchEdge, a physicalLaunch, bounds map[processSc
 			break
 		}
 	}
-	next := sort.Search(len(starts), func(i int) bool { return starts[i].After(child.at) })
 	for _, e := range events {
 		if !physicalEffect(e) || e.scope != child.scope || e.ppid != a.root.scope.pid || e.parentInstance != a.root.scope.instance ||
 			e.nativeTick < child.nativeTick || e.nativeTick == child.nativeTick && e.id != child.id || stop != 0 && e.nativeTick >= stop ||
-			e.at.Before(child.at) || e.at.After(a.call.end) || next < len(starts) && !e.at.Before(starts[next]) {
+			e.at.Before(child.at) || e.at.After(a.call.end) || !until.IsZero() && !e.at.Before(until) {
 			continue
 		}
 		if e.id != child.id && (e.typ == "syscall_result" && e.syscallStart == 0 ||
