@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/byteyellow/agentprovenance/internal/browserlink"
@@ -106,9 +108,11 @@ func addBrowserLens(db *sql.DB, runID string, scope *GraphSessionScope, nodes ma
 		}
 		if n.Data == nil {
 			n.Data = map[string]any{}
+		} else {
+			n.Data = maps.Clone(n.Data)
 		}
 		issues, _ := n.Data["browser_link_issues"].([]browserlink.Issue)
-		n.Data["browser_link_issues"] = append(issues, issue)
+		n.Data["browser_link_issues"] = append(slices.Clip(issues), issue)
 		nodes[n.ID] = n
 	}
 	for _, relation := range projection.Relations {

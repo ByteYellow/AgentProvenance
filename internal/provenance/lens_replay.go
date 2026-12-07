@@ -39,16 +39,42 @@ func BuildSessionReplayLenses(db *sql.DB, run string, scope *GraphSessionScope) 
 // BuildSessionReplayLensesWithBrowserCustody uses the same externally authorized
 // mappings and rules as the online query; replay JSON cannot authorize itself.
 func BuildSessionReplayLensesWithBrowserCustody(db *sql.DB, run string, scope *GraphSessionScope, custody []browserlink.RuntimeCustody) (ReplayLenses, error) {
-	nodes, events, err := graphLensNodes(db, run)
+	base, err := NewFrozenReplayGraph(db, run, custody)
 	if err != nil {
 		return ReplayLenses{}, err
+	}
+	return base.Build(scope)
+}
+
+// FrozenReplayGraph belongs to one immutable export and its authorization.
+// Apply session boundaries before deriving any relationships or summaries.
+type FrozenReplayGraph struct {
+	db      *sql.DB
+	run     string
+	custody []browserlink.RuntimeCustody
+	nodes   map[string]GraphLensNode
+	events  map[string]lensEvent
+	edges   []GraphLensEdge
+}
+
+func NewFrozenReplayGraph(db *sql.DB, run string, custody []browserlink.RuntimeCustody) (*FrozenReplayGraph, error) {
+	nodes, events, err := graphLensNodes(db, run)
+	if err != nil {
+		return nil, err
 	}
 	edges, err := graphLensEdges(db, run)
 	if err != nil {
-		return ReplayLenses{}, err
+		return nil, err
 	}
-	nodes, events, edges = sessionLensData(scope, nodes, events, edges)
-	edges, err = addBrowserLens(db, run, scope, nodes, events, edges, custody)
+	return &FrozenReplayGraph{db: db, run: run, custody: custody, nodes: nodes, events: events, edges: edges[:len(edges):len(edges)]}, nil
+}
+
+func (base *FrozenReplayGraph) Build(scope *GraphSessionScope) (ReplayLenses, error) {
+	nodes, events, edges := sessionLensData(scope, base.nodes, base.events, base.edges)
+	if scope == nil {
+		nodes = maps.Clone(nodes)
+	}
+	edges, err := addBrowserLens(base.db, base.run, scope, nodes, events, edges, base.custody)
 	if err != nil {
 		return ReplayLenses{}, err
 	}
@@ -57,11 +83,20 @@ func BuildSessionReplayLensesWithBrowserCustody(db *sql.DB, run string, scope *G
 		result.Present = append(result.Present, id)
 	}
 	sort.Strings(result.Present)
+	// Three lenses consume the same flow derivation. Raw and expanded use
+	// individual observations; only summary aggregates them.
+	summary, individual := withFlowEdges(edges, events, "summary"), withFlowEdges(edges, events, "raw")
 	for _, lens := range availableGraphLenses {
 		for _, detail := range []string{"summary", "expanded", "raw"} {
 			working := maps.Clone(nodes)
-			all := append(append([]GraphLensEdge{}, edges...), deriveGraphLensEdges(lens, events, detail)...)
-			focus := filterGraphLensEdges(lens, "", detail, working, events, all)
+			set := lensEdgeSet{all: edges}
+			if usesFlowEdges(lens) {
+				set = individual
+				if detail == "summary" {
+					set = summary
+				}
+			}
+			focus := filterGraphLensEdges(lens, "", detail, working, events, set.all)
 			priorities := make([]int, len(focus))
 			extra := map[string]GraphLensNode{}
 			var added []string
@@ -75,8 +110,8 @@ func BuildSessionReplayLensesWithBrowserCustody(db *sql.DB, run string, scope *G
 					result.Nodes[e.ToID] = extra[e.ToID]
 				}
 			}
-			opts := GraphLensOptions{RunID: run, Lens: lens, Detail: detail, Limit: 500, Overlays: []string{"risk", "trust"}, SessionScope: scope}
-			manifest := buildGraphLensFromData(opts, working, events, edges)
+			opts := GraphLensOptions{RunID: base.run, Lens: lens, Detail: detail, Limit: 500, Overlays: []string{"risk", "trust"}, SessionScope: scope}
+			manifest := renderGraphLens(opts, working, events, set, focus, priorities)
 			for _, n := range manifest.Nodes {
 				result.Nodes[n.ID] = n
 			}
@@ -87,7 +122,7 @@ func BuildSessionReplayLensesWithBrowserCustody(db *sql.DB, run string, scope *G
 					}
 				}
 			}
-			result.Views[lens+"/"+detail] = ReplayLensView{Manifest: manifest, FocusEdges: focus, Priorities: priorities, ExtraNodes: extra, AddedNodes: added, TotalNodes: len(nodes), TotalEdges: len(all)}
+			result.Views[lens+"/"+detail] = ReplayLensView{Manifest: manifest, FocusEdges: focus, Priorities: priorities, ExtraNodes: extra, AddedNodes: added, TotalNodes: len(nodes), TotalEdges: len(set.all)}
 		}
 	}
 	for id := range result.Nodes {

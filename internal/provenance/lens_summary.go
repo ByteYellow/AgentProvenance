@@ -7,10 +7,11 @@ import (
 	"strings"
 )
 
-func summaryLensEdges(runID, lens, focus, detail string, nodes map[string]GraphLensNode, events map[string]lensEvent, edges []GraphLensEdge) ([]GraphLensEdge, bool) {
+func summaryLensEdges(runID, lens, focus, detail string, nodes map[string]GraphLensNode, events map[string]lensEvent, set lensEdgeSet) ([]GraphLensEdge, bool) {
 	if detail != "summary" || strings.TrimSpace(focus) != "" {
 		return nil, false
 	}
+	edges := set.all
 	switch lens {
 	case "default":
 		return buildRunOverviewEdges(runID, nodes, events, edges), true
@@ -23,7 +24,7 @@ func summaryLensEdges(runID, lens, focus, detail string, nodes map[string]GraphL
 	case "network-egress":
 		return buildNetworkGroupEdges(runID, nodes, events), true
 	case "data-flow-taint":
-		return buildDataFlowSummaryEdges(events, edges), true
+		return buildDataFlowSummaryEdges(set.flows, edges), true
 	case "agent-intent":
 		return buildIntentDAGEdges(runID, nodes, events, edges), true
 	case "substrate":

@@ -210,7 +210,11 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 	if err != nil {
 		return result, err
 	}
-	lenses, err := provenance.BuildSessionReplayLensesWithBrowserCustody(s.DB, run, nil, custody)
+	graph, err := provenance.NewFrozenReplayGraph(s.DB, run, custody)
+	if err != nil {
+		return result, err
+	}
+	lenses, err := graph.Build(nil)
 	if err != nil {
 		return result, err
 	}
@@ -236,7 +240,7 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 		if err != nil {
 			return result, err
 		}
-		views, err := provenance.BuildSessionReplayLensesWithBrowserCustody(s.DB, run, scope, custody)
+		views, err := graph.Build(scope)
 		if err != nil {
 			return result, err
 		}

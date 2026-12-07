@@ -390,24 +390,6 @@ func egressGroupNode(edge GraphLensEdge) GraphLensNode {
 	}
 }
 
-// prioritizeLensEdges stably reorders edges so that edges touching semantically
-// important nodes come first and the runtime_event/runtime_process BULK comes
-// last. When splitAndLimitLensEdges truncates to the budget, the important
-// connections survive, so annotation nodes (policy/response/risk/file/artifact/
-// tool_call/...) stay wired to their lineage instead of floating.
-func prioritizeLensEdges(edges []GraphLensEdge, nodes map[string]GraphLensNode) {
-	// The graph's edge population is dominated by the STRUCTURAL SKELETON
-	// (runtime_process_event / runtime_tool_call_process / runtime_tool_call_event
-	// / runtime_attempt_event ... -- hundreds of them, connecting one tool_call /
-	// process to every event). The RARE, semantically critical edges are the
-	// lineage of the annotation nodes: file/artifact production, policy, risk,
-	// response, taint. Those must survive the edge-budget cut so the product and
-	// the security verdicts stay on the graph. Note we key on the RARE kinds and
-	// annotation edge_types only -- NOT "tool_call"/"process" substrings, which
-	// would (wrongly) promote the whole skeleton.
-	sort.SliceStable(edges, func(i, j int) bool { return lensEdgePriority(edges[i], nodes) < lensEdgePriority(edges[j], nodes) })
-}
-
 func lensEdgePriority(e GraphLensEdge, nodes map[string]GraphLensNode) int {
 	rare := map[string]bool{"file": true, "artifact": true, "policy_decision": true, "response_action": true, "risk_signal": true}
 
@@ -428,19 +410,25 @@ func lensEdgePriority(e GraphLensEdge, nodes map[string]GraphLensNode) int {
 	return 1
 }
 
-func splitAndLimitLensEdges(edges []GraphLensEdge, limit int) ([]GraphLensEdge, []GraphLensEdge, bool) {
-	truncated := false
-	if limit > 0 && len(edges) > limit {
-		edges = edges[:limit]
-		truncated = true
-	}
+// A stable pass for each of the two ranks gives the same prefix as a stable
+// sort, without reordering the focus list or sorting edges outside the limit.
+func splitAndLimitLensEdges(edges []GraphLensEdge, priorities []int, limit int) ([]GraphLensEdge, []GraphLensEdge, bool) {
+	truncated := limit > 0 && len(edges) > limit
 	canonical := []GraphLensEdge{}
 	derived := []GraphLensEdge{}
-	for _, edge := range edges {
-		if edge.Derived {
-			derived = append(derived, edge)
-		} else {
-			canonical = append(canonical, edge)
+	for rank := 0; rank <= 1; rank++ {
+		for i, priority := range priorities {
+			if priority != rank {
+				continue
+			}
+			if edges[i].Derived {
+				derived = append(derived, edges[i])
+			} else {
+				canonical = append(canonical, edges[i])
+			}
+			if truncated && len(canonical)+len(derived) == limit {
+				return canonical, derived, true
+			}
 		}
 	}
 	return canonical, derived, truncated
