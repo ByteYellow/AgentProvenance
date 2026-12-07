@@ -51,7 +51,7 @@ func (i *nativeImage) claude() bool {
 // interpret substitutions, redirections, globbing, joined quotes or operators.
 var launchWord = regexp.MustCompile("^(?:[a-zA-Z0-9_/@%+:,.=~-]+|'[^'\\x00\\r\\n]*'|\"[^\"$\\x60\\\\\\x00\\r\\n]*\")")
 
-func launchWords(cmd string) []string {
+func literalWords(cmd string) []string {
 	var words []string
 	for s := strings.Trim(cmd, " \t"); len(s) > 0; {
 		q := launchWord.FindString(s)
@@ -74,6 +74,14 @@ func launchWords(cmd string) []string {
 	if len(words) == 0 || words[0] == "" || strings.Contains(words[0], "=") || strings.HasPrefix(words[0], "-") {
 		return nil
 	}
+	return words
+}
+
+func launchWords(cmd string) []string {
+	words := literalWords(cmd)
+	if len(words) == 0 {
+		return nil
+	}
 	switch path.Base(words[0]) {
 	case "sh", "dash", "bash", "zsh":
 		return nil
@@ -91,10 +99,25 @@ func (i *nativeImage) matches(words []string) bool {
 	return path.Base(i.path) == words[0] && path.Base(i.argv[0]) == words[0]
 }
 
-// The legacy matcher also considers truncated command prefixes. A full
-// installed-vector witness must veto a conflicting prefix on that path.
-func (e correlationEvent) confirmCommand(cmd string) bool {
+func (e correlationEvent) matchesCommand(cmd string, literals map[string][]string) bool {
 	i := e.image
+	if i != nil && i.complete {
+		// Only argv[2] is the shell script. Later slots supply $0, $1, ...
+		if e.oneShot && len(i.argv) == 3 && i.argv[2] == cmd {
+			return true
+		}
+		words, parsed := literals[cmd]
+		if !parsed {
+			words = literalWords(cmd)
+			literals[cmd] = words
+		}
+		// Direct attribution lacks the parent evidence that permits basename aliases.
+		return i.matches(words) && i.argv[0] == words[0] && e.command == strings.Join(i.argv, " ")
+	}
+	// Keep legacy text and prefix matching, subject to any installed commitment.
+	if !commandMatches(e.command, cmd, e.truncated) {
+		return false
+	}
 	if i == nil || i.commitment == "" {
 		return true
 	}

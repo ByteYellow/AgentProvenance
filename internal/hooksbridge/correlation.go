@@ -333,11 +333,13 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		layers := []map[string]any{mapAt(inner, "raw"), inner, mapAt(payload, "raw"), payload}
 		var validOrigin bool
 		var commitment string
-		var unavailable bool
+		var unavailable, installed bool
 		e.scope.origin, validOrigin = correlation.CaptureOrigin(layers, e.scope.pid)
 		invalidInstance := !validOrigin
 		for _, layer := range layers {
-			if layer["argv_entry_incomplete"] == true && layer["exec_arguments_source"] != "installed_vector" {
+			if layer["exec_arguments_source"] == "installed_vector" {
+				installed = true
+			} else if layer["argv_entry_incomplete"] == true {
 				unavailable = true
 			}
 			if digest, exists := layer["argv_commitment"]; exists && e.typ == "execve" && e.scope.source == "agentprov_ebpf" {
@@ -375,7 +377,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		}
 		if !invalidInstance && e.scope.source == "agentprov_ebpf" {
 			readNativeGeneration(&e, layers)
-			if unavailable && e.typ == "execve" {
+			if e.typ == "execve" && (unavailable || installed && e.image == nil) {
 				e.command, e.oneShot, e.image = "", false, nil
 			}
 			invalidInstance = commitment != "" && (e.image == nil || e.image.commitment != commitment)
@@ -411,6 +413,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 
 func associateProcesses(calls []correlationCall, events []correlationEvent, r *CorrelationReport) ([]correlationLink, error) {
 	active := map[processScope]processOwner{}
+	literals := make(map[string][]string)
 	type identity struct {
 		source, origin, instance string
 		pid                      int64
@@ -460,8 +463,7 @@ func associateProcesses(calls []correlationCall, events []correlationEvent, r *C
 					return nil, fmt.Errorf("runtime correlation comparison limit exceeded")
 				}
 				c := &calls[i]
-				if e.at.Before(c.start) || e.at.After(c.end) || !commandMatches(e.command, c.command, e.truncated) ||
-					!e.confirmCommand(c.command) {
+				if e.at.Before(c.start) || e.at.After(c.end) || !e.matchesCommand(c.command, literals) {
 					continue
 				}
 				if candidate != nil {
