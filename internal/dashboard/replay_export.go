@@ -150,6 +150,10 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 	if err != nil {
 		return result, err
 	}
+	s.replayVersions, err = indexArtifactVersions(ctx, s.DB, run)
+	if err != nil {
+		return result, err
+	}
 	h := s.Handler()
 	get := func(route string, query url.Values) (json.RawMessage, error) {
 		if err := ctx.Err(); err != nil {

@@ -99,6 +99,7 @@ type Server struct {
 	ReplayDelivery   ReplayDelivery           `json:"-"`
 	BrowserCustody   *browsercustody.Verified `json:"-"` // Local operator capability; never decoded from HTTP input.
 	replayProjection *replayProjection
+	replayVersions   *frozenArtifactVersions
 
 	// ListenAddr optionally records the dashboard's actual listen address
 	// ("host:port"). When set, request Host headers must name its host part;

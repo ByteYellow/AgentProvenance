@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -85,6 +87,39 @@ func TestArtifactNeverReadsCurrentFiles(t *testing.T) {
 	got = artifactPage(t, db, "run", path, 0, "")
 	if got.ContentState != "unavailable" || got.Content != "" {
 		t.Fatalf("missing blob read live file: %+v", got)
+	}
+}
+
+func TestFrozenArtifactVersionsMatchLookup(t *testing.T) {
+	_, db, objects := artifactStore(t)
+	for i := 0; i < artifactVersionLimit+2; i++ {
+		putArtifact(t, objects, "first", "evt", map[string]any{"n": i})
+	}
+	obj := putArtifact(t, objects, "first", "file", map[string]any{"version": "first"})
+	putArtifact(t, objects, "other", "evt", map[string]any{"version": "other"})
+	live := Server{DB: db}
+	frozen := live
+	var err error
+	frozen.replayVersions, err = indexArtifactVersions(context.Background(), db, "first")
+	if err != nil || frozen.replayVersions == nil {
+		t.Fatal("index", err)
+	}
+	for _, run := range []string{"first", "other"} {
+		for _, id := range []string{"evt", "runtime_event/evt", "missing", "file", obj.Hash, "sha256:missing"} {
+			want, wm, err := live.artifactVersions(run, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, gm, err := frozen.artifactVersions(run, id)
+			if err != nil || gm != wm || !reflect.DeepEqual(got, want) {
+				t.Fatalf("lookup changed for %s/%s: %v", run, id, err)
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := indexArtifactVersions(ctx, db, "first"); err == nil {
+		t.Fatal("cancel ignored")
 	}
 }
 
