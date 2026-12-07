@@ -127,3 +127,29 @@ func TestCompactRowsCannotExpandScope(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceBatchCoverageSeparatesWireAndLogicalCounts(t *testing.T) {
+	raw := map[string]any{"source": "agentprov_ebpf", "event_type": workspaceCoverageEvent,
+		"schema_version": sensor.WorkspaceBatchCoverageSchema, "capture_profile": "balanced",
+		"workspace_capture_run_id": "run-scope", "workspace_root_inode": "7", "workspace_mount_id": float64(42), "cgroup_id": "17"}
+	for _, keys := range [][]string{workspaceCoverageCounters, workspaceLaneCounters, workspaceRateCounters} {
+		for _, k := range keys {
+			raw[k] = float64(0)
+		}
+	}
+	raw["records_emitted"], raw["submitted"] = float64(17), float64(17)
+	raw["open_wire_records"], raw["open_batches"] = float64(2), float64(1)
+	opts := JSONLIngestOptions{Format: "native", WorkspaceReadRunID: "run-scope"}
+	e, ok, err := mapJSONLEvent(opts, raw, 1)
+	if err != nil || !ok || !strings.Contains(e.Payload, `"open_wire_records":2`) {
+		t.Fatalf("lost receipt: %+v %v", e, err)
+	}
+	for _, k := range []string{"open_wire_records", "open_batches", "submitted", "records_emitted"} {
+		v := raw[k]
+		raw[k] = float64(0)
+		if _, _, err = mapJSONLEvent(opts, raw, 1); err == nil {
+			t.Fatalf("accepted impossible %s", k)
+		}
+		raw[k] = v
+	}
+}

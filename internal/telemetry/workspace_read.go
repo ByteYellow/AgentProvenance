@@ -23,6 +23,7 @@ var workspaceCoverageKeys = []string{"schema_version", "workspace_capture_run_id
 	"cgroup_id", "host_id", "boot_id"}
 var workspaceSpreadKeys = []string{"budget_spread_ms", "spread_budget_excluded"}
 var workspaceRateCounters = []string{"directory_budget_excluded", "lookup_budget_excluded", "repeat_budget_excluded"}
+var workspaceBatchCounters = []string{"open_wire_records", "open_batches"}
 var workspaceLaneCounters = []string{"protected_failures", "ordinary_failures", "protected_queue_peak", "ordinary_queue_peak", "codec_errors",
 	"out_of_order_records", "uncompressed_bytes", "aggregate_suppressed", "aggregate_groups"}
 
@@ -155,7 +156,8 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		return err
 	}
 	schema, _ := body["schema_version"].(string)
-	balanced := schema == sensor.WorkspaceBalancedCoverageSchema
+	batched := schema == sensor.WorkspaceBatchCoverageSchema
+	balanced := batched || schema == sensor.WorkspaceBalancedCoverageSchema
 	split := schema == sensor.WorkspaceLaneCoverageSchema || balanced
 	_, hasMissing := body["missing_lookup_max_bytes"]
 	missing := schema == sensor.WorkspaceMissingCoverageSchema || split && hasMissing
@@ -173,6 +175,9 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		if balanced {
 			counters = slices.Concat(counters, workspaceRateCounters)
 		}
+		if batched {
+			counters = slices.Concat(counters, workspaceBatchCounters)
+		}
 		for _, k := range counters {
 			v, ok := numberField(body, k)
 			if !ok || v < 0 || v > 1<<53-1 || math.Trunc(v) != v {
@@ -186,7 +191,7 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		}
 	}
 	for k := range body {
-		if split && (k == "capture_profile" || slices.Contains(workspaceLaneCounters, k)) || balanced && slices.Contains(workspaceRateCounters, k) {
+		if split && (k == "capture_profile" || slices.Contains(workspaceLaneCounters, k)) || balanced && slices.Contains(workspaceRateCounters, k) || batched && slices.Contains(workspaceBatchCounters, k) {
 			continue
 		}
 		if !slices.Contains(workspaceCoverageKeys, k) && !slices.Contains(workspaceCoverageCounters, k) && !(spread && slices.Contains(workspaceSpreadKeys, k)) && !(missing && slices.Contains(workspaceMissingCounters, k)) {
@@ -204,6 +209,15 @@ func validateWorkspaceCoverage(body map[string]any) error {
 		v, ok := numberField(body, k)
 		if !ok || v < 0 || v > 1<<53-1 || v != math.Trunc(v) {
 			return fmt.Errorf("workspace read coverage field %q must be a nonnegative integer", k)
+		}
+	}
+	if batched {
+		n, _ := numberField(body, "records_emitted")
+		frames, _ := numberField(body, "open_wire_records")
+		batches, _ := numberField(body, "open_batches")
+		submitted, _ := numberField(body, "submitted")
+		if batches < 1 || batches > frames || n > submitted || n < frames+batches || n > frames+batches*(sensor.WorkspaceBatchLimit-1) {
+			return fmt.Errorf("invalid workspace batch accounting")
 		}
 	}
 	if missing {

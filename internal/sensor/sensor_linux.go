@@ -346,6 +346,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 
 	if ws != nil {
 		defer func() {
+			ws.flushScan(emit)
 			if err := stopProducers(); err != nil {
 				return // the supervisor records the detach error
 			}
@@ -363,6 +364,10 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 				m["schema_version"] = WorkspaceLaneCoverageSchema
 				if ws.config.Profile == WorkspaceBalanced {
 					m["schema_version"] = WorkspaceBalancedCoverageSchema
+					if ws.batches > 0 {
+						m["schema_version"] = WorkspaceBatchCoverageSchema
+						m["open_wire_records"], m["open_batches"] = ws.wireRecords, ws.batches
+					}
 				}
 				m["capture_profile"] = ws.config.Profile
 				m["protected_failures"], m["ordinary_failures"] = total-ordinary, ordinary
@@ -445,10 +450,20 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		opts.OnReady()
 	}
 	var decoded uint64
+	var scanTimer *time.Timer
+	defer func() {
+		if scanTimer != nil {
+			scanTimer.Stop()
+		}
+	}()
 	// Drain independently of JSON/procfs work. The queue is bounded and blocks
 	// when full: overload remains visible through the kernel drop counter.
 	for {
 		e, err := input.next()
+		if err == errBatchDue {
+			ws.flushScan(emit)
+			continue
+		}
 		if err != nil {
 			if errors.Is(err, ringbuf.ErrClosed) || errors.Is(err, ringbuf.ErrFlushed) {
 				encMu.Lock()
@@ -459,6 +474,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			return i18n.Errorf("read sensor ring buffer: %w", err)
 		}
 		if e.Kind == eventCaptureBoundary {
+			if ws != nil {
+				ws.flushScan(emit)
+			}
 			opts.Checkpointer.consume(e.Conn, CaptureBoundary{KernelTimeNS: e.KtimeNs, DecodedRecords: decoded}, prepareBoundary)
 			continue
 		}
@@ -468,8 +486,17 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		procfs.publish(reporter, false)
 		if e.Kind == eventWorkspaceOpen {
 			if ws != nil {
-				if row := ws.data(e, resolver, task); row != nil {
-					emit(row)
+				ws.capture(e, resolver, task, emit)
+				// Arm once from the first pending read, never delay a
+				// checkpoint or reset the deadline on every arrival.
+				if len(ws.scan.rows) > 0 && input.batchDeadline == nil {
+					const wait = 5 * time.Millisecond
+					if scanTimer == nil {
+						scanTimer = time.NewTimer(wait)
+					} else {
+						scanTimer.Reset(wait)
+					}
+					input.batchDeadline = scanTimer.C
 				}
 			}
 			continue

@@ -3308,7 +3308,7 @@
   "resolve the workspace in the mount of this host-visible workload PID in the selected cgroup": "在指定 cgroup 的任务挂载中定位工作区，传入宿主机看到的任务 PID",
   "absolute workspace path as seen by the workload (defaults to the pinned root path)": "任务看到的工作区绝对路径，默认使用采集器选定的目录",
   "omit a resolved workspace-relative file or subtree (repeatable)": "排除工作区中的指定文件或子目录，可重复指定",
-  "workspace data records per capture (0 selects 16384)": "本次采集最多保留的工作区操作数，0 表示 16384",
+  "individual operations per stream (default: 16384 records; balanced can batch successful opens)": "每个通道最多保留的操作数（默认 16384 条记录，均衡档可将成功打开的操作分批保存）",
   "scoped capture: balanced (default, rate limited), legacy, split, compact, or aggregate (lossy)": "工作区采集：balanced（默认，内核限流）、legacy（原有模式）、split（分通道）、compact（无损紧凑编码）或 aggregate（有损聚合）",
   "invalid workspace read profile": "工作区采集模式无效",
   "split capture requires an enrolled workspace": "分通道采集需要登记工作区",

@@ -27,6 +27,9 @@ var workspaceReadObject []byte
 const eventWorkspaceOpen = 19
 
 type workspaceReadCapture struct {
+	batchReads                                                       bool
+	scan                                                             readScan
+	wireRecords, batches                                             uint64
 	pathLookup                                                       ProbeCapability
 	openReserve, lookupReserve                                       readReserve
 	repeats                                                          map[repeatKey]repeatReceipt
@@ -80,10 +83,8 @@ func pathLookupABI(fn *btf.Func) bool {
 	return flags && ptr
 }
 
-func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOptions ebpf.CollectionOptions) (capture *workspaceReadCapture, err error) {
-	if err = w.Validate(); err != nil || !w.enabled() {
-		return nil, err
-	}
+func newWorkspaceReadCapture(w WorkspaceReadOptions) *workspaceReadCapture {
+	batchReads := w.Profile == WorkspaceBalanced && w.MaxEvents == 0 && w.SpreadOver == 0
 	if w.MaxEvents == 0 {
 		w.MaxEvents = 16384
 	}
@@ -93,7 +94,15 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 	if w.DisplayRoot == "" {
 		w.DisplayRoot = w.Root
 	}
-	s := &workspaceReadCapture{config: w}
+	return &workspaceReadCapture{config: w, batchReads: batchReads}
+}
+
+func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOptions ebpf.CollectionOptions) (capture *workspaceReadCapture, err error) {
+	if err = w.Validate(); err != nil || !w.enabled() {
+		return nil, err
+	}
+	s := newWorkspaceReadCapture(w)
+	w = s.config
 	defer func() {
 		if err != nil {
 			for _, l := range s.links {
@@ -136,6 +145,9 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 		s.capability.RootSource = "workload_mount"
 	}
 	s.capability.Profile = w.Profile
+	if s.batchReads {
+		s.capability.BatchMaxRows = WorkspaceBatchLimit
+	}
 	if w.ArgvCommitment {
 		if err = base.ArgvScope.Update(uint32(0), cs.Ino, ebpf.UpdateAny); err != nil {
 			return nil, fmt.Errorf("enroll installed argv scope: %w", err)
@@ -306,28 +318,28 @@ func (s *workspaceReadCapture) repeated(k repeatKey, ns uint64) bool {
 	return true
 }
 
-func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, task procTaskIDs) json.RawMessage {
+func (s *workspaceReadCapture) capture(e sensorbpfSensorEvent, r *cgroupResolver, task procTaskIDs, emit func(any)) {
 	missing := e.SyscallResult == -int64(unix.ENOENT) && s.config.MissingMaxBytes > 0 && e.RawExitStatus == unix.S_IFDIR
 	if strconv.FormatUint(e.CgroupId, 10) != s.capability.CgroupID || e.ScopeId != s.capability.MountID || e.Conn == 0 ||
 		e.SyscallStartNs == 0 || (e.SyscallResult < 0 && !missing) || e.ThreadStartNs == 0 || e.ProcessStartNs == 0 || e.KtimeNs < e.SyscallStartNs {
 		s.malformed++
-		return nil
+		return
 	}
 	rel, ok := workspaceParts(e.Args[:], int(e.Daddr), int(e.Dport))
 	if !ok {
 		s.malformed++
-		return nil
+		return
 	}
 	raw := cstr(e.Path[:])
 	if raw == "" || !workspaceText(raw) {
 		s.malformed++
-		return nil
+		return
 	}
 	if missing {
 		leaf := path.Base(raw)
 		if leaf == "." || leaf == ".." || leaf == "/" || strings.HasSuffix(raw, "/") || len(path.Join(rel, leaf)) > 512 {
 			s.malformed++
-			return nil
+			return
 		}
 		rel = path.Join(rel, leaf)
 	}
@@ -335,22 +347,22 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 	// Only retain the verified scope-relative evidence, never the raw argument or file bodies.
 	if s.config.excluded(rel) || sensitiveReadPath(strings.ToLower(display)) || sensitiveReadPath(strings.ToLower(raw)) {
 		s.privacy++
-		return nil
+		return
 	}
 	var key repeatKey
 	if s.config.Profile == WorkspaceAggregate {
 		key = repeatKey{rel, e.Pid, e.Tid, e.RawExitStatus, e.ProcessStartNs, e.ThreadStartNs, e.Conn, e.OpFlags, e.OpenResolve, e.Dirfd, e.SyscallNr, e.SyscallResult}
 		if s.repeated(key, e.KtimeNs) {
-			return nil
+			return
 		}
 	}
 	if missing && s.missingKept >= uint64(s.config.MaxEvents) {
 		s.missingEventBudget++
-		return nil
+		return
 	}
-	if !missing && s.kept >= uint64(s.config.MaxEvents) {
+	if !missing && s.wireRecords >= uint64(s.config.MaxEvents) {
 		s.eventBudget++
-		return nil
+		return
 	}
 	m := normalize(e, r, task)
 	addSyscallResult(m, e)
@@ -370,7 +382,7 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 			m["workspace_object_type"] = "regular_file"
 		default:
 			s.malformed++
-			return nil
+			return
 		}
 	}
 	// A path descriptor can locate an object, but cannot read its bytes.
@@ -381,7 +393,7 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 	encoded, err := json.Marshal(m)
 	if err != nil {
 		s.malformed++
-		return nil
+		return
 	}
 	original := uint64(len(encoded) + 1)
 	if s.config.Profile == WorkspaceCompact || s.config.Profile == WorkspaceAggregate {
@@ -394,59 +406,128 @@ func (s *workspaceReadCapture) data(e sensorbpfSensorEvent, r *cgroupResolver, t
 	if missing {
 		if s.missingBytes+size > uint64(s.config.MissingMaxBytes) {
 			s.missingByteBudget++
-			return nil
+			return
 		}
 		if s.config.Profile == WorkspaceBalanced {
 			count, bytes := s.lookupReserve.admit(e.Pid, e.ProcessStartNs, false, s.missingKept, s.missingBytes, size,
 				uint64(s.config.MaxEvents), uint64(s.config.MissingMaxBytes))
 			if count {
 				s.missingEventBudget++
-				return nil
+				return
 			}
 			if bytes {
 				s.missingByteBudget++
-				return nil
+				return
 			}
 		}
 		s.missingKept++
 		s.missingBytes += size
 		s.retained(key, e.KtimeNs, original)
-		return encoded
+		s.flushScan(emit)
+		emit(json.RawMessage(encoded))
+		return
+	}
+	owner := scanOwner{readProcess{e.Pid, e.ProcessStartNs}, readProcess{e.Ppid, e.ParentStartNs}, e.RawExitStatus == unix.S_IFDIR}
+	// Keep short tasks and the first protected reads of every lifetime on
+	// the ordinary single-row path. Only coalesce an already busy reader.
+	if s.batchReads && (s.bytes >= uint64(s.config.MaxBytes)/8 || s.wireRecords >= uint64(s.config.MaxEvents)/8) &&
+		s.openReserve.kept[owner.process] == readReserveInitial {
+		b := &s.scan
+		// Interleaving siblings may share a frame only after the reserve
+		// already charges them to the same parent's directory allowance.
+		siblings := owner.directory && b.owner.directory && owner.parent == b.owner.parent &&
+			s.openReserve.families[owner.parent].shared && sensorBootID() != ""
+		if (b.owner != owner && !siblings) || b.size+len(encoded) > workspaceFrameLimit {
+			s.flushScan(emit)
+		}
+		b.owner = owner
+		b.rows = append(b.rows, encoded)
+		b.size += len(encoded) + 1
+		if len(b.rows) == WorkspaceBatchLimit {
+			s.flushScan(emit)
+		}
+		return
+	}
+	s.flushScan(emit)
+	s.emitOpen(owner, key, e.KtimeNs, encoded, original, 1, emit)
+}
+
+type scanOwner struct {
+	process, parent readProcess
+	directory       bool
+}
+
+type readScan struct {
+	owner scanOwner
+	rows  [][]byte
+	size  int
+}
+
+func (s *workspaceReadCapture) flushScan(emit func(any)) {
+	b := &s.scan
+	if len(b.rows) == 0 {
+		return
+	}
+	rows, original := b.rows, b.size
+	b.rows, b.size = b.rows[:0], 0
+	if len(rows) > 1 {
+		frame, err := PackWorkspaceBatch(rows)
+		if err != nil {
+			s.codecErrors++
+		} else if len(frame)+1 < original {
+			s.emitOpen(b.owner, repeatKey{}, 0, frame, uint64(original), uint64(len(rows)), emit)
+			return
+		}
+	}
+	for _, row := range rows {
+		s.emitOpen(b.owner, repeatKey{}, 0, row, uint64(len(row)+1), 1, emit)
+	}
+}
+
+func (s *workspaceReadCapture) emitOpen(owner scanOwner, key repeatKey, ns uint64, encoded []byte, original, n uint64, emit func(any)) {
+	size := uint64(len(encoded) + 1)
+	if s.wireRecords >= uint64(s.config.MaxEvents) {
+		s.eventBudget += n
+		return
 	}
 	if s.bytes+size > uint64(s.config.MaxBytes) {
-		s.byteBudget++
-		return nil
+		s.byteBudget += n
+		return
 	}
 	if ms := uint64(s.capability.BudgetSpreadMS); ms != 0 {
 		if s.spreadStartNS == 0 {
-			s.spreadStartNS = e.KtimeNs
+			s.spreadStartNS = ns
 		}
 		var elapsed uint64
-		if e.KtimeNs > s.spreadStartNS {
-			elapsed = (e.KtimeNs - s.spreadStartNS) / uint64(time.Millisecond)
+		if ns > s.spreadStartNS {
+			elapsed = (ns - s.spreadStartNS) / uint64(time.Millisecond)
 		}
 		if s.kept+1 > workspaceAllowance(uint64(s.config.MaxEvents), elapsed, ms) ||
 			s.bytes+size > workspaceAllowance(uint64(s.config.MaxBytes), elapsed, ms) {
 			s.spreadExcluded++
-			return nil
+			return
 		}
 	}
 	if s.config.Profile == WorkspaceBalanced {
-		count, bytes := s.openReserve.admitFamily(readProcess{e.Pid, e.ProcessStartNs}, readProcess{e.Ppid, e.ParentStartNs}, e.RawExitStatus == unix.S_IFDIR, s.kept, s.bytes, size,
+		count, bytes := s.openReserve.admitFamily(owner.process, owner.parent, owner.directory, s.wireRecords, s.bytes, size,
 			uint64(s.config.MaxEvents), uint64(s.config.MaxBytes))
 		if count {
-			s.eventBudget++
-			return nil
+			s.eventBudget += n
+			return
 		}
 		if bytes {
-			s.byteBudget++
-			return nil
+			s.byteBudget += n
+			return
 		}
 	}
-	s.kept++
+	s.kept += n
+	s.wireRecords++
+	if n > 1 {
+		s.batches++
+	}
 	s.bytes += size
-	s.retained(key, e.KtimeNs, original)
-	return encoded
+	s.retained(key, ns, original)
+	emit(json.RawMessage(encoded))
 }
 
 func (s *workspaceReadCapture) retained(key repeatKey, ns, original uint64) {

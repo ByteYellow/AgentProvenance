@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
@@ -95,6 +96,7 @@ type sensorLane struct {
 }
 
 type sensorInput struct {
+	batchDeadline   <-chan time.Time
 	lanes           [2]sensorLane
 	count, hotBurst int
 	fence           [2]sensorbpfSensorEvent
@@ -167,9 +169,16 @@ func (s *sensorInput) markerReady(i int, e sensorbpfSensorEvent) bool {
 
 func (s *sensorInput) receive() (int, sensorbpfSensorEvent, bool) {
 	a, b := s.lanes[0].events, s.lanes[1].events
-	if b == nil {
+	if b == nil && s.batchDeadline == nil {
 		e, ok := <-a
 		return 0, e, ok
+	}
+	if s.batchDeadline != nil {
+		select {
+		case <-s.batchDeadline:
+			return -1, sensorbpfSensorEvent{}, false
+		default:
+		}
 	}
 	// Favor protected events, but service an available read at least once
 	// per sixteen protected records. Capture time stays independent of order.
@@ -191,12 +200,20 @@ func (s *sensorInput) receive() (int, sensorbpfSensorEvent, bool) {
 		return 0, e, ok
 	case e, ok := <-b:
 		return 1, e, ok
+	case <-s.batchDeadline:
+		return -1, sensorbpfSensorEvent{}, false
 	}
 }
+
+var errBatchDue = errors.New("ordinary read batch due")
 
 func (s *sensorInput) next() (sensorbpfSensorEvent, error) {
 	for {
 		i, e, ok := s.receive()
+		if i < 0 {
+			s.batchDeadline = nil
+			return e, errBatchDue
+		}
 		l := &s.lanes[i]
 		if !ok {
 			err := <-l.result

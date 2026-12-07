@@ -45,3 +45,39 @@ func TestWorkspaceDictionaryIsImmutable(t *testing.T) {
 		t.Fatal("v1 workspace dictionary changed")
 	}
 }
+
+func TestWorkspaceBatchScopeAndCorruption(t *testing.T) {
+	const first = `{"source":"agentprov_ebpf","event_type":"file_open","workspace_capture":"agentprov.workspace_open/v1","workspace_capture_run_id":"r1","workspace_object_type":"directory","workspace_root_inode":"11","workspace_mount_id":7,"cgroup_id":"83","parent_process_instance_id":"boot:20:1","pid":23,"process_start_ns":"999","monotonic_ns":"18446744073709551557","syscall_result":0}`
+	sibling := strings.Replace(first, `"pid":23`, `"pid":24`, 1)
+	pack := func(second string) []byte {
+		t.Helper()
+		b, err := PackWorkspaceBatch([][]byte{[]byte(first), []byte(second)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	wire := pack(sibling)
+	rows, err := ExpandWorkspaceBatch(wire)
+	if err != nil || len(rows) != 2 || string(rows[0]) != first || string(rows[1]) != sibling {
+		t.Fatalf("failed lossless split: %v", err)
+	}
+	single, err := PackWorkspaceRow([]byte(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][]byte{single, []byte(first)} {
+		if rows, err := ExpandWorkspaceBatch(b); err != nil || rows != nil {
+			t.Fatal("single row interpreted as a batch")
+		}
+	}
+	damaged := bytes.Clone(wire)
+	damaged[len(damaged)-6] ^= 1
+	for _, b := range [][]byte{damaged, wire[:len(wire)-2], pack(string(wire)), pack(strings.Replace(first, "r1", "r2", 1)),
+		pack(strings.Replace(first, "boot:20:1", "boot:20:2", 1)), pack(strings.Replace(first, "directory", "regular_file", 1)),
+		pack(strings.Replace(first, "file_open", "execve", 1))} {
+		if rows, err := ExpandWorkspaceBatch(b); err == nil || rows != nil {
+			t.Fatal("exposed invalid batch")
+		}
+	}
+}

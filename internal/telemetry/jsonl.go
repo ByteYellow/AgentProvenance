@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -171,21 +172,18 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 	result := JSONLIngestResult{Format: opts.Format, Path: opts.Path}
 	scanner := bufio.NewScanner(io.TeeReader(input, hasher))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Blank lines keep their position in the expanded stream but do not count as reads.
 	lineNo := 0
-	for scanner.Scan() {
+	ingestRow := func(line []byte) {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
 		result.Read++
 		var raw map[string]any
-		if err := decodeNativeRow([]byte(line), &raw); err != nil {
+		if err := decodeNativeRow(line, &raw); err != nil {
 			result.Failed++
 			msg := fmt.Sprintf("line %d: invalid JSON: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "failed", Error: msg})
-			continue
+			return
 		}
 		detected := detectedJSONLFormat(opts, raw)
 		event, ok, err := mapJSONLEvent(opts, raw, lineNo)
@@ -194,17 +192,17 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			msg := fmt.Sprintf("line %d: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "failed", DetectedFormat: detected, Error: msg})
-			continue
+			return
 		}
 		if !ok {
 			result.Skipped++
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "skipped", DetectedFormat: detected})
-			continue
+			return
 		}
 		if opts.excludeEvent(raw, event) {
 			result.Excluded++
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "excluded", DetectedFormat: detected})
-			continue
+			return
 		}
 		id, err := IngestFiltered(db, event)
 		if err != nil {
@@ -212,7 +210,7 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			msg := fmt.Sprintf("line %d: ingest failed: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, rowResultForEvent(lineNo, "failed", detected, event, "", "", msg))
-			continue
+			return
 		}
 		record, err := eventRecordByID(db, id)
 		if err != nil {
@@ -220,7 +218,7 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			msg := fmt.Sprintf("line %d: readback failed: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, rowResultForEvent(lineNo, "failed", detected, event, id, "", msg))
-			continue
+			return
 		}
 		if opts.DropUncorrelated && isUncorrelatedRecord(record) {
 			// Host noise belonging to no scope: remove it so it neither pollutes
@@ -229,11 +227,31 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			_, _ = db.Exec(`DELETE FROM events WHERE id = ?`, id)
 			result.Dropped++
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "dropped_uncorrelated", DetectedFormat: detected})
-			continue
+			return
 		}
 		result.Ingested++
 		result.EventIDs = append(result.EventIDs, id)
 		appendRowResult(&result, rowResultForRecord(lineNo, "ingested", detected, record, ""))
+	}
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			lineNo++
+			continue
+		}
+		if opts.Format == "native" || opts.Format == "auto" {
+			rows, err := sensor.ExpandWorkspaceBatch(line)
+			if err != nil {
+				return result, fmt.Errorf("line %d: workspace batch: %w", lineNo+1, err)
+			}
+			if rows != nil {
+				for _, row := range rows {
+					ingestRow(row)
+				}
+				continue
+			}
+		}
+		ingestRow(line)
 	}
 	if err := scanner.Err(); err != nil {
 		return result, err
@@ -588,6 +606,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		copyWorkspaceFields(fields, raw, workspaceSpreadKeys)
 		copyWorkspaceFields(fields, raw, workspaceLaneCounters)
 		copyWorkspaceFields(fields, raw, workspaceRateCounters)
+		copyWorkspaceFields(fields, raw, workspaceBatchCounters)
 		copyWorkspaceFields(fields, raw, []string{"capture_profile"})
 		copyWorkspaceFields(fields, raw, workspaceMissingCounters)
 		event.Payload = mustJSON(fields)

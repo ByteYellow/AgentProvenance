@@ -52,8 +52,29 @@ verification check the recorded flags. A path lookup can trigger a path
 alert but cannot establish a content read. The scope identifies a Run, and
 a specific Tool Call still needs its own binding. Built-in sensitive-path handling
 is independent. Exclusions apply to this additional stream. The default limits
-per sensor invocation are 16,384 records and 16 MiB of JSONL data, plus the
+per sensor invocation are 16,384 wire records and 16 MiB of JSONL data, plus the
 accounting record. Split invocations have separate budgets.
+
+Upgrade the receiver before enabling default capture on a busy workspace.
+To keep one operation per line, set `--workspace-read-max-events 16384`
+explicitly. Any positive event limit, a spread interval or another profile
+disables batching.
+
+In `balanced`, once either budget is one eighth full, successful opens after
+the first 32 retained reads of a process can share a record. A batch keeps
+2 to 16 complete events in order, including each operation ID, timestamp,
+flags and result. Only directory scans already sharing the same parent
+allowance can span sibling processes. The sensor flushes on a 5 ms timer,
+at checkpoints and on graceful shutdown. The kernel candidate limit stays
+at 65,600 by default.
+
+The `agentprov.workspace_batch/v1` value is unpadded base64 of a checksummed
+Zstandard frame (up to 64 KiB decoded, newline-separated JSON, no final
+newline). Import hashes the wire bytes and numbers expanded events. When a
+batch is used, the v6 receipt reports individual successful operations in
+`records_emitted`, physical lines in `open_wire_records` and batches in
+`open_batches`. Each operation is stored separately, so the database can grow
+even as the transfer shrinks.
 
 For a long job with a busy startup, add `--workspace-read-spread-over 2m` to leave
 capacity for later opens. A quarter of the record and byte allowances is available

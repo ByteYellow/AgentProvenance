@@ -18,6 +18,7 @@ const WorkspaceMissingSchema = "agentprov.workspace_missing_lookup/v1"
 const WorkspaceMissingCoverageSchema = "agentprov.workspace_open_coverage/v3"
 const WorkspaceLaneCoverageSchema = "agentprov.workspace_open_coverage/v4"
 const WorkspaceBalancedCoverageSchema = "agentprov.workspace_open_coverage/v5"
+const WorkspaceBatchCoverageSchema = "agentprov.workspace_open_coverage/v6"
 
 const (
 	WorkspaceBalanced  = "balanced"
@@ -120,7 +121,7 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 	})
 	flags.StringVar(&w.DisplayRoot, "workspace-read-display-root", "", "absolute workspace path as seen by the workload (defaults to the pinned root path)")
 	flags.Func("workspace-read-exclude", "omit a resolved workspace-relative file or subtree (repeatable)", func(v string) error { w.Exclude = append(w.Exclude, v); return nil })
-	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "workspace data records per capture (0 selects 16384)")
+	flags.IntVar(&w.MaxEvents, "workspace-read-max-events", 0, "individual operations per stream (default: 16384 records; balanced can batch successful opens)")
 	flags.IntVar(&w.MaxBytes, "workspace-read-max-bytes", 0, "workspace JSONL data bytes per capture (0 selects 16 MiB)")
 	flags.Func("workspace-read-missing-max-bytes", "additional JSONL budget for verified final-component ENOENT results (balanced: 4 MiB; 0: off; maximum 16 MiB)", func(v string) error {
 		n, err := strconv.Atoi(v)
@@ -141,6 +142,7 @@ func (w *WorkspaceReadOptions) RegisterFlags(flags interface {
 }
 
 type WorkspaceReadCapability struct {
+	BatchMaxRows         int    `json:"batch_max_rows,omitempty"`
 	ArgvCommitment       bool   `json:"argv_commitment,omitempty"`
 	Profile              string `json:"profile,omitempty"`
 	Mode                 string `json:"mode"`

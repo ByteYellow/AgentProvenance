@@ -309,13 +309,25 @@ func (n *NativeStream) Write(p []byte) (int, error) {
 			n.partial = append(n.partial, b)
 			continue
 		}
-		line := n.partial
+		line := bytes.TrimSpace(n.partial)
 		n.partial = nil
-		if len(bytes.TrimSpace(line)) == 0 {
+		if len(line) == 0 {
 			continue
 		}
-		if err := n.appendLine(line); err != nil {
-			return 0, err
+		rows, err := sensor.ExpandWorkspaceBatch(line)
+		if err != nil {
+			n.counters["read"]++
+			n.counters["invalid"]++
+			n.counters["invalid_json"]++
+			return 0, fmt.Errorf("workspace batch: %w", err)
+		}
+		if rows == nil {
+			rows = [][]byte{line}
+		}
+		for _, row := range rows {
+			if err := n.appendLine(row); err != nil {
+				return 0, err
+			}
 		}
 	}
 	return len(p), nil
