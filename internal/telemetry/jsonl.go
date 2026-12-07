@@ -634,6 +634,13 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 				argv = append(argv, arg)
 			}
 		}
+		if evidence, present := raw["argv_commitment"]; present {
+			digest, _ := evidence.(string)
+			if raw["argv_truncated"] != true || path == "" || command != strings.Join(argv, " ") || stringAt(raw, "process_instance_id") == "" ||
+				!execproof.ValidEntry(digest, path, argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"] != nil) {
+				return event, false, fmt.Errorf("invalid installed argv commitment")
+			}
+		}
 		if len(argv) == 0 {
 			argv = splitCommand(command)
 		}
@@ -674,13 +681,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 			}
 		}
 		if evidence, present := raw["argv_commitment"]; present {
-			digest, _ := evidence.(string)
-			if _, ok := raw["argv"].([]any); !ok || payload["argv_truncated"] != true || !execproof.Valid(digest) ||
-				path == "" || command != strings.Join(argv, " ") || stringAt(raw, "process_instance_id") == "" ||
-				execproof.IsScript(digest) && (!execproof.ScriptEntry(path, argv) || (raw["argv_entry_incomplete"] == true) != execproof.IsPartialScript(digest) || raw["exec_arguments_source"] != nil) {
-				return event, false, fmt.Errorf("invalid installed argv commitment")
-			}
-			payload["argv_commitment"] = digest
+			payload["argv_commitment"] = evidence
 		}
 		event.Payload = mustJSON(payload)
 	case "network_connect", "connect":

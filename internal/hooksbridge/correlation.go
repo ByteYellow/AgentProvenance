@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
-	"github.com/byteyellow/agentprovenance/internal/execproof"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
@@ -392,8 +391,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 			e.readLookupEvidence(layers, runID)
 			// Script proofs check installed operands separately. The abbreviated
 			// entry must never be used as a direct command or shell anchor.
-			partialScript := execproof.IsPartialScript(commitment) && !installed && unavailable
-			if partialScript {
+			if e.image.script() && !installed {
 				e.oneShot = false
 			} else if e.typ == "execve" && (unavailable || installed && e.image == nil) {
 				// A later unreadable slot invalidates the command, not a fully
@@ -518,7 +516,9 @@ func associateProcesses(calls []correlationCall, events []correlationEvent, r *C
 			}
 			var owner processOwner
 			linkAnchor := e.id
-			if candidate != nil {
+			// A matching script operand can veto a competing parent, but
+			// needs the verified client and shell chain to start an owner.
+			if candidate != nil && !e.image.script() {
 				owner = processOwner{call: *candidate, anchor: e.id, start: e.at}
 			} else if inherited {
 				owner = processOwner{call: parent.call, anchor: e.id, start: e.at, depth: parent.depth + 1}

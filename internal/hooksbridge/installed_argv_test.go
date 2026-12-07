@@ -72,7 +72,7 @@ func TestClaudeInstalledArgvCommitment(t *testing.T) {
 }
 
 func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
-	for _, mode := range []string{"exact", "partial", "partial collision", "wrong path", "collision", "generation", "parent", "parallel", "incomplete"} {
+	for _, mode := range []string{"exact", "partial", "partial collision", "wrong path", "collision", "generation", "parent", "parallel", "incomplete", "competing parent", "script client", "script shell"} {
 		t.Run(mode, func(t *testing.T) {
 			db, _ := openTestStore(t)
 			head := strings.Repeat("k", 31)
@@ -85,6 +85,19 @@ func TestClaudeScriptOperandNeedsDirectAncestryAndExactTail(t *testing.T) {
 			}
 			addLaunchImage(t, db, "client", "execve", "/bin/claude", []string{"claude"}, 98, 1, 0, 300, 0, 400, false)
 			addLaunchImage(t, db, "shell", "execve", "/bin/bash", []string{"bash", "-c", "source snapshot; eval ..."}, 100, 98, 3, 500, 300, 510, true)
+			switch mode {
+			case "competing parent":
+				correlationTool(t, db, "competing", "source snapshot; eval ...", 1, 12)
+			case "script client", "script shell":
+				id := strings.TrimPrefix(mode, "script ")
+				tag := "script-operand-v1:"
+				if id == "client" {
+					tag = "script-operand-partial-v1:"
+				}
+				if _, err := db.Exec("UPDATE events SET payload=json_set(payload,'$.payload.raw.argv_truncated',json('true'),'$.payload.raw.argv_entry_incomplete',json(?),'$.payload.raw.argv_commitment',?) WHERE id=?", fmt.Sprint(id == "client"), tag+strings.Repeat("a", 64), id); err != nil {
+					t.Fatal(err)
+				}
+			}
 			parent := uint64(500)
 			if mode == "parent" {
 				parent++

@@ -19,7 +19,7 @@ type physicalLaunch struct {
 }
 
 func nativeClient(e *correlationEvent, name string) bool {
-	return e != nil && e.typ == "execve" && e.image != nil && path.IsAbs(e.image.path) &&
+	return e != nil && e.typ == "execve" && e.image != nil && !e.image.script() && path.IsAbs(e.image.path) &&
 		path.Base(e.image.path) == name && path.Base(e.image.argv[0]) == name
 }
 

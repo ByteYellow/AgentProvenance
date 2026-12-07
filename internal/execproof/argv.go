@@ -21,17 +21,20 @@ func IsPartialScript(s string) bool { return strings.HasPrefix(s, partialPrefix)
 func IsScript(s string) bool        { return strings.HasPrefix(s, scriptPrefix) || IsPartialScript(s) }
 
 func Valid(s string) bool {
-	tag := prefix
-	if IsPartialScript(s) {
-		tag = partialPrefix
-	} else if IsScript(s) {
-		tag = scriptPrefix
-	}
-	if !strings.HasPrefix(s, tag) || len(s) != len(tag)+sha256.Size*2 || strings.ToLower(s) != s {
+	_, digest, _ := strings.Cut(s, ":")
+	if !(strings.HasPrefix(s, prefix) || IsScript(s)) || len(digest) != sha256.Size*2 || strings.ToLower(digest) != digest {
 		return false
 	}
-	_, err := hex.DecodeString(s[len(tag):])
+	_, err := hex.DecodeString(digest)
 	return err == nil
+}
+
+// Check the original entry, before any display-only command reconstruction.
+func ValidEntry(digest, file string, argv []string, incomplete, recovered bool) bool {
+	if !Valid(digest) || len(argv) == 0 {
+		return false
+	}
+	return !IsScript(digest) || (!recovered && incomplete == IsPartialScript(digest) && ScriptEntry(file, argv))
 }
 
 // Commit accepts only the exact projection of the installed NUL-delimited
@@ -45,32 +48,29 @@ func commit(instance string, observed []string, wire []byte, script string, part
 	if instance == "" || strings.ContainsRune(instance, 0) || len(observed) == 0 || len(observed) > 8 || len(wire) == 0 || len(wire) > 256 {
 		return ""
 	}
-	left := wire
+	count := 0
 	limited := false
-	for _, slot := range observed {
+	for left := wire; len(left) > 0; {
 		arg, rest, ok := bytes.Cut(left, []byte{0})
-		if !ok || len(arg) == 0 || !utf8.ValidString(slot) || !utf8.Valid(arg) || string(arg[:min(len(arg), 31)]) != slot {
+		if !ok || len(arg) == 0 || !utf8.Valid(arg) {
 			return ""
 		}
-		limited = limited || len(slot) == 31
-		left = rest
-	}
-	if partial {
-		// Faults expose only a contiguous entry prefix. Check the remaining
-		// installed operands, without publishing them as entry arguments.
-		if len(left) == 0 {
-			return ""
-		}
-		count := len(observed)
-		for len(left) > 0 {
-			arg, rest, ok := bytes.Cut(left, []byte{0})
-			count++
-			if !ok || count >= 8 || len(arg) == 0 || !utf8.Valid(arg) {
+		if count < len(observed) {
+			slot := observed[count]
+			if !utf8.ValidString(slot) || string(arg[:min(len(arg), 31)]) != slot {
 				return ""
 			}
-			left = rest
+			limited = limited || len(slot) == 31
 		}
-	} else if len(left) > 0 || !limited {
+		count++
+		left = rest
+	}
+	// Only a read fault permits extra installed operands beyond the entry prefix.
+	if partial {
+		if count <= len(observed) || count >= 8 {
+			return ""
+		}
+	} else if count != len(observed) || !limited {
 		return ""
 	}
 	h := sha256.New()
@@ -131,7 +131,8 @@ func CommitScript(instance, file string, observed []string, wire []byte, partial
 		return ""
 	}
 	operand, tail, ok := bytes.Cut(left, []byte{0})
-	if !ok || string(operand) != file {
+	// An interpreter option identical to the script path is ambiguous on a fault.
+	if !ok || string(operand) != file || partial && bytes.HasPrefix(tail, []byte(file+"\x00")) {
 		return ""
 	}
 	return commit(instance, observed, append([]byte(observed[0]+"\x00"), tail...), file, partial)

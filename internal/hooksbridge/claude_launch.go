@@ -36,16 +36,16 @@ func readNativeImage(raw map[string]any, argv []any) *nativeImage {
 	if v, has := raw["argv_commitment"]; has {
 		image.commitment, _ = v.(string)
 		image.instance, _ = raw["process_instance_id"].(string)
-		if !marked || !trunc || !execproof.Valid(image.commitment) || raw["command"] != strings.Join(image.argv, " ") ||
-			execproof.IsScript(image.commitment) && (!execproof.ScriptEntry(program, image.argv) || (raw["argv_entry_incomplete"] == true) != execproof.IsPartialScript(image.commitment) || raw["exec_arguments_source"] != nil) {
+		if !trunc || raw["command"] != strings.Join(image.argv, " ") ||
+			!execproof.ValidEntry(image.commitment, program, image.argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"] != nil) {
 			return nil
 		}
 	}
 	return image
 }
 
-func (i *nativeImage) claude() bool {
-	return i != nil && path.IsAbs(i.path) && path.Base(i.path) == "claude" && path.Base(i.argv[0]) == "claude"
+func (i *nativeImage) script() bool {
+	return i != nil && execproof.IsScript(i.commitment)
 }
 
 // Only whole literal shell words are reversible to an argument vector. Do not
@@ -128,12 +128,10 @@ func (e correlationEvent) matchesCommand(cmd string, literals map[string][]strin
 		// Direct attribution lacks the parent evidence that permits basename aliases.
 		return i.matches(words) && i.argv[0] == words[0] && e.command == strings.Join(i.argv, " ")
 	}
-	// Keep legacy text and prefix matching, subject to any installed commitment.
-	if i != nil && execproof.IsScript(i.commitment) {
-		// The installed vector has a different argv[0]. Require a verified
-		// client, direct shell and child before interpreting its operand.
-		return false
+	if i.script() {
+		return i.matchesClaudeChild(launchWords(cmd))
 	}
+	// Keep legacy text and prefix matching, subject to any installed commitment.
 	if !commandMatches(e.command, cmd, e.truncated) {
 		return false
 	}
@@ -223,7 +221,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 		if e.typ == "execve" || e.typ == "process_exit" {
 			boundaries[e.scope] = append(boundaries[e.scope], e)
 		}
-		if e.image.claude() {
+		if nativeClient(e, "claude") {
 			s := captureScope(e.scope)
 			if clients[s] == nil {
 				clients[s] = map[processScope]bool{}
@@ -368,7 +366,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				continue
 			}
 			client := parent(shell)
-			if client == nil || shell.nativeBirth <= client.nativeTick || !client.image.claude() {
+			if !nativeClient(client, "claude") || shell.nativeBirth <= client.nativeTick {
 				continue
 			}
 			busy, overlapProof := false, ""

@@ -50,6 +50,9 @@ func TestScriptOperandBindsOnlyUnchangedArguments(t *testing.T) {
 			MatchesScript(instance, file, seen, []string{"task", "-k", pre + "y"}, digest) {
 			t.Fatal("borrowed proof")
 		}
+		if partial && CommitScript(instance, file, seen, []byte("/bin/tool\x00/bin/task\x00/bin/task\x00x\x00"), true) != "" {
+			t.Fatal("ambiguous interpreter option accepted as original operand")
+		}
 		for _, src := range []string{
 			"/bin/task\x00/bin/task\x00-k\x00" + pre + "x\x00",
 			"relative\x00/bin/task\x00-k\x00" + pre + "x\x00",

@@ -29,7 +29,7 @@ func TestNativeScriptOperandRequiresOriginalEntry(t *testing.T) {
 	if event, ok, err := mapNative(raw); err != nil || !ok || !strings.Contains(event.Payload, digest) {
 		t.Fatalf("lost script entry: %v", err)
 	}
-	for key, value := range map[string]any{"argv_entry_incomplete": true, "exec_arguments_source": "installed_vector", "path": "/usr/bin/other", "argv_commitment": digest + "0"} {
+	for key, value := range map[string]any{"argv": []any{}, "command": "", "argv_entry_incomplete": true, "exec_arguments_source": "installed_vector", "path": "/usr/bin/other", "argv_commitment": digest + "0"} {
 		orig, had := raw[key]
 		raw[key] = value
 		if _, ok, err := mapNative(raw); ok || err == nil {
