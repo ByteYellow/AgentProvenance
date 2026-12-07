@@ -182,6 +182,11 @@ child must already match the Bash call independently with complete literal
 arguments. Conflicting calls, ambiguous children and possible search helpers
 remain unresolved. These are inferred launch links, not new kernel records.
 
+After the child starts, a verified read or search by another agent in the
+same session can leave the existing link intact. It supplies no evidence
+about who started the process. The first competing or unverified dispatch
+cuts off subsequent child effects, as does an exit or image replacement.
+
 ### Queue limits
 
 | Flag | Default | Meaning |

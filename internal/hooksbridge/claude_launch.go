@@ -341,8 +341,7 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 	counts := map[string]int{}
 	anchors := map[processScope][]shellAnchor{}
 	// A display string such as "read x" can itself be a shell command.
-	// Exclude it only with both original, same-source inputs and an already
-	// independently matched literal argv in the observed child process.
+	// Use the retained tool inputs and an independently matched literal argv.
 	declarations := map[string]launchDeclaration{}
 	budget := int64(maxCorrelationBytes)
 	input := func(id string) (launchDeclaration, error) {
@@ -396,8 +395,9 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 				}
 				// A competing dispatch before exec invalidates the launch. A later
 				// one only cuts off subsequent effects of this particular child.
+				later := other.start.After(e.at)
 				limit := e.at
-				if other.start.After(e.at) {
+				if later {
 					limit = other.start
 				}
 				search := other.command == "Grep" || other.command == "Glob"
@@ -414,21 +414,25 @@ func claudeLaunchLinks(tx *sql.Tx, run string, calls []correlationCall, events [
 						report.Issues = append(report.Issues, "claude_launch_input_limit")
 						return nil, nil, nil
 					}
-					if b.tool == "Bash" && b.harness == "claude" && o.harness == "claude" && b.session == o.session && b.source == o.source &&
+					// A later search in the same session cannot launch an existing
+					// child. It contributes no evidence to the original launch.
+					if b.tool == "Bash" && b.harness == "claude" && o.harness == "claude" && b.session == o.session && (later || b.source == o.source) &&
 						b.command == c.command && o.command == other.command && !b.at.After(shell.at) && !o.at.After(limit) {
 						if search && o.tool == other.command && !possibleSearchHelper(sp.words) {
-							overlapProof = correlation.ClaudeSearchEdgePrefix
+							if !later {
+								overlapProof = correlation.ClaudeSearchEdgePrefix
+							}
 							continue
 						}
 						if o.tool == "Read" {
-							if overlapProof == "" {
+							if !later && overlapProof == "" {
 								overlapProof = correlation.ClaudeParallelEdgePrefix
 							}
 							continue
 						}
 					}
 				}
-				if other.start.After(e.at) {
+				if later {
 					childUntil = other.start
 				} else {
 					busy = true

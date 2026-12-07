@@ -30,7 +30,7 @@ func TestSearchCompetition(t *testing.T) {
 func TestClaudeBashAndParallelRead(t *testing.T) {
 	for _, mode := range []string{"confirmed", "mismatched path", "unverified", "foreign session", "unknown tool", "another Bash", "command in read", "late", "no child", "partial child",
 		"confirmed Grep", "confirmed Glob", "mixed search", "search wrong source", "search late", "search wrong name", "search partial child", "search with command", "search malformed option", "search lacks pattern", "search plus Bash", "search nested provider", "search duplicate child",
-		"later Glob", "later unverified", "later foreign", "later Glob then Bash", "later Bash then Glob"} {
+		"other agent before exec", "later other agent", "later Glob", "later unverified", "later foreign", "later Glob then Bash", "later Bash then Glob"} {
 		t.Run(mode, func(t *testing.T) {
 			db, paths := openTestStore(t)
 			db.SetMaxOpenConns(1)
@@ -47,6 +47,9 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 				t.Helper()
 				row := map[string]any{"type": "assistant", "uuid": "msg-" + id, "sessionId": session, "timestamp": correlationTime(start),
 					"message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}}
+				if mode == "later other agent" && id != "next" || mode == "other agent before exec" && id == "shell-call" {
+					row["agentId"] = "subagent"
+				}
 				raw, err := json.Marshal(row)
 				if err != nil {
 					t.Fatal(err)
@@ -151,7 +154,7 @@ func TestClaudeBashAndParallelRead(t *testing.T) {
 						t.Fatal(err)
 					}
 					want := 0
-					if mode == "later Glob" {
+					if mode == "later Glob" || mode == "later other agent" {
 						want = 1
 					}
 					if count != want {
