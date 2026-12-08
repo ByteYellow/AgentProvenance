@@ -87,13 +87,14 @@ func diagnoseAttribution(cmd *cobra.Command, root, run string, jsonOut bool) err
 	defer db.Close()
 	// Count independently reported audit gaps separately from event grades.
 	report := struct {
-		Run     string         `json:"run_id"`
-		Rule    string         `json:"rule_version"`
-		Events  int            `json:"events_scanned"`
-		Grades  map[string]int `json:"event_grades"`
-		Reasons map[string]int `json:"event_reasons"`
-		Audit   map[string]int `json:"audit_reasons"`
-	}{run, correlation.AttributionRule, 0, map[string]int{}, map[string]int{}, map[string]int{}}
+		Run        string         `json:"run_id"`
+		Rule       string         `json:"rule_version"`
+		Events     int            `json:"events_scanned"`
+		Grades     map[string]int `json:"event_grades"`
+		Mechanisms map[string]int `json:"event_mechanisms,omitempty"`
+		Reasons    map[string]int `json:"event_reasons"`
+		Audit      map[string]int `json:"audit_reasons"`
+	}{run, correlation.AttributionRule, 0, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}}
 	opts := telemetry.ListOptions{Filter: telemetry.Filter{RunID: run}, Limit: 1000}
 	for {
 		if err := cmd.Context().Err(); err != nil {
@@ -110,6 +111,9 @@ func diagnoseAttribution(cmd *cobra.Command, root, run string, jsonOut bool) err
 		for _, e := range page.Events {
 			if a := e.Attribution; a != nil {
 				report.Grades[string(a.Grade)]++
+				if a.Mechanism != "" {
+					report.Mechanisms[a.Mechanism]++
+				}
 				for _, r := range a.Reasons {
 					report.Reasons[string(r)]++
 				}

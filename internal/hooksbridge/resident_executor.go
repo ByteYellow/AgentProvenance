@@ -21,6 +21,30 @@ type residentBinding struct {
 	source     string
 }
 
+// RegisterResidentExecutorBinding idempotently records a session-scoped
+// resident executor binding (jupyter_kernel, browser_context, or
+// resident_executor) so CorrelateSyscallsTx can resolve requests on that worker.
+func RegisterResidentExecutorBinding(tx *sql.Tx, runID, sessionID, processID, bindingSource, startedAt string) (string, error) {
+	runID = strings.TrimSpace(runID)
+	sessionID = strings.TrimSpace(sessionID)
+	processID = strings.TrimSpace(processID)
+	if runID == "" || sessionID == "" || processID == "" {
+		return "", nil
+	}
+	switch bindingSource {
+	case "resident_executor", "jupyter_kernel", "browser_context":
+	default:
+		return "", nil
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{runID, sessionID, processID, bindingSource}, "\x00")))
+	id := "bind-resident-" + hex.EncodeToString(sum[:12])
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO execution_context_bindings(id,run_id,session_id,tool_call_id,process_id,binding_source,started_at,created_at)
+		VALUES(?,?,?,'',?,?,?,?)`, id, runID, sessionID, processID, bindingSource, startedAt, startedAt); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 func residentBindingsForRun(tx *sql.Tx, run string) ([]residentBinding, error) {
 	rows, err := tx.Query(
 		"SELECT id, COALESCE(session_id,''), COALESCE(process_id,''), COALESCE(binding_source,''), COALESCE(tool_call_id,'') "+

@@ -18,6 +18,9 @@
     ['verified', L('已核验', 'Verified')], ['bound', L('已绑定', 'Bound')],
     ['inferred', L('推断', 'Inferred')], ['ambiguous', L('有歧义', 'Ambiguous')],
     ['unknown', L('未知', 'Unknown')], ['conflict', L('证据冲突', 'Conflicting evidence')],
+    ['subprocess', L('独立子进程', 'Subprocess')],
+    ['in_process', L('进程内执行', 'In-process')],
+    ['resident_executor', L('常驻执行器', 'Resident executor')],
     ['missing_execution_identity', L('缺少执行身份', 'Missing execution identity')],
     ['shared_worker', L('多个调用共用执行器', 'Shared worker')],
     ['missing_dispatch_receipt', L('派单证据不完整', 'Missing dispatch support')],
@@ -30,6 +33,7 @@
   function attributionLine(a, coverage = false) {
     if (!a?.grade) return '';
     const labels = coverage ? [] : [a.grade];
+    if (!coverage && a.mechanism) labels.push(a.mechanism);
     if (Array.isArray(a.reasons)) labels.push(...a.reasons);
     const title = coverage ? L('采集情况', 'Capture') : L('执行归因', 'Execution attribution');
     return labels.length ? `<p class="wb-ins-sub" title="${esc(a.rule_version)}">${title} · ${labels.map(k => esc(evidenceTerms.get(k) || k)).join(' · ')}</p>` : '';

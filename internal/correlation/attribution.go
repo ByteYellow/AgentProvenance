@@ -54,9 +54,10 @@ type Hop struct {
 }
 
 type AttributionSummary struct {
-	Rule    string       `json:"rule_version"`
-	Grade   Grade        `json:"grade"`
-	Reasons []Diagnostic `json:"reasons,omitempty"`
+	Rule      string       `json:"rule_version"`
+	Grade     Grade        `json:"grade"`
+	Mechanism string       `json:"mechanism,omitempty"`
+	Reasons   []Diagnostic `json:"reasons,omitempty"`
 }
 
 type Attribution struct {
@@ -108,6 +109,9 @@ func Compose(hops ...Hop) Attribution {
 		}
 		h.Grade = weaker(Verified, h.Grade)
 		a.Grade = weaker(a.Grade, h.Grade)
+		if a.Mechanism == "" && h.Mechanism != "" {
+			a.Mechanism = h.Mechanism
+		}
 		for _, reason := range h.Reasons {
 			if !slices.Contains(a.Reasons, reason) {
 				a.Reasons = append(a.Reasons, reason)

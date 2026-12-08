@@ -147,6 +147,10 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 	if err != nil {
 		return err
 	}
+	edgeMechs, err := derivedMechanismReadback(db, events)
+	if err != nil {
+		return err
+	}
 	for page := range slices.Chunk(events, 512) {
 		matches := make([]CorrelationMatch, len(page))
 		var ids []string
@@ -183,17 +187,95 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 			}
 		}
 		for i, e := range page {
-			if e.CorrelationMethod == "" && launches[e.ID] == nil && e.EventType != workspaceCoverageEvent {
+			if e.CorrelationMethod == "" && launches[e.ID] == nil && edgeMechs[e.ID] == nil && e.EventType != workspaceCoverageEvent {
 				continue
 			}
 			m := matches[i]
 			m.Reconstructed = m.Method != e.CorrelationMethod
 			m.Method = e.CorrelationMethod
 			m.Status = matchStatus(e, m)
-			chain := explainAttribution(e, m, bindings[m.BindingID], launches[e.ID])
+			var chain c.Attribution
+			if dm := edgeMechs[e.ID]; dm != nil && launches[e.ID] == nil {
+				chain = *dm
+			} else {
+				chain = explainAttribution(e, m, bindings[m.BindingID], launches[e.ID])
+			}
 			summary := chain.AttributionSummary
 			page[i].Attribution = &summary
 		}
 	}
 	return nil
+}
+
+func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.Attribution, error) {
+	out := map[string]*c.Attribution{}
+	byRun := map[string][]string{}
+	byID := map[string]EventRecord{}
+	for _, e := range events {
+		if e.RunID == "" || e.ID == "" {
+			continue
+		}
+		byRun[e.RunID] = append(byRun[e.RunID], "runtime_event/"+e.ID)
+		byID[e.ID] = e
+	}
+	for runID, targets := range byRun {
+		for chunk := range slices.Chunk(targets, 512) {
+			raw, err := json.Marshal(chunk)
+			if err != nil {
+				return nil, err
+			}
+			rows, err := db.Query(`SELECT id, from_id, to_id, COALESCE(source_event_id,'')
+				FROM graph_edges WHERE run_id=? AND edge_type='agent_syscall'
+				AND (id LIKE ? OR id LIKE ?)
+				AND to_id IN (SELECT value FROM json_each(?))`,
+				runID, c.ClaudeInProcessEdgePrefix+"%", c.ResidentExecutorEdgePrefix+"%", string(raw))
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var edgeID, callID, toID, anchor string
+				if err := rows.Scan(&edgeID, &callID, &toID, &anchor); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				evID := strings.TrimPrefix(toID, "runtime_event/")
+				ev := byID[evID]
+				if strings.HasPrefix(edgeID, c.ClaudeInProcessEdgePrefix) {
+					a := c.ExplainInProcessFile(callID, ev.ProcessID, evID, anchor)
+					out[evID] = &a
+				} else if strings.HasPrefix(edgeID, c.ResidentExecutorEdgePrefix) {
+					execNode := "executor/" + ev.ProcessID
+					if ev.ProcessID == "" {
+						execNode = "executor/" + anchor
+					}
+					a := c.Compose(
+						c.Hop{
+							Coordinates: c.Coordinates{Mechanism: c.MechanismResident, Invocation: c.InvocationIPC, Location: c.LocationLocal},
+							From:        "tool/" + callID,
+							To:          execNode,
+							Grade:       c.Inferred,
+							Origin:      c.Harness,
+							Rule:        c.ResidentExecutorMethod,
+							Refs:        []string{anchor, callID},
+						},
+						c.Hop{
+							Coordinates: c.Coordinates{Mechanism: c.MechanismResident, Location: c.LocationLocal},
+							From:        execNode,
+							To:          "event/" + evID,
+							Grade:       c.Verified,
+							Origin:      c.Independent,
+							Verification: "checked",
+							Rule:        c.ResidentExecutorMethod,
+							Refs:        []string{evID},
+						},
+					)
+					out[evID] = &a
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
 }
