@@ -59,6 +59,9 @@ func explainAttribution(e EventRecord, m CorrelationMatch, binding *CorrelationB
 			if strings.HasPrefix(m.Method, "process_id:") && binding.ProcessID != "" && e.BindingSource == binding.BindingSource {
 				h.Verification, h.Grade = "checked", c.Bound
 			}
+		} else if binding.BindingSource == "resident_executor" || binding.BindingSource == "jupyter_kernel" || binding.BindingSource == "browser_context" {
+			h.Mechanism = c.MechanismResident
+			h.Origin = c.Executor
 		}
 	}
 	return c.Compose(h)

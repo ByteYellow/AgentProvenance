@@ -43,6 +43,10 @@ type CorrelationReport struct {
 	InheritedExecs     int      `json:"inherited_execs"`
 	GenerationEdges    int      `json:"native_generation_edges,omitempty"`
 	ClaudeLaunchEdges  int      `json:"claude_shell_launch_edges,omitempty"`
+	InProcessEdges     int      `json:"claude_inprocess_edges,omitempty"`
+	InProcessAmbiguous int      `json:"claude_inprocess_ambiguous,omitempty"`
+	ResidentEdges      int      `json:"resident_executor_edges,omitempty"`
+	ResidentAmbiguous  int      `json:"resident_executor_ambiguous,omitempty"`
 	TerminalEdges      int      `json:"codex_terminal_edges,omitempty"`
 	PhysicalLaunches   int      `json:"native_physical_launches,omitempty"`
 	PhysicalEffects    int      `json:"native_physical_launch_effects,omitempty"`
@@ -83,6 +87,9 @@ type correlationEvent struct {
 	image            *nativeImage
 	imageWithoutArgs string
 	lookup           lookupEvidence
+	filePath         string
+	fileMode         string
+	handoffRef       string
 }
 
 type processOwner struct {
@@ -168,6 +175,16 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 		return r, err
 	}
 	links = append(links, missing...)
+	inproc, err := claudeInProcessLinks(tx, runID, calls, events, links, supplement, &r)
+	if err != nil {
+		return r, err
+	}
+	links = append(links, inproc...)
+	resident, err := residentExecutorLinks(tx, runID, calls, events, links, supplement, &r)
+	if err != nil {
+		return r, err
+	}
+	links = append(links, resident...)
 	if _, err := tx.Exec(`DELETE FROM graph_edges WHERE run_id=? AND edge_type=?`, runID, EdgeAgentSyscall); err != nil {
 		return r, err
 	}
@@ -396,6 +413,15 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 					}
 					e.truncated, _ = layer["argv_truncated"].(bool)
 				}
+			}
+			if e.filePath == "" {
+				e.filePath = strArg(layer, "path", "file_path", "new_path")
+			}
+			if e.fileMode == "" {
+				e.fileMode = strArg(layer, "mode")
+			}
+			if e.handoffRef == "" {
+				e.handoffRef = strArg(layer, "handoff_ref", "parent_msg_id", "msg_id", "request_id")
 			}
 		}
 		if !invalidInstance && e.scope.source == "agentprov_ebpf" {

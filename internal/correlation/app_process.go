@@ -30,6 +30,10 @@ const (
 	TerminalMethod             = "agentprov.codex_terminal_continuation/v1"
 	TerminalEdgePrefix         = "agent-terminal-v1-"
 	TerminalProofType          = "native_terminal_receipt"
+	ClaudeInProcessMethod      = "agentprov.claude_inprocess_file/v1"
+	ClaudeInProcessEdgePrefix  = "agent-claude-inprocess-v1-"
+	ResidentExecutorMethod     = "agentprov.resident_executor/v1"
+	ResidentExecutorEdgePrefix = "agent-resident-exec-v1-"
 )
 
 // Keep the proof, graph and historical-import paths on the same set of
@@ -75,6 +79,10 @@ func AppProcessRule(id string) string {
 		return WorkspaceMissingMethod
 	case strings.HasPrefix(id, TerminalEdgePrefix):
 		return TerminalMethod
+	case strings.HasPrefix(id, ClaudeInProcessEdgePrefix):
+		return ClaudeInProcessMethod
+	case strings.HasPrefix(id, ResidentExecutorEdgePrefix):
+		return ResidentExecutorMethod
 	case strings.HasPrefix(id, "agent-correlation-v2-"):
 		return "agentprov.command_time_process/v2"
 	}
