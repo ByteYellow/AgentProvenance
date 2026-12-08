@@ -60,18 +60,27 @@ To keep one operation per line, set `--workspace-read-max-events 16384`
 explicitly. Any positive event limit, a spread interval or another profile
 disables batching.
 
-In `balanced`, once either budget is one eighth full, successful opens after
-the first 32 retained reads of a process can share a record. A batch keeps
-2 to 16 complete events in order, including each operation ID, timestamp,
-flags and result. Only directory scans already sharing the same parent
-allowance can span sibling processes. The sensor flushes on a 5 ms timer,
-at checkpoints and on graceful shutdown. The kernel candidate limit stays
-at 65,600 by default.
+In `balanced`, successful opens and verified `ENOENT` lookups have separate
+budgets (16 MiB and 4 MiB by default). Once a lane reaches one eighth of
+either its byte or count allowance, it compresses single records when smaller.
+After the first 32 admissions for a process lifetime in that lane, adjacent
+operations can share a frame. A lookup batch never spans process lifetimes;
+only directory scans already sharing a parent allowance can batch sibling
+processes. A missing lookup still costs one operation against its own count
+limit, even when 16 lookups travel together. Neither lane borrows from the
+other or from protected events.
 
-The `agentprov.workspace_batch/v1` value is unpadded base64 of a checksummed
-Zstandard frame (up to 64 KiB decoded, newline-separated JSON, no final
-newline). Import hashes the wire bytes and numbers expanded events. When a
-batch is used, the v6 receipt reports individual successful operations in
+A v2 frame (`agentprov.workspace_batch/v2`) stores common fields once. Paths
+can share a prefix and decimal nanosecond clocks can use signed deltas. Each
+frame decodes independently into 2 to 16 observations in order, retaining every
+field, including the original operation ID and return code. Both the frame
+payload and the expanded JSON are limited to 64 KiB. The 5 ms flush timer,
+checkpoint and shutdown flushes, and default kernel candidate cap (65,600)
+are unchanged. Receivers also read plain JSON, compact v1 single rows and the
+v1 newline-separated batch format.
+
+Import hashes the wire bytes and numbers expanded events. When successful
+opens are batched, the v6 receipt reports individual successful operations in
 `records_emitted`, physical lines in `open_wire_records` and batches in
 `open_batches`. Each operation is stored separately, so the database can grow
 even as the transfer shrinks.

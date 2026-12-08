@@ -65,7 +65,11 @@ func checkDefaultScan(t *testing.T, workers int) {
 			t.Fatal(err)
 		}
 		if rows == nil {
-			rows = [][]byte{row}
+			one, err := UnpackWorkspaceRow(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows = [][]byte{one}
 		}
 		for _, data := range rows {
 			var m struct {

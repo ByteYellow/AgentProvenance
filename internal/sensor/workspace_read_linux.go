@@ -402,46 +402,26 @@ func (s *workspaceReadCapture) capture(e sensorbpfSensorEvent, r *cgroupResolver
 			s.codecErrors++
 		}
 	}
-	size := uint64(len(encoded) + 1)
+	owner := scanOwner{readProcess{e.Pid, e.ProcessStartNs}, readProcess{e.Ppid, e.ParentStartNs}, !missing && e.RawExitStatus == unix.S_IFDIR}
+	reserve, used, limit, count := &s.openReserve, s.bytes, s.config.MaxBytes, s.wireRecords
 	if missing {
-		if s.missingBytes+size > uint64(s.config.MissingMaxBytes) {
-			s.missingByteBudget++
-			return
-		}
-		if s.config.Profile == WorkspaceBalanced {
-			count, bytes := s.lookupReserve.admit(e.Pid, e.ProcessStartNs, false, s.missingKept, s.missingBytes, size,
-				uint64(s.config.MaxEvents), uint64(s.config.MissingMaxBytes))
-			if count {
-				s.missingEventBudget++
-				return
-			}
-			if bytes {
-				s.missingByteBudget++
-				return
-			}
-		}
-		s.missingKept++
-		s.missingBytes += size
-		s.retained(key, e.KtimeNs, original)
-		s.flushScan(emit)
-		emit(json.RawMessage(encoded))
-		return
+		reserve, used, limit, count = &s.lookupReserve, s.missingBytes, s.config.MissingMaxBytes, s.missingKept
 	}
-	owner := scanOwner{readProcess{e.Pid, e.ProcessStartNs}, readProcess{e.Ppid, e.ParentStartNs}, e.RawExitStatus == unix.S_IFDIR}
 	// Keep short tasks and the first protected reads of every lifetime on
 	// the ordinary single-row path. Only coalesce an already busy reader.
-	if s.batchReads && (s.bytes >= uint64(s.config.MaxBytes)/8 || s.wireRecords >= uint64(s.config.MaxEvents)/8) &&
-		s.openReserve.kept[owner.process] == readReserveInitial {
+	underPressure := s.batchReads && (used >= uint64(limit)/8 || count >= uint64(s.config.MaxEvents)/8)
+	if underPressure && reserve.kept[owner.process] == readReserveInitial {
 		b := &s.scan
 		// Interleaving siblings may share a frame only after the reserve
 		// already charges them to the same parent's directory allowance.
 		siblings := owner.directory && b.owner.directory && owner.parent == b.owner.parent &&
 			s.openReserve.families[owner.parent].shared && sensorBootID() != ""
-		if (b.owner != owner && !siblings) || b.size+len(encoded) > workspaceFrameLimit {
+		if b.missing != missing || (b.owner != owner && !siblings) || b.size+len(encoded) > workspaceFrameLimit {
 			s.flushScan(emit)
 		}
-		b.owner = owner
+		b.owner, b.missing = owner, missing
 		b.rows = append(b.rows, encoded)
+		b.fields = append(b.fields, m)
 		b.size += len(encoded) + 1
 		if len(b.rows) == WorkspaceBatchLimit {
 			s.flushScan(emit)
@@ -449,7 +429,14 @@ func (s *workspaceReadCapture) capture(e sensorbpfSensorEvent, r *cgroupResolver
 		return
 	}
 	s.flushScan(emit)
-	s.emitOpen(owner, key, e.KtimeNs, encoded, original, 1, emit)
+	if underPressure {
+		encoded = s.packReadSingleton(encoded)
+	}
+	if missing {
+		s.emitMissing(owner, key, e.KtimeNs, encoded, original, 1, emit)
+	} else {
+		s.emitOpen(owner, key, e.KtimeNs, encoded, original, 1, emit)
+	}
 }
 
 type scanOwner struct {
@@ -458,9 +445,22 @@ type scanOwner struct {
 }
 
 type readScan struct {
-	owner scanOwner
-	rows  [][]byte
-	size  int
+	owner   scanOwner
+	missing bool
+	rows    [][]byte
+	fields  []map[string]any
+	size    int
+}
+
+// Short-lived and interleaved readers often never form a batch. Reuse the
+// existing independently decodable single-row format once this lane is busy.
+func (s *workspaceReadCapture) packReadSingleton(row []byte) []byte {
+	out, err := PackWorkspaceRow(row)
+	if err != nil {
+		s.codecErrors++
+		return row
+	}
+	return out
 }
 
 func (s *workspaceReadCapture) flushScan(emit func(any)) {
@@ -468,20 +468,59 @@ func (s *workspaceReadCapture) flushScan(emit func(any)) {
 	if len(b.rows) == 0 {
 		return
 	}
-	rows, original := b.rows, b.size
-	b.rows, b.size = b.rows[:0], 0
+	rows, fields, original := b.rows, b.fields, b.size
+	b.rows, b.fields, b.size = b.rows[:0], b.fields[:0], 0
+	defer clear(fields)
 	if len(rows) > 1 {
-		frame, err := PackWorkspaceBatch(rows)
+		frame, err := packWorkspaceColumns(fields)
 		if err != nil {
 			s.codecErrors++
 		} else if len(frame)+1 < original {
-			s.emitOpen(b.owner, repeatKey{}, 0, frame, uint64(original), uint64(len(rows)), emit)
-			return
+			if !b.missing {
+				s.emitOpen(b.owner, repeatKey{}, 0, frame, uint64(original), uint64(len(rows)), emit)
+				return
+			}
+			if s.emitMissing(b.owner, repeatKey{}, 0, frame, uint64(original), uint64(len(rows)), emit) {
+				return
+			}
 		}
 	}
 	for _, row := range rows {
-		s.emitOpen(b.owner, repeatKey{}, 0, row, uint64(len(row)+1), 1, emit)
+		rawSize := uint64(len(row) + 1)
+		row = s.packReadSingleton(row)
+		if b.missing {
+			s.emitMissing(b.owner, repeatKey{}, 0, row, rawSize, 1, emit)
+		} else {
+			s.emitOpen(b.owner, repeatKey{}, 0, row, rawSize, 1, emit)
+		}
 	}
+}
+
+// Lookup limits count operations, not frames. At the limit, retry a denied
+// batch as single admissions so a partially fitting prefix is still eligible.
+func (s *workspaceReadCapture) emitMissing(owner scanOwner, key repeatKey, ns uint64, encoded []byte, original, n uint64, emit func(any)) bool {
+	size := uint64(len(encoded) + 1)
+	count := s.missingKept+n > uint64(s.config.MaxEvents)
+	overBytes := s.missingBytes+size > uint64(s.config.MissingMaxBytes)
+	if !count && !overBytes && s.config.Profile == WorkspaceBalanced {
+		count, overBytes = s.lookupReserve.admit(owner.process.pid, owner.process.birth, false, s.missingKept+n-1, s.missingBytes, size,
+			uint64(s.config.MaxEvents), uint64(s.config.MissingMaxBytes))
+	}
+	if count || overBytes {
+		if n == 1 {
+			if count {
+				s.missingEventBudget++
+			} else {
+				s.missingByteBudget++
+			}
+		}
+		return false
+	}
+	s.missingKept += n
+	s.missingBytes += size
+	s.retained(key, ns, original)
+	emit(json.RawMessage(encoded))
+	return true
 }
 
 func (s *workspaceReadCapture) emitOpen(owner scanOwner, key repeatKey, ns uint64, encoded []byte, original, n uint64, emit func(any)) {

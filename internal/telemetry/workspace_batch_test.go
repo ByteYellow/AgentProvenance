@@ -3,12 +3,14 @@ package telemetry
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/byteyellow/agentprovenance/internal/sensor"
+	"github.com/klauspost/compress/zstd"
 )
 
 const batchOperationPrefix = "syscall-v1:" + lifecycleBoot + ":42:90:42:90:"
@@ -126,5 +128,35 @@ func TestCorruptWorkspaceBatchRejected(t *testing.T) {
 	n := nativeTestStream(t, db, paths, NativeStreamOptions{})
 	if _, err := n.Write(batch); err == nil || n.count != 0 || n.counters["invalid"] != 1 {
 		t.Fatalf("corrupt live batch: %v, %v", n.counters, err)
+	}
+}
+
+func TestColumnFrameImportPreservesFailedLookup(t *testing.T) {
+	head := workspacePathFixture(true)
+	delete(head, "body")
+	delete(head, "path")
+	delete(head, "workspace_relative_path")
+	head["pid"], head["process_start_ns"] = 42, "90"
+	head["timestamp"] = "2026-09-19T00:00:00Z"
+	cols := map[string]any{"path": []string{"p", "/work/lib/", "a", "b"}, "workspace_relative_path": []string{"p", "lib/", "a", "b"}}
+	body, _ := json.Marshal(map[string]any{"n": 2, "h": head, "c": cols})
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderCRC(true), zstd.WithSingleSegment(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	line, _ := json.Marshal(map[string]string{"agentprov.workspace_batch/v2": base64.RawStdEncoding.EncodeToString(enc.EncodeAll(body, nil))})
+	db, _ := nativeTestStore(t)
+	opts := JSONLIngestOptions{Format: "native", WorkspaceReadRunID: "run-scope"}
+	got, err := IngestJSONLReader(db, opts, bytes.NewReader(append(line, '\n')))
+	if err != nil || got.Ingested != 2 || len(got.EventIDs) != 2 {
+		t.Fatalf("ingest: %+v: %v", got, err)
+	}
+	for i, id := range got.EventIDs {
+		r, err := eventRecordByID(db, id)
+		if err != nil || r.EventType != "syscall_result" || r.RunID != "run-scope" || r.ToolCallID != "" || !strings.Contains(r.Payload, `"errno":2`) ||
+			!strings.Contains(r.Payload, `"workspace_relative_path":"lib/`+[]string{"a", "b"}[i]+`"`) {
+			t.Fatalf("lookup %d: %+v: %v", i, r, err)
+		}
 	}
 }
