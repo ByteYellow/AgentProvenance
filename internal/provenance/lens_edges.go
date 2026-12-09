@@ -115,7 +115,9 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			edge.Derived, edge.DerivationRule = true, rule
 			edge.Confidence = graphConfidence(correlation.AppProcessConfidence)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
-			if edge.SourceEventID != "" && edge.ToID != "runtime_event/"+edge.SourceEventID {
+			if strings.HasPrefix(edge.ID, correlation.ResidentExecutorEdgePrefix) && edge.SourceEventID != "" {
+				edge.EvidenceRefs = append(edge.EvidenceRefs, edge.SourceEventID)
+			} else if edge.SourceEventID != "" && edge.ToID != "runtime_event/"+edge.SourceEventID {
 				edge.EvidenceRefs = append(edge.EvidenceRefs, "runtime_event/"+edge.SourceEventID)
 			}
 		}
@@ -153,8 +155,32 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	edges = slices.DeleteFunc(edges, func(e GraphLensEdge) bool {
+		if e.EdgeType == "agent_syscall" && strings.HasPrefix(e.ID, correlation.ResidentExecutorEdgePrefix) {
+			return strings.HasPrefix(e.ID, correlation.ResidentDispatchPrefix) || correlation.ResidentWindow(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID).Grade != correlation.Inferred
+		}
+		return false
+	})
 	for i := range edges {
 		e := &edges[i]
+		if e.EdgeType == correlation.ResidentIPCEdge {
+			budget := int64(2 * 65536)
+			a := correlation.VerifyResidentIPC(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID, &budget)
+			if a.Grade == correlation.Bound {
+				e.Derived, e.DerivationRule = true, correlation.ResidentIPCRule
+				e.Data = map[string]any{"grade": a.Grade}
+				for _, h := range a.Hops {
+					for _, ref := range h.Refs {
+						if !slices.Contains(e.EvidenceRefs, ref) {
+							e.EvidenceRefs = append(e.EvidenceRefs, ref)
+						}
+					}
+				}
+			}
+		}
 		if e.EdgeType == "agent_syscall" && e.DerivationRule == correlation.TerminalMethod {
 			field, _, _ := strings.Cut(strings.TrimPrefix(e.ID, correlation.TerminalEdgePrefix), "-")
 			need, _ := strconv.Atoi(field)
@@ -192,7 +218,9 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			}
 		}
 	}
-	return edges, nil
+	return slices.DeleteFunc(edges, func(e GraphLensEdge) bool {
+		return e.EdgeType == correlation.ResidentIPCEdge && e.DerivationRule != correlation.ResidentIPCRule
+	}), nil
 }
 
 func filterGraphLensEdges(lens, focus, detail string, nodes map[string]GraphLensNode, events map[string]lensEvent, edges []GraphLensEdge) []GraphLensEdge {
@@ -339,7 +367,7 @@ func isStructuralEdge(edgeType string) bool {
 		// scoped command match; the old temporal edge supplies no causal anchor.
 		"llm_call", "llm_request", "llm_response", "llm_caused",
 		"attempt_snapshot", "snapshot_parent", "promotion_winner",
-		"agent_spawn", "agent_message", "agent_tool_call", "agent_syscall",
+		"agent_spawn", "agent_message", "agent_tool_call", "agent_syscall", correlation.ResidentIPCEdge,
 		"intent_contract", "intent_diff_effect", "endpoint_egress_payload", "sensitive_source_payload", "payload_egress_attempt", "confirmed_sensitive_data_flow", "candidate_sensitive_data_flow", "endpoint_execution_reference":
 		return true
 	default:

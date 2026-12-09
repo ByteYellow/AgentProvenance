@@ -371,6 +371,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 		}
 		inner := mapAt(payload, "payload")
 		layers := []map[string]any{mapAt(inner, "raw"), inner, mapAt(payload, "raw"), payload}
+		e.handoffRef = correlation.ResidentHandoffRef(layers...)
 		var validOrigin bool
 		var commitment string
 		var unavailable, installed bool
@@ -419,9 +420,6 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 			}
 			if e.fileMode == "" {
 				e.fileMode = strArg(layer, "mode")
-			}
-			if e.handoffRef == "" {
-				e.handoffRef = strArg(layer, "handoff_ref", "parent_msg_id", "msg_id", "request_id")
 			}
 		}
 		if !invalidInstance && e.scope.source == "agentprov_ebpf" {

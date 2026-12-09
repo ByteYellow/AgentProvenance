@@ -1,0 +1,72 @@
+# A2: local resident request attribution
+
+A checked edge binds one tool invocation to **one observed transport reply**.
+It does not bind other operations performed by the resident process. The
+independent observer is the controlled caller that owns the pipe or private
+kernel connection. Its generation identifies that transport lifetime, not a PID
+recovered from an imported transcript.
+
+1. Retain the caller's request and result in context and run `context project`.
+2. At the transport boundary record the run, native session and call, generation,
+   protocol request ID, send/receive times, and both frame digests. Keep the raw
+   frames locally. For stdio/CDP hash JSON bytes without the delimiter. For
+   Jupyter hash the four-field JSON projection produced by the native acceptance
+   script; it also saves the original multipart bytes losslessly.
+3. Supply the observation and its **separately trusted receiver digest** to
+   `telemetry resident-ipc --run RUN --observation FILE --observer-sha256 DIGEST`.
+   The authority is the operator's approval of the receiver observation. A
+   digest copied from an untrusted submission is not an independent pin.
+4. Read `telemetry correlations --run RUN --event EVENT --json`. The two hops
+   cover dispatch and receipt. Both retained CAS bodies, their current-run
+   declarations, the projected tool node, local approval, timing and the native
+   request identity are checked. The event and edge are written atomically.
+
+The supported routes are JSON-RPC with a string ID on private stdio, a positive
+integer command ID on the root CDP pipe (no target session), and Jupyter shell
+`execute_request`/`execute_reply` with the originating session and message ID.
+IOPub messages, CDP notifications, other targets and unrelated syscalls are
+outside the checked relation. The old kernel-window path stays inferred for
+one plausible call and abstains on overlap, even with a matching transcript token.
+
+The offline ZIP contains a **projection computed at export time**. The exporter
+checks the selected evidence again. Omit a required frame and the checked edge
+disappears. Local approvals do not travel in forensics bundles; with overlapping
+retained request windows an unapproved receiver can report ambiguity.
+
+## Real acceptance on macOS ARM64
+
+The three commands below launch distinct workers. The scripts generate new IDs
+and require a fresh output directory. Their caller log uses a hook-compatible
+format; no external model or agent is involved.
+
+```sh
+go build -o output/a2-v30-agentprov ./cmd/agentprov
+python3 scripts/accept_resident_ipc.py --binary output/a2-v30-agentprov --seed-v29 output/a2-v29-agentprov --out output/a2-repeat-ipc
+python3 scripts/accept_resident_native.py --binary output/a2-v30-agentprov --protocol cdp-pipe --out output/a2-repeat-cdp
+output/a2-notebook-env/bin/python scripts/accept_resident_native.py --binary output/a2-v30-agentprov --protocol jupyter-shell --out output/a2-repeat-jupyter
+```
+
+For the upgrade case, build the seed CLI from branch ancestor `b7c798b`
+(schema 29, no resident pin table). The seed CLI is used only for context import
+and projection. SQLite inspection is read-only. The **new CLI** initializes
+the populated store and does the rest of the acceptance. The notebook runner
+needs `ipykernel==6.29.5` and `jupyter-client==8.6.3`; it uses a new private
+IPC directory and a keyless test kernel. Chrome uses a fresh profile.
+
+- [Upgrade and reversed concurrent IPC replies](../../output/a2-v30-ipc/result.json):
+  two calls, four entries, six existing graph edges and 22 CAS objects unchanged
+  across v29 to v30. Both replies bound. Excluding the first call's result
+  downgraded only that reply. Wrong pin, swapped reply and background
+  notification were rejected. Fresh unapproved import: late reply unknown,
+  overlapping reply ambiguous.
+- [Chrome root CDP pipe](../../output/a2-v30-cdp/result.json):
+  a real `Browser.getVersion` reply from Chrome 155.0.8059.85. Full ZIP:
+  bound, one edge. Omit the request: unknown, zero edges.
+- [Jupyter shell](../../output/a2-v30-jupyter/result.json):
+  ipykernel 6.29.5 executed `6 * 7`; the shell reply returned `42`. Full ZIP:
+  bound, one edge. Omit the request: unknown, zero edges.
+
+These output links refer to local, untracked evidence. Each directory retains
+the receiver inputs, original frames, CLI output and both ZIPs. The scripts
+decode the actual zipped event pages and graph indexes for their assertions.
+No historical release archive, attestation, or signing key is needed.

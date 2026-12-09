@@ -119,6 +119,10 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 	if err != nil {
 		return CorrelationReport{}, err
 	}
+	mechanisms, err := derivedMechanismReadback(db, events)
+	if err != nil {
+		return CorrelationReport{}, err
+	}
 	var registrations []ExecutorRegistrationStatus
 	if opts.RegisteredExecutors != nil {
 		registrations, err = opts.RegisteredExecutors(events, launches)
@@ -135,7 +139,11 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 			return CorrelationReport{}, err
 		}
 		item.NativeLaunch = launches[event.ID]
-		item.Attribution = explainAttribution(event, item.Match, item.Binding, item.NativeLaunch)
+		if chain := mechanisms[event.ID]; chain != nil && item.NativeLaunch == nil {
+			item.Attribution = *chain
+		} else {
+			item.Attribution = explainAttribution(event, item.Match, item.Binding, item.NativeLaunch)
+		}
 		items = append(items, item)
 	}
 	report := CorrelationReport{

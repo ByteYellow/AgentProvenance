@@ -110,7 +110,25 @@ func (snapshot *replaySnapshot) projectSelection(ctx context.Context, plan *repl
 		}
 	}
 	// Only the private projection needs dispatch records. Retain a binding
-	// for a selected event, never for a call removed from the selection.
+	// only while both original frames and the local approval survive.
+	if err = copyTable("local_resident_ipc_pins", `x.run_id=? AND x.event_id IN (SELECT id FROM main.events)
+		AND x.call_node IN (SELECT id FROM main.tool_calls)
+		AND x.request_ref IN (SELECT object_hash FROM main.agent_context_entries)
+		AND x.reply_ref IN (SELECT object_hash FROM main.agent_context_entries)`, run); err != nil {
+		return nil, err
+	}
+	// Preserve a resident window only when its competing declarations remain
+	// in view. Removing a competing call must never improve a legacy edge.
+	if err = copyTable("execution_context_bindings", `x.run_id=? AND x.tool_call_id='' AND x.binding_source IN ('resident_executor','jupyter_kernel','browser_context')
+		AND EXISTS(SELECT 1 FROM captured.graph_edges g JOIN main.events e ON g.to_id='runtime_event/'||e.id
+		 JOIN main.tool_calls t ON t.id=g.from_id WHERE g.run_id=x.run_id AND g.edge_type='agent_syscall' AND g.source_event_id=x.id)
+		AND NOT EXISTS(SELECT 1 FROM captured.agent_context_entries a WHERE a.run_id=x.run_id AND a.session_id=x.session_id
+		 AND a.kind='tool_call' AND (a.id NOT IN (SELECT id FROM main.agent_context_entries)
+		   OR EXISTS(SELECT 1 FROM captured.graph_edges g WHERE g.run_id=a.run_id AND g.from_id=a.object_hash AND g.edge_type='context_tool_call' AND g.to_id NOT IN (SELECT id FROM main.tool_calls))
+		   OR EXISTS(SELECT 1 FROM captured.tool_calls t WHERE t.run_id=a.run_id AND t.id=a.tool_call_id AND t.id NOT IN (SELECT id FROM main.tool_calls))))`, run); err != nil {
+		return nil, err
+	}
+	// Retain a call-scoped binding only for selected events and calls.
 	if err = copyTable("execution_context_bindings", `x.run_id=? AND x.tool_call_id!=''
 		AND x.tool_call_id IN (SELECT tool_call_id FROM main.events)
 		AND (? OR x.tool_call_id IN (SELECT id FROM main.tool_calls))`, run, !plan.partial()); err != nil {

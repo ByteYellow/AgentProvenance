@@ -4,13 +4,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"strconv"
 	"strings"
 
-	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/correlation"
-	"github.com/byteyellow/agentprovenance/internal/provenance"
 )
 
 type residentBinding struct {
@@ -19,6 +16,7 @@ type residentBinding struct {
 	executorID string // process_instance_id or fallback pid string
 	pid        int64
 	source     string
+	start, end string
 }
 
 // RegisterResidentExecutorBinding idempotently records a session-scoped
@@ -47,8 +45,9 @@ func RegisterResidentExecutorBinding(tx *sql.Tx, runID, sessionID, processID, bi
 
 func residentBindingsForRun(tx *sql.Tx, run string) ([]residentBinding, error) {
 	rows, err := tx.Query(
-		"SELECT id, COALESCE(session_id,''), COALESCE(process_id,''), COALESCE(binding_source,''), COALESCE(tool_call_id,'') "+
-			"FROM execution_context_bindings WHERE run_id=? AND COALESCE(process_id,'')!=''", run)
+		"SELECT id, session_id, process_id, binding_source, started_at, ended_at "+
+			"FROM execution_context_bindings WHERE run_id=? AND process_id!='' AND session_id!='' AND tool_call_id='' "+
+			"AND binding_source IN ('resident_executor','jupyter_kernel','browser_context')", run)
 	if err != nil {
 		return nil, err
 	}
@@ -57,17 +56,8 @@ func residentBindingsForRun(tx *sql.Tx, run string) ([]residentBinding, error) {
 	var out []residentBinding
 	for rows.Next() {
 		var b residentBinding
-		var toolCallID string
-		if err := rows.Scan(&b.id, &b.sessionID, &b.executorID, &b.source, &toolCallID); err != nil {
+		if err := rows.Scan(&b.id, &b.sessionID, &b.executorID, &b.source, &b.start, &b.end); err != nil {
 			return nil, err
-		}
-		if b.sessionID == "" || toolCallID != "" {
-			continue
-		}
-		switch b.source {
-		case "resident_executor", "jupyter_kernel", "browser_context":
-		default:
-			continue
 		}
 		if pid, err := strconv.ParseInt(b.executorID, 10, 64); err == nil && pid > 0 {
 			b.pid = pid
@@ -83,11 +73,11 @@ func residentRequestsBySession(tx *sql.Tx, run string, calls []correlationCall, 
 		byCall[c.id] = c
 	}
 	rows, err := tx.Query(
-		"SELECT e.tool_call_id, e.session_id, COALESCE(e.source_key,''), COALESCE(e.object_hash,''), COALESCE(r.harness,'') "+
+		"SELECT e.tool_call_id, e.session_id, e.source_key, e.object_hash, COALESCE(g.to_id,e.tool_call_id) "+
 			"FROM agent_context_entries e "+
-			"LEFT JOIN (SELECT DISTINCT source_id, harness FROM agent_context_reports WHERE run_id=?) r ON r.source_id=e.source_id "+
-			"WHERE e.run_id=? AND e.kind='tool_call' AND e.tool_call_id!='' LIMIT ?",
-		run, run, maxCorrelationCalls+1)
+			"LEFT JOIN graph_edges g ON g.run_id=e.run_id AND g.from_id=e.object_hash AND g.edge_type='context_tool_call' "+
+			"WHERE e.run_id=? AND e.kind='tool_call' AND e.tool_call_id!='' ORDER BY e.id LIMIT ?",
+		run, maxCorrelationCalls+1)
 	if err != nil {
 		return nil, err
 	}
@@ -96,34 +86,42 @@ func residentRequestsBySession(tx *sql.Tx, run string, calls []correlationCall, 
 	out := map[string][]correlation.ResidentRequest{}
 	seen := map[string]bool{}
 	budget := int64(maxCorrelationBytes)
-	for rows.Next() {
-		var cid, sess, srcKey, objHash, harness string
-		if err := rows.Scan(&cid, &sess, &srcKey, &objHash, &harness); err != nil {
+	for count := 1; rows.Next(); count++ {
+		if count > maxCorrelationCalls {
+			report.InputComplete = false
+			report.Issues = append(report.Issues, "resident_executor_input_limit")
+			return nil, nil
+		}
+		var native, cid, sess, srcKey, objHash string
+		if err := rows.Scan(&native, &sess, &srcKey, &objHash, &cid); err != nil {
 			return nil, err
 		}
-		if !sessions[sess] || seen[cid] {
+		if !sessions[sess] {
 			continue
+		}
+		if seen[cid] {
+			report.InputComplete = false
+			report.Issues = append(report.Issues, "resident_request_identity_conflict")
+			return nil, nil
 		}
 		c, ok := byCall[cid]
 		if !ok {
 			continue
 		}
 		seen[cid] = true
-		handoffRef, err := readResidentHandoffRef(tx, run, objHash, &budget)
-		if err != nil {
-			return nil, err
-		}
+		receipt := correlation.ReadResidentReceipt(tx, run, objHash, &budget)
 		if budget < 0 {
 			report.InputComplete = false
 			report.Issues = append(report.Issues, "resident_executor_input_limit")
 			return nil, nil
 		}
-		origin := correlation.Harness
-		if handoffRef != "" {
-			origin = correlation.Executor
-		}
 		inv := correlation.InvocationIPC
-		if harness == "jupyter" || harness == "browser" {
+		if receipt.CallID != native || receipt.Session != sess {
+			report.InputComplete = false
+			report.Issues = append(report.Issues, "resident_declaration_unavailable")
+			return nil, nil
+		}
+		if receipt.Harness == "jupyter" || receipt.Harness == "browser" {
 			inv = correlation.InvocationRPC
 		}
 		reqID := srcKey
@@ -131,53 +129,19 @@ func residentRequestsBySession(tx *sql.Tx, run string, calls []correlationCall, 
 			reqID = cid
 		}
 		out[sess] = append(out[sess], correlation.ResidentRequest{
-			ToolCallID: cid,
-			RequestID:  reqID,
-			Start:      c.start,
-			End:        c.end,
-			HandoffRef: handoffRef,
-			Origin:     origin,
-			Invocation: inv,
-			Location:   correlation.LocationLocal,
-			Rule:       correlation.ResidentExecutorMethod,
+			ToolCallID:  cid,
+			RequestID:   reqID,
+			Start:       c.start,
+			End:         c.end,
+			HandoffRef:  receipt.HandoffRef,
+			EvidenceRef: objHash,
+			Origin:      correlation.Harness,
+			Invocation:  inv,
+			Location:    correlation.LocationLocal,
+			Rule:        correlation.ResidentExecutorMethod,
 		})
 	}
 	return out, rows.Err()
-}
-
-func readResidentHandoffRef(tx *sql.Tx, run, objectHash string, budget *int64) (string, error) {
-	if objectHash == "" {
-		return "", nil
-	}
-	var e agentcontext.Entry
-	if provenance.ReadObjectPayload(tx, run, objectHash, &e) != nil ||
-		e.SchemaVersion != agentcontext.SchemaVersion || e.RunID != run ||
-		e.Content.State != "stored" || e.Content.Redacted ||
-		e.Content.Ref == "" || e.Content.Bytes == nil || *e.Content.Bytes <= 0 || *e.Content.Bytes > 65536 {
-		return "", nil
-	}
-	*budget -= *e.Content.Bytes
-	if *budget < 0 {
-		return "", nil
-	}
-	page, err := provenance.ReadTextContentPage(tx, run, e.Content.Ref, 0, *e.Content.Bytes)
-	if err != nil || page.Redacted || page.HasMore || page.TotalBytes != *e.Content.Bytes || int64(len(page.Content)) != page.TotalBytes {
-		return "", nil
-	}
-	digest := sha256.Sum256([]byte(page.Content))
-	if hex.EncodeToString(digest[:]) != page.SHA256 || page.SHA256 != e.Content.SHA256 {
-		return "", nil
-	}
-	var fields map[string]any
-	if json.Unmarshal([]byte(page.Content), &fields) != nil {
-		return "", nil
-	}
-	for _, k := range []string{"handoff_ref", "parent_msg_id", "msg_id", "request_id"} {
-		if v, ok := fields[k].(string); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v), nil
-		}
-	}
-	return "", nil
 }
 
 // residentExecutorLinks attributes runtime events emitted by a bound resident
@@ -236,10 +200,16 @@ func residentExecutorLinks(tx *sql.Tx, run string, calls []correlationCall, even
 			if e.scope.instance != "" && !ambiguousInstance[e.scope.instance] {
 				b, found = byInstance[e.scope.instance]
 			}
-			if !found && e.scope.pid > 0 && !ambiguousPID[e.scope.pid] {
+			if ambiguousInstance[e.scope.instance] || ambiguousPID[e.scope.pid] {
+				continue
+			}
+			if pidBinding, ok := byPID[e.scope.pid]; found && ok && pidBinding.sessionID != b.sessionID {
+				continue
+			}
+			if !found && e.scope.pid > 0 {
 				b, found = byPID[e.scope.pid]
 			}
-			if !found {
+			if !found || !correlation.WithinResidentLifetime(e.at, b.start, b.end) {
 				continue
 			}
 			baseReqs := reqsBySession[b.sessionID]

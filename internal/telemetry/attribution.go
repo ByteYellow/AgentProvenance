@@ -12,6 +12,9 @@ import (
 // Derive from in-scope evidence at read time. The original signed payload
 // remains byte-for-byte intact. A recorded source is not a signature check.
 func explainAttribution(e EventRecord, m CorrelationMatch, binding *CorrelationBinding, launch *NativeLaunchEvidence) c.Attribution {
+	if e.EventType == c.ResidentIPCReply {
+		return c.MissingResident(e.ID)
+	}
 	event := "event/" + e.ID
 	h := c.Hop{From: "run/" + e.RunID, To: event, Origin: c.Derived, Grade: c.Unknown, Rule: c.AttributionRule, Refs: []string{e.ID}}
 	if e.EventType == workspaceCoverageEvent {
@@ -61,7 +64,7 @@ func explainAttribution(e EventRecord, m CorrelationMatch, binding *CorrelationB
 			}
 		} else if binding.BindingSource == "resident_executor" || binding.BindingSource == "jupyter_kernel" || binding.BindingSource == "browser_context" {
 			h.Mechanism = c.MechanismResident
-			h.Origin = c.Executor
+			h.Origin = c.Harness
 		}
 	}
 	return c.Compose(h)
@@ -187,7 +190,7 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 			}
 		}
 		for i, e := range page {
-			if e.CorrelationMethod == "" && launches[e.ID] == nil && edgeMechs[e.ID] == nil && e.EventType != workspaceCoverageEvent {
+			if e.CorrelationMethod == "" && launches[e.ID] == nil && edgeMechs[e.ID] == nil && e.EventType != workspaceCoverageEvent && e.EventType != c.ResidentIPCReply {
 				continue
 			}
 			m := matches[i]
@@ -224,56 +227,58 @@ func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.A
 			if err != nil {
 				return nil, err
 			}
-			rows, err := db.Query(`SELECT id, from_id, to_id, COALESCE(source_event_id,'')
-				FROM graph_edges WHERE run_id=? AND edge_type='agent_syscall'
-				AND (id LIKE ? OR id LIKE ?)
+			rows, err := db.Query(`SELECT id, from_id, to_id, COALESCE(source_event_id,''), edge_type
+				FROM graph_edges WHERE run_id=? AND (edge_type='agent_syscall'
+				AND (id LIKE ? OR id LIKE ?) OR edge_type=?)
 				AND to_id IN (SELECT value FROM json_each(?))`,
-				runID, c.ClaudeInProcessEdgePrefix+"%", c.ResidentExecutorEdgePrefix+"%", string(raw))
+				runID, c.ClaudeInProcessEdgePrefix+"%", c.ResidentExecutorEdgePrefix+"%", c.ResidentIPCEdge, string(raw))
 			if err != nil {
 				return nil, err
 			}
+			type derivedEdge struct{ id, call, target, anchor, kind string }
+			var edges []derivedEdge
 			for rows.Next() {
-				var edgeID, callID, toID, anchor string
-				if err := rows.Scan(&edgeID, &callID, &toID, &anchor); err != nil {
+				var edge derivedEdge
+				if err := rows.Scan(&edge.id, &edge.call, &edge.target, &edge.anchor, &edge.kind); err != nil {
 					rows.Close()
 					return nil, err
 				}
-				evID := strings.TrimPrefix(toID, "runtime_event/")
+				edges = append(edges, edge)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return nil, err
+			}
+			for _, edge := range edges {
+				evID := strings.TrimPrefix(edge.target, "runtime_event/")
 				ev := byID[evID]
-				if strings.HasPrefix(edgeID, c.ClaudeInProcessEdgePrefix) {
-					a := c.ExplainInProcessFile(callID, ev.ProcessID, evID, anchor)
+				if ev.EventType == c.ResidentIPCReply && edge.kind != c.ResidentIPCEdge {
+					continue
+				}
+				if out[evID] != nil {
+					a := c.Compose(c.Hop{From: "run/" + runID, To: "event/" + evID, Grade: c.Conflict, Origin: c.Derived, Rule: c.AttributionRule, Refs: []string{evID}, Reasons: []c.Diagnostic{c.MultipleCandidates}})
 					out[evID] = &a
-				} else if strings.HasPrefix(edgeID, c.ResidentExecutorEdgePrefix) {
-					execNode := "executor/" + ev.ProcessID
-					if ev.ProcessID == "" {
-						execNode = "executor/" + anchor
+				} else if edge.kind == c.ResidentIPCEdge {
+					budget := int64(2 * 65536)
+					a := c.VerifyResidentIPC(db, runID, evID, edge.call, edge.anchor, &budget)
+					if a.Grade == c.Unknown && ev.EventType == c.ResidentIPCReply {
+						a, err = c.UnpinnedResidentReply(db, runID, evID)
+						if err != nil {
+							return nil, err
+						}
 					}
-					a := c.Compose(
-						c.Hop{
-							Coordinates: c.Coordinates{Mechanism: c.MechanismResident, Invocation: c.InvocationIPC, Location: c.LocationLocal},
-							From:        "tool/" + callID,
-							To:          execNode,
-							Grade:       c.Inferred,
-							Origin:      c.Harness,
-							Rule:        c.ResidentExecutorMethod,
-							Refs:        []string{anchor, callID},
-						},
-						c.Hop{
-							Coordinates: c.Coordinates{Mechanism: c.MechanismResident, Location: c.LocationLocal},
-							From:        execNode,
-							To:          "event/" + evID,
-							Grade:       c.Verified,
-							Origin:      c.Independent,
-							Verification: "checked",
-							Rule:        c.ResidentExecutorMethod,
-							Refs:        []string{evID},
-						},
-					)
+					out[evID] = &a
+				} else if strings.HasPrefix(edge.id, c.ClaudeInProcessEdgePrefix) {
+					a := c.ExplainInProcessFile(edge.call, ev.ProcessID, evID, edge.anchor)
+					out[evID] = &a
+				} else if strings.HasPrefix(edge.id, c.ResidentExecutorEdgePrefix) {
+					a := c.ResidentWindow(db, runID, evID, edge.call, edge.anchor)
+					if strings.HasPrefix(edge.id, c.ResidentDispatchPrefix) {
+						a = c.MissingResident(evID)
+					}
 					out[evID] = &a
 				}
-			}
-			if err := rows.Err(); err != nil {
-				return nil, err
 			}
 		}
 	}

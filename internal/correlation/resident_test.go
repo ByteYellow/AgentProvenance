@@ -31,20 +31,14 @@ func TestResolveResidentOperation(t *testing.T) {
 		Location:   LocationLocal,
 	}
 
-	t.Run("explicit handoff disambiguates concurrent requests as Bound", func(t *testing.T) {
+	t.Run("self-reported executor origin and token cannot disambiguate overlap", func(t *testing.T) {
 		dec := ResolveResidentOperation(ResidentOperation{
 			EventID:    "evt_1",
 			ExecutorID: "boot:2000:100",
 			At:         base.Add(2 * time.Second),
 			HandoffRef: "handoff_b",
 		}, []ResidentRequest{reqA, reqB})
-		if dec.ToolCallID != "call_b" || dec.RequestID != "msg_b" {
-			t.Fatalf("got call=%q req=%q, want call_b/msg_b", dec.ToolCallID, dec.RequestID)
-		}
-		if dec.Attribution.Grade != Bound {
-			t.Fatalf("grade=%q, want %q", dec.Attribution.Grade, Bound)
-		}
-		if len(dec.Attribution.Hops) != 2 || dec.Attribution.Hops[0].Mechanism != MechanismResident {
+		if dec.ToolCallID != "" || dec.Attribution.Grade != Ambiguous || dec.Attribution.Hops[0].Origin != Derived {
 			t.Fatalf("unexpected hops: %+v", dec.Attribution.Hops)
 		}
 	})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
 
 func insertResidentBinding(t *testing.T, db *sql.DB, id, session, procID, source string) {
@@ -79,16 +80,16 @@ func TestResidentExecutorAttribution(t *testing.T) {
 		}
 	}
 
-	t.Run("serial resident requests attribute cleanly; concurrent without handoff abstains; concurrent with handoff attributes both", func(t *testing.T) {
+	t.Run("one active window infers; overlap abstains even with transcript tokens", func(t *testing.T) {
 		db, paths := openTestStore(t)
 		db.SetMaxOpenConns(1)
 		holder := testInProcEnv{t: t, db: db, paths: paths}
 
-		insertResidentBinding(t, db, "bind-jupyter-1", "sess-j1", generationBoot + ":2000:20", "jupyter_kernel")
+		insertResidentBinding(t, db, "bind-jupyter-1", "sess-j1", generationBoot+":2000:20", "jupyter_kernel")
 		// Serial request 1: [2, 4]
 		correlationTool(t, db, "call-j1", "cell 1", 2, 4)
 		saveReq(t, db, holder, "sess-j1", "call-j1", 2, map[string]string{"code": "open('/work/data.csv')"})
-		insertResidentEvent(t, db, "evt-serial", "file_open", 2000, generationBoot + ":2000:20", "", 3)
+		insertResidentEvent(t, db, "evt-serial", "file_open", 2000, generationBoot+":2000:20", "", 3)
 
 		// Concurrent requests 2 & 3: [6, 10] and [7, 11]
 		correlationTool(t, db, "call-j2", "cell 2", 6, 10)
@@ -97,24 +98,23 @@ func TestResidentExecutorAttribution(t *testing.T) {
 		saveReq(t, db, holder, "sess-j1", "call-j3", 7, map[string]string{"handoff_ref": "msg-3"})
 
 		// Without handoff_ref during overlap -> Ambiguous!
-		insertResidentEvent(t, db, "evt-ambig", "file_open", 2000, generationBoot + ":2000:20", "", 8)
-		// With explicit handoff_ref during overlap -> Bound!
-		insertResidentEvent(t, db, "evt-bound-2", "file_open", 2000, generationBoot + ":2000:20", "msg-2", 8)
-		insertResidentEvent(t, db, "evt-bound-3", "file_open", 2000, generationBoot + ":2000:20", "msg-3", 9)
+		insertResidentEvent(t, db, "evt-ambig", "file_open", 2000, generationBoot+":2000:20", "", 8)
+		// Both the tool input and the event label can be self-reported.
+		insertResidentEvent(t, db, "evt-bound-2", "file_open", 2000, generationBoot+":2000:20", "msg-2", 8)
+		insertResidentEvent(t, db, "evt-bound-3", "file_open", 2000, generationBoot+":2000:20", "msg-3", 9)
 
 		r, err := CorrelateSyscallsWithReport(db, "run")
 		if err != nil {
 			t.Fatalf("correlate: %v", err)
 		}
-		if r.ResidentEdges != 3 || r.ResidentAmbiguous != 1 {
-			t.Fatalf("got ResidentEdges=%d ResidentAmbiguous=%d, want 3/1", r.ResidentEdges, r.ResidentAmbiguous)
+		if r.ResidentEdges != 1 || r.ResidentAmbiguous != 3 {
+			t.Fatalf("got ResidentEdges=%d ResidentAmbiguous=%d, want 1/3", r.ResidentEdges, r.ResidentAmbiguous)
 		}
 
 		rows, err := db.Query(`SELECT id, from_id, to_id FROM graph_edges WHERE run_id='run' AND edge_type=?`, EdgeAgentSyscall)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
 		edges := map[string]string{}
 		for rows.Next() {
 			var id, from, to string
@@ -125,11 +125,53 @@ func TestResidentExecutorAttribution(t *testing.T) {
 				edges[to] = from
 			}
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
 		if edges["runtime_event/evt-serial"] != "call-j1" ||
-			edges["runtime_event/evt-bound-2"] != "call-j2" ||
-			edges["runtime_event/evt-bound-3"] != "call-j3" ||
+			edges["runtime_event/evt-bound-2"] != "" ||
+			edges["runtime_event/evt-bound-3"] != "" ||
 			edges["runtime_event/evt-ambig"] != "" {
 			t.Fatalf("unexpected resident edges: %+v", edges)
 		}
+
+		check := func(eventID string, want correlation.Grade, origin correlation.Origin) {
+			t.Helper()
+			report, err := telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{RunID: "run", EventID: eventID})
+			if err != nil || len(report.Items) != 1 {
+				t.Fatalf("read %s: %+v, %v", eventID, report, err)
+			}
+			got := report.Items[0].Attribution
+			if got.Grade != want || len(got.Hops) == 0 || got.Hops[0].Origin != origin {
+				t.Fatalf("%s: want %s/%s, got %+v", eventID, want, origin, got)
+			}
+			events, err := telemetry.ListEventsFiltered(db, telemetry.Filter{RunID: "run"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := telemetry.AttachAttribution(db, events); err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				if event.ID == eventID {
+					if event.Attribution == nil || event.Attribution.Grade != want {
+						t.Fatalf("replay summary for %s: got %+v, want %s", eventID, event.Attribution, want)
+					}
+					return
+				}
+			}
+			t.Fatalf("no event %s", eventID)
+		}
+		check("evt-serial", correlation.Inferred, correlation.Harness)
+		// A stored dispatch prefix from an older build is not a receiver pin.
+		if _, err := db.Exec(`INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at)
+			SELECT ?,'run','call-j2','runtime_event/evt-bound-2','agent_syscall',object_hash,'now' FROM agent_context_entries
+			WHERE run_id='run' AND tool_call_id='call-j2'`, correlation.ResidentDispatchPrefix+"old"); err != nil {
+			t.Fatal(err)
+		}
+		check("evt-bound-2", correlation.Unknown, correlation.Derived)
 	})
 }

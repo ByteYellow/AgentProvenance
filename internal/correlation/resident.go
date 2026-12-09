@@ -23,16 +23,17 @@ const (
 // resident executor (e.g. Jupyter kernel, browser context, persistent shell,
 // or shared worker pool).
 type ResidentRequest struct {
-	ToolCallID string
-	RequestID  string
-	ExecutorID string
-	Start      time.Time
-	End        time.Time
-	HandoffRef string
-	Origin     Origin
-	Invocation string
-	Location   string
-	Rule       string
+	ToolCallID  string
+	RequestID   string
+	ExecutorID  string
+	Start       time.Time
+	End         time.Time
+	HandoffRef  string
+	EvidenceRef string
+	Origin      Origin
+	Invocation  string
+	Location    string
+	Rule        string
 }
 
 // ResidentOperation describes one observed runtime operation emitted by a
@@ -81,16 +82,17 @@ func ResolveResidentOperation(op ResidentOperation, requests []ResidentRequest) 
 			if req.ExecutorID != op.ExecutorID || req.ToolCallID == "" || req.HandoffRef != op.HandoffRef {
 				continue
 			}
-			if !req.Start.IsZero() && !op.At.IsZero() && op.At.Before(req.Start) {
-				continue
-			}
-			if !req.End.IsZero() && !op.At.IsZero() && op.At.After(req.End) {
+			if req.Start.IsZero() || req.End.IsZero() || op.At.IsZero() || op.At.Before(req.Start) || op.At.After(req.End) {
 				continue
 			}
 			matched = append(matched, req)
 		}
+		// A transcript token can rule out a candidate, but cannot identify
+		// which of several active calls owns a kernel operation.
 		if len(matched) == 1 {
-			return buildResidentAttribution(op, matched[0], true)
+			window := op
+			window.HandoffRef = ""
+			return ResolveResidentOperation(window, requests)
 		}
 		reasons := []Diagnostic{LifecycleConflict}
 		var cands []string
@@ -144,7 +146,7 @@ func ResolveResidentOperation(op ResidentOperation, requests []ResidentRequest) 
 			}),
 		}
 	case 1:
-		return buildResidentAttribution(op, active[0], false)
+		return buildResidentAttribution(op, active[0])
 	default:
 		cands := uniqueSortedCalls(active)
 		// Multiple distinct tool calls active on the same resident executor
@@ -157,7 +159,7 @@ func ResolveResidentOperation(op ResidentOperation, requests []ResidentRequest) 
 				reqIDs[r.RequestID] = true
 			}
 			if len(reqIDs) == 1 {
-				return buildResidentAttribution(op, active[0], false)
+				return buildResidentAttribution(op, active[0])
 			}
 		}
 		return ResidentDecision{
@@ -176,18 +178,10 @@ func ResolveResidentOperation(op ResidentOperation, requests []ResidentRequest) 
 	}
 }
 
-func buildResidentAttribution(op ResidentOperation, req ResidentRequest, handoff bool) ResidentDecision {
+func buildResidentAttribution(op ResidentOperation, req ResidentRequest) ResidentDecision {
 	rule := req.Rule
 	if rule == "" {
 		rule = ResidentExecutorMethod
-	}
-	origin := req.Origin
-	if origin == "" {
-		if handoff {
-			origin = Executor
-		} else {
-			origin = Harness
-		}
 	}
 	invocation := req.Invocation
 	if invocation == "" {
@@ -196,12 +190,6 @@ func buildResidentAttribution(op ResidentOperation, req ResidentRequest, handoff
 	location := req.Location
 	if location == "" {
 		location = LocationLocal
-	}
-	dispatchGrade := Inferred
-	dispatchVerif := "not_checked"
-	if handoff && origin == Executor {
-		dispatchGrade = Bound
-		dispatchVerif = "checked"
 	}
 	dispatchRefs := nonEmptyRefs(req.RequestID, req.HandoffRef)
 	if len(dispatchRefs) == 0 {
@@ -216,10 +204,10 @@ func buildResidentAttribution(op ResidentOperation, req ResidentRequest, handoff
 		},
 		From:         "tool/" + req.ToolCallID,
 		To:           execNode,
-		Grade:        dispatchGrade,
-		Origin:       origin,
+		Grade:        Inferred,
+		Origin:       Harness,
 		Rule:         rule,
-		Verification: dispatchVerif,
+		Verification: "not_checked",
 		Refs:         dispatchRefs,
 	}
 	hop2 := Hop{
@@ -229,10 +217,10 @@ func buildResidentAttribution(op ResidentOperation, req ResidentRequest, handoff
 		},
 		From:         execNode,
 		To:           "event/" + op.EventID,
-		Grade:        Verified,
-		Origin:       Independent,
+		Grade:        Inferred,
+		Origin:       Derived,
 		Rule:         rule,
-		Verification: "checked",
+		Verification: "not_checked",
 		Refs:         nonEmptyRefs(op.EventID, op.HandoffRef),
 	}
 	return ResidentDecision{

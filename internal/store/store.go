@@ -775,6 +775,15 @@ func ensureSchemaTx(db *sql.Tx) error {
 			PRIMARY KEY(host_id, observer_instance)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_local_codex_executor_run ON local_codex_executor_pins(run_id);`,
+		// Only a locally approved transport observation creates a pin. The
+		// portable event and its content-addressed frames carry no authority.
+		`CREATE TABLE IF NOT EXISTS local_resident_ipc_pins (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, call_node TEXT NOT NULL,
+			executor TEXT NOT NULL, request_id TEXT NOT NULL,
+			request_ref TEXT NOT NULL, reply_ref TEXT NOT NULL,
+			PRIMARY KEY(run_id,event_id), UNIQUE(run_id,executor,request_id),
+			UNIQUE(run_id,call_node)
+		);`,
 		`CREATE INDEX IF NOT EXISTS idx_codex_executor_registration_run ON provenance_objects(run_id,hash)
 			WHERE object_type='codex_executor_registration';`,
 		// Unified graph-attached signal model (the infra contract).
