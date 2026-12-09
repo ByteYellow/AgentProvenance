@@ -4,6 +4,11 @@ English | [中文](CHANGELOG.zh-CN.md)
 
 <a id="unreleased"></a>
 
+## Unreleased: workspace read retention
+
+- Successful workspace opens from interleaved readers can now accumulate in four bounded batches. A batch of 2 to 4 successful opens uses the existing v1 encoding; missing-path lookups (`ENOENT`) retain their own slot and budget.
+- Fixed Linux ARM64 scan, two runs per variant: successful opens retained rose from 66,111/73,728 (single slot) to 68,982/73,728 (short batches) to 73,728/73,728 (four slots). Each variant retained 24,576/24,576 missing-path lookups. [Draft release notes and remaining checks](docs/releases/v1.1.0.md).
+
 ## v1.0.0
 
 - Preserve the first CDP observer for a shared Chromium service worker when a duplicate session detaches. Concurrent tabs retain independent redirect evidence and worker requests remain visible in the HAR.

@@ -428,6 +428,13 @@ Kubernetes/K3s. Pod metadata connects events to workloads; disk buffering and
 late attribution handle events that arrive before their workload binding.
 Probe reports show the syscalls, DNS and TLS paths available in that environment.
 
+**Concurrent workspace reads (unreleased).** In a fixed Linux ARM64 scan of 512 generated
+Python packages by four processes, the four-slot sensor (`b7c798b`) retained all
+36,864 successful opens in each of two runs under the existing budget. The
+single-slot baseline retained 89.67% across its two runs. This measures event
+retention; real agent tool-call attribution is evaluated separately.
+[See the comparison and its denominators](docs/releases/v1.1.0.md).
+
 | Environment | Available workflow |
 | --- | --- |
 | Linux amd64 / arm64 | Agent sessions, command recording, native eBPF capture, queries and replay |
