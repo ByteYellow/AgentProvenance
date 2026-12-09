@@ -30,6 +30,18 @@ English | [简体中文](README.zh-CN.md)
 
 ---
 
+> **v1.1 Highlights (At a Glance):** Multi-hop execution attribution (`T1–T6`), four-slot workspace read retention, zero-edit Node/Python/Go T2 handoffs, and read-only `get_attribution` AI/MCP inspection — while keeping every v1.0 offline verification guarantee intact.
+>
+> | Area | v1.0.0 | v1.1.0 (in progress) |
+> | --- | --- | --- |
+> | Execution attribution | Subprocess & scope correlation | Full `T1–T6` hop chains (`verified`–`conflict`, 8 diagnostic codes), controlled Claude Bash & Codex observer, resident Jupyter/Chromium (`A2`), external `mcp-call`, DSSE provider statements |
+> | In-process T2 (`Node` / `Python` / `Go`) | Process-level only | Qualified ARM64 Node `libuv` read + write-intent (`openat_write`) with `--preload`; Python `t2_handoff` (`preload/sitecustomize.py`) & Go `runtimehandoff` (`LockOSThread`) with `local_runtime_t2_pins` trust boundary |
+> | Large-repo workspace reads | Single-slot `v1` (89.67% fixed scan) | Four-slot LRU `v2`/`v1` hybrid (**100% fixed-scan retention** within the same 16 MiB + 4 MiB budgets; 256 MiB streamed correlation cap) |
+> | AI/MCP & API | 9 AI tools | **10 AI tools** (adds read-only `get_attribution`) + OpenAPI 3.1 attribution schemas + `examples/v1.1-attribution/` |
+>
+> **30-second offline demo & verification:** `agentprov demo` (launches signed replays in browser) · `agentprov doctor --attribution --run <run> --json` · `agentprov ai call get_attribution --input '{"run":"<run>"}'`
+> Jump to: [Execution attribution](docs/execution-attribution.md) · [Harness support](docs/harness-attribution.md) · [v1.1 examples](examples/v1.1-attribution/README.md) · [v1.1 draft notes](docs/releases/v1.1.0.md) *(ARM64 verified; native `x86_64` retest deferred)*
+
 **Git-like provenance for agent execution:** record → inspect → trace → compare → verify.
 
 AgentProvenance connects three parts of an execution: what the agent was asked

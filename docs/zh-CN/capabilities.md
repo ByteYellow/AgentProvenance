@@ -100,7 +100,12 @@ agentprov telemetry ingest --raw-event raw-execve-1 --pid <pid> \
 agentprov telemetry ingest-jsonl --format tetragon --file tetragon-events.jsonl
 agentprov telemetry ingest-jsonl --format native --file agentprov-sensor-events.jsonl
 agentprov telemetry ingest-falco --file falco-events.jsonl
+agentprov telemetry import-runtime-handoff --run <run_id> --file runtime-t2.jsonl --local-pin --json
+agentprov telemetry node-worker --run <run_id> --session <session_id> --node <node> --marker <mark.node> --workspace <dir> --file <name> --preload --request <id>
+agentprov ai call get_attribution --input '{"run":"<run_id>","limit":50}'
 ```
+
+涵盖 Python/Go 进程内 T2 交接、Node.js `--preload` 写入意向打开、外部 `mcp-call` 与提供方签名声明的可运行示例见 [examples/v1.1-attribution](../../examples/v1.1-attribution/README.zh-CN.md)。
 
 `ingest-jsonl` 会生成遥测批次清单，记录输入文件哈希、映射后的事件 ID 及其哈希、
 接收摘要和逐行处理结果，便于追溯一批数据的来源与处理过程。

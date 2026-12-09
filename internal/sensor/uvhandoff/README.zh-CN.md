@@ -9,16 +9,19 @@ A4 回答一个具体问题：产品登记的哪个请求，把一次工作区�
 ```sh
 agentprov --data-dir "$STORE" telemetry node-worker --run "$RUN" --session "$SESSION" \
   --node "$NODE" --marker "$MARKER" --workspace "$WORK" --file input --request left --request right
+# 零源码改动模式：通过 AsyncLocalStorage 自动包裹 Node fs.open / fs.promises.open
+agentprov --data-dir "$STORE" telemetry node-worker --run "$RUN" --session "$SESSION" \
+  --node "$NODE" --marker "$MARKER" --workspace "$WORK" --file input --module "$HANDLER" --preload --request left --request right
 agentprov --data-dir "$STORE" telemetry correlations --run "$RUN" --event "$EVENT" --json
 ```
 
-首条命令会实际派发只读打开，返回登记 ID 和事件 ID。也可用绝对路径 `--module` 指定受信任的 CommonJS 处理器：它接收 `{request,call,file,submit}`，在发起原生异步操作的同步代码外调用一次 `submit(fn)`，并等待工作完成。同组请求在产品收到整组完成确认前都处于未完成状态。观察器直接调用本地探针取得封存结果，命令没有导入“内核记录 JSON”的入口。
+首条命令会实际派发打开操作，返回登记 ID 和事件 ID。也可用绝对路径 `--module` 指定受信任的 CommonJS 处理器：它接收 `{request,call,file,submit}`，在发起原生异步操作的同步代码外调用一次 `submit(fn)`，并等待工作完成。附加 `--preload` 时，产品会自动加载内嵌的零改码预加载包装器（`internal/uvexec/preload.cjs`），通过 `AsyncLocalStorage` 自动包裹 `fs.open`、`fs.readFile`、`fs.writeFile`、`fs.appendFile` 和 `fs.promises.*`，无需修改业务 handler 源码。同组请求在产品收到整组完成确认前都处于未完成状态。观察器直接调用本地探针取得封存结果，命令没有导入“内核记录 JSON”的入口。
 
 - **派发是 bound。** 产品登记 token 和调用，探针跟踪提交、worker 取件与返回。读回按 `agentprov.resident_executor/v1` 把调用绑定到本轮提交代次，来源是 `executor_attested`。
-- **操作是 verified。** 本地内核见证实际线程代次、登记文件的挂载点和 inode、`fd_install` 与成功的 `openat` 返回值。查询中的 `worker_observation` 给出 TID、线程出生时刻、系统调用起始单调时间、FD、请求代次，以及当时是否处于 libuv worker 调用内。工作项地址仅留在内核临时映射中。
+- **操作是 verified。** 本地内核见证实际线程代次、登记文件的挂载点和 inode、`fd_install` 与成功的 `openat` 返回值及打开标志位（`open_flags`、`write_intent` 以及区分只读的 `openat` 与写入意向的 `openat_write`）。查询中的 `worker_observation` 给出 TID、线程出生时刻、系统调用起始单调时间、FD、打开标志、请求代次，以及当时是否处于 libuv worker 调用内。工作项地址仅留在内核临时映射中。
 - **缺身份时保留未知。** 两个在途请求共享 worker、打开又没有 token 时，返回 `ambiguous/shared_worker`；同进程主线程直接打开只确认 OS 操作，调用归属为 `unknown`。未支持镜像、权限不足、没有观察到支持的 I/O 会留下覆盖事件，读回为 `telemetry_degraded` 或 `missing_execution_identity`。
 
-范围只包含登记目录直接包含的一个现有普通文件及成功的只读 `openat`。不采文件内容；目录外硬链接、其他进程、失败打开和仅经 io_uring 的操作不进入该条文件归属链。原生探针的编译、镜像摘要和独立协议见[英文说明](README.md)。
+范围包含登记目录直接包含的一个现有普通文件及其成功的只读或写入意向（`O_WRONLY`/`O_RDWR`/`O_CREAT`/`O_TRUNC`/`O_APPEND`）`openat`。写入意向标志捕获已在 ARM64 Linux 6.8 + Node 26.8.1 上通过实机测试 `TestWriteIntentOpenLive` 验证（`read=0x80000`、`trunc=0x80241`、`append=0x80441`，未标注写入保持未归属）。不采文件内容；目录外硬链接、其他进程、失败打开和仅经 io_uring 的操作不进入该条文件归属链。原生探针的编译、镜像摘要和独立协议见[英文说明](README.md)。
 
 ## 本地证据与可移交结果
 

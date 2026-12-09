@@ -12,14 +12,21 @@ process; the sensor never scans for agents or enables general host capture.
 ```sh
 agentprov --data-dir "$STORE" telemetry node-worker --run "$RUN" --session "$SESSION" \
   --node "$NODE" --marker "$MARKER" --workspace "$WORK" --file input --request left --request right
+# Zero-source-edit mode: wrap unmodified Node fs.open / fs.promises.open via AsyncLocalStorage
+agentprov --data-dir "$STORE" telemetry node-worker --run "$RUN" --session "$SESSION" \
+  --node "$NODE" --marker "$MARKER" --workspace "$WORK" --file input --module "$HANDLER" --preload --request left --request right
 agentprov --data-dir "$STORE" telemetry correlations --run "$RUN" --event "$EVENT" --json
 ```
 
-The first command dispatches real read-only opens and returns registration and
+The first command dispatches real opens and returns registration and
 event IDs. An optional absolute `--module` selects a trusted cooperating
 CommonJS handler receiving `{request,call,file,submit}`: call `submit(fn)`
 once, around the synchronous issuance of the native async operation, and await
-completion before returning. The group has one acknowledgement barrier; its
+completion before returning. Passing `--preload` loads the embedded zero-edit
+Node preload wrapper (`internal/uvexec/preload.cjs`), which automatically
+brackets `fs.open`, `fs.readFile`, `fs.writeFile`, `fs.appendFile`, and
+`fs.promises.*` using `AsyncLocalStorage` without requiring handler source edits.
+The group has one acknowledgement barrier; its
 requests stay outstanding at the controller until then. A privileged observer
 launches the child with the non-root invoking UID/GID and no inherited secrets.
 The command accepts neither a batch file nor a claimed kernel event.
@@ -28,9 +35,11 @@ The query uses `agentprov.resident_executor/v1`. The checked product dispatch
 to a submission generation is **bound / executor_attested**. The actual thread
 lifetime and successful file operation are **verified / independently_witnessed**
 by the local sensor. `worker_observation` exposes TID, thread birth, monotonic
-open start, installed FD, generation and whether execution was inside the libuv
-worker call. Without a token, two outstanding requests on an observed worker
-stay ambiguous (`shared_worker`); a direct main-thread open stays unknown.
+open start, installed FD, open flags (`open_flags`, `write_intent`, and
+`operation: "openat"` vs `"openat_write"`), generation and whether execution was
+inside the libuv worker call. Without a token, two outstanding requests on an
+observed worker stay ambiguous (`shared_worker`); a direct main-thread open stays
+unknown.
 
 The receiver keeps the original sealed batch locally. Readback rehashes the
 admitted operation, kernel row and dispatch registration. Dashboard export
@@ -90,12 +99,16 @@ at a broader scope. The command exits nonzero for:
 - `invalid`: malformed control input or conflicting dispatch registration.
 
 Scope is one cooperative main submitter, classic worker dispatch and successful
-read-only openat. Failed opens, io_uring-only execution, generic JS agents,
-other filesystems/versions/architectures and unmodified non-cooperating callers
-are outside this package. In particular this is not general attribution for
-native Claude tools. An unsupported image or no supported tagged IO produces
-a product coverage event with unknown attribution and telemetry_degraded.
-Maximum 1,024 result rows, unique tokens and tracked work addresses per epoch.
+read-only or write-intent (`O_WRONLY`/`O_RDWR`/`O_CREAT`/`O_TRUNC`/`O_APPEND`)
+`openat` on the enrolled file. Failed opens, io_uring-only execution, generic JS
+agents, other filesystems/versions/architectures and unmodified non-cooperating
+callers (without `--preload`) are outside this package. In particular this is not
+general attribution for native Claude tools. An unsupported image or no supported
+tagged IO produces a product coverage event with unknown attribution and
+`telemetry_degraded`. Maximum 1,024 result rows, unique tokens and tracked work
+addresses per epoch. Live write-intent flag capture is verified on ARM64 Linux
+via `TestWriteIntentOpenLive` (`read=0x80000`, `trunc=0x80241`, `append=0x80441`,
+unmarked writes unattributed).
 
 ## Qualification and replay
 

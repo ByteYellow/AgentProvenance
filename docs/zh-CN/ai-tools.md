@@ -2,7 +2,7 @@
 
 [English](../ai-tools.md) | 中文
 
-以下九个工具共用于 `ai call`、stdio MCP 和模型工具描述。参数名及系统生成的 JSON 字段保持英文。
+以下十个工具共用于 `ai call`、stdio MCP 和模型工具描述。参数名及系统生成的 JSON 字段保持英文。
 接入步骤见 [AI 接入指南](ai-access.md)。
 
 工具分为查询、预检和上下文写入。`bind_scope` 与 `record_tool_call` 写入应用上下文；其他工具只读。预检和上下文写入均不启动命令。
@@ -56,6 +56,17 @@
 
 未知参数会被拒绝。该工具只读，不修改主机策略或证据。
 分析上限与关联语义见[审计关联](telemetry-schema.md#查询运行时关联)。
+
+## `get_attribution`：查询执行归因
+
+查询 v1.1 执行归因链（`agentprov.execution_attribution/v1`），返回 `event_grades`（`verified|bound|inferred|ambiguous|unknown|conflict`）、`event_mechanisms`、`event_reasons`（8 类诊断码）以及逐条事件的跳点与 `worker_observation`。只读，不修改绑定或证据。
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `run` | `string` | 是 | 精确的执行 ID |
+| `event` | `string` | 否 | 可选的单个事件 ID |
+| `grade` | `string` | 否 | 可选归因等级筛选（`verified`、`bound`、`inferred`、`ambiguous`、`unknown`、`conflict`） |
+| `limit` | `integer` | 否 | 最多返回 1–500 条明细（默认 100；汇总计数覆盖全部匹配事件） |
 
 ## `get_timeline`：查询时间线
 

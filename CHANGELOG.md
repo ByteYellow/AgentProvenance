@@ -8,9 +8,12 @@ English | [中文](CHANGELOG.zh-CN.md)
 
 - Bind controlled Claude Bash attempts to the observed child process. Keep launch evidence separate from tool-call attribution when reviewing native sessions.
 - Read resident executor, external MCP, remote delivery and provider claims as separate evidence hops. Selective exports recalculate the grade from included evidence.
-- Add opt-in Node worker observation for registered Linux ARM64 builds and document the lightweight Harness contract, with Kimi mappings, historical Grok compatibility and a live Pydantic AI example.
+- Add opt-in Node worker observation for registered Linux ARM64 builds (now supporting both read-only and write-intent `openat_write` opens plus zero-edit `telemetry node-worker --preload`, verified live on ARM64 Linux 6.8 + Node 26.8.1) and document the lightweight Harness contract, with Kimi mappings, historical Grok compatibility and a live Pydantic AI example.
+- Add Python (`agentprov.t2_handoff`, zero-edit `python/agentprov/preload/sitecustomize.py`) and Go (`internal/runtimehandoff` with `runtime.LockOSThread`) in-process T2 handoff receipts (`agentprov.runtime_t2_handoff/v1`), imported via `telemetry import-runtime-handoff` with SHA-256 `local_runtime_t2_pins` trust-boundary enforcement across query, provenance lens, and selective replay exports.
+- Add read-only `get_attribution` built-in AI/MCP tool (10th tool), OpenAPI 3.1 execution attribution schemas, Linux release packaging for `agentprov-codex-observer`, v1.1 `deploy/` templates, and runnable `examples/v1.1-attribution/` examples.
+- Raise streamed correlation event-input cap to 256 MiB (`maxCorrelationEventBytes`) to prevent 64 MiB crashes on large expanded `v2` captures (`P37`, 51,379 events).
 - Successful workspace opens from interleaved readers can now accumulate in four bounded batches. A batch of 2 to 4 successful opens uses the existing v1 encoding; missing-path lookups (`ENOENT`) retain their own slot and budget.
-- Fixed Linux ARM64 scan, two runs per variant: successful opens retained rose from 66,111/73,728 (single slot) to 68,982/73,728 (short batches) to 73,728/73,728 (four slots). Each variant retained 24,576/24,576 missing-path lookups. [Draft release notes and remaining checks](docs/releases/v1.1.0.md).
+- Fixed Linux ARM64 scan, two runs per variant: successful opens retained rose from 66,111/73,728 (single slot) to 68,982/73,728 (short batches) to 73,728/73,728 (four slots). Each variant retained 24,576/24,576 missing-path lookups. Post-unseal 30-seat native ARM64 regression (`19a483e`) reached 94.97% Run / 92.26% Call on Claude Code and 94.14% Run / 73.36% Call on Codex with 0 wrong attributions (`x86_64` retest deferred). [Draft release notes and remaining checks](docs/releases/v1.1.0.md).
 
 ## v1.0.0
 

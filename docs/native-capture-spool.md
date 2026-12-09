@@ -60,6 +60,15 @@ To keep one operation per line, set `--workspace-read-max-events 16384`
 explicitly. Any positive event limit, a spread interval or another profile
 disables batching.
 
+> **Mega-repository scan tuning:** With four-slot `v2` batching enabled under the
+> default `balanced` profile, very large scans can occasionally hit the default
+> 16,384 wire-record cap (`event_budget_excluded > 0` in `workspace_read_coverage`)
+> while the 16 MiB ordinary byte budget still has headroom. Keeping the default
+> `16384` preserves the frozen wire budget; operators investigating mega-repo
+> scans may explicitly pass `--workspace-read-max-events=32768` (note that an
+> explicit positive limit disables batching, so adjust `--workspace-read-max-bytes`
+> if unbatched lines exceed 16 MiB).
+
 In `balanced`, successful opens and verified `ENOENT` lookups have separate
 budgets (16 MiB and 4 MiB by default). Once a lane reaches one eighth of
 either its byte or count allowance, it compresses single records when smaller.

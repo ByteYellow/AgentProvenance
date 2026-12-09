@@ -103,6 +103,110 @@ components:
         queued_spool: { type: [integer, "null"] }
         queued_spool_bytes: { type: [integer, "null"] }
         native_capture: { type: object, additionalProperties: true }
+    AttributionGrade:
+      type: string
+      enum: [verified, bound, inferred, ambiguous, unknown, conflict]
+    AttributionOrigin:
+      type: string
+      enum: [independently_witnessed, executor_attested, harness_reported, provider_attested, agent_asserted, derived]
+    AttributionDiagnostic:
+      type: string
+      enum:
+        - missing_execution_identity
+        - shared_worker
+        - missing_dispatch_receipt
+        - ambiguous_candidates
+        - lifecycle_conflict
+        - clock_uncertainty
+        - capture_budget_exhausted
+        - telemetry_degraded
+    AttributionHop:
+      type: object
+      required: [from, to, grade, origin, rule_version, verification]
+      properties:
+        mechanism: { type: string, description: "Observed mechanism, e.g. subprocess, in_process, resident_executor, external_mcp." }
+        invocation: { type: string, description: "Invocation channel, e.g. direct, ipc, remote." }
+        location: { type: string, description: "Execution location, e.g. local, remote." }
+        from: { type: string }
+        to: { type: string }
+        grade: { $ref: "#/components/schemas/AttributionGrade" }
+        origin: { $ref: "#/components/schemas/AttributionOrigin" }
+        rule_version: { type: string }
+        verification: { type: string }
+        evidence_refs: { type: array, items: { type: string } }
+        reasons: { type: array, items: { $ref: "#/components/schemas/AttributionDiagnostic" } }
+    ExecutionAttribution:
+      type: object
+      required: [rule_version, grade]
+      properties:
+        rule_version: { type: string, enum: [agentprov.execution_attribution/v1] }
+        grade: { $ref: "#/components/schemas/AttributionGrade" }
+        mechanism: { type: string }
+        reasons: { type: array, items: { $ref: "#/components/schemas/AttributionDiagnostic" } }
+        hops: { type: array, items: { $ref: "#/components/schemas/AttributionHop" } }
+    WorkerObservation:
+      type: object
+      properties:
+        operation: { type: string, description: "e.g. openat (read-only) or openat_write (write-intent open)." }
+        write_intent: { type: boolean }
+        open_flags: { type: integer, minimum: 0 }
+        thread_id: { type: integer }
+        thread_birth_ns: { type: integer }
+        open_start_ns: { type: integer }
+        fd: { type: integer }
+        in_worker: { type: boolean }
+        generation: { type: integer }
+        token: { type: integer }
+    RuntimeHandoffReceipt:
+      type: object
+      required: [schema, runtime, mode, run_id, call_id, generation, pid, worker_tid, worker_enter_ns, worker_exit_ns]
+      properties:
+        schema: { type: string, enum: [agentprov.runtime_t2_handoff/v1] }
+        runtime: { type: string, enum: [python, go] }
+        mode: { type: string, enum: [asyncio_inline, thread_pool_executor, go_locked_thread, go_unbound] }
+        run_id: { type: string }
+        session_id: { type: string }
+        call_id: { type: string }
+        request_id: { type: string }
+        generation: { type: integer, minimum: 1 }
+        process_id: { type: string }
+        pid: { type: integer, minimum: 1 }
+        submit_tid: { type: integer }
+        worker_tid: { type: integer }
+        locked_os_thread: { type: boolean }
+        goroutine_label: { type: string }
+        operation: { type: string }
+        target: { type: string }
+        submit_ns: { type: integer }
+        worker_enter_ns: { type: integer }
+        worker_exit_ns: { type: integer }
+        receipt_id: { type: string }
+    CorrelationEvidenceItem:
+      type: object
+      required: [attribution, event, match]
+      properties:
+        attribution: { $ref: "#/components/schemas/ExecutionAttribution" }
+        worker_observation: { $ref: "#/components/schemas/WorkerObservation" }
+        event: { type: object, additionalProperties: true }
+        raw_identity: { type: object, additionalProperties: true }
+        resolved_context: { type: object, additionalProperties: true }
+        binding: { type: [object, "null"], additionalProperties: true }
+        match: { type: object, additionalProperties: true }
+        native_launch: { type: [object, "null"], additionalProperties: true }
+        drilldowns: { type: array, items: { type: string } }
+    CorrelationReport:
+      type: object
+      required: [schema_version, result_set_id, page_hash, count, correlations]
+      properties:
+        schema_version: { type: string, enum: [agentprovenance.telemetry_correlations/v1] }
+        run_id: { type: string }
+        event_id: { type: string }
+        result_set_id: { type: string }
+        page_hash: { type: string }
+        count: { type: integer, minimum: 0 }
+        correlations: { type: array, items: { $ref: "#/components/schemas/CorrelationEvidenceItem" } }
+        executor_registrations: { type: array, items: { type: object, additionalProperties: true } }
+        event_mechanisms: { type: object, additionalProperties: { type: integer, minimum: 0 } }
       additionalProperties: true
 paths:
   /v1/execution-readiness:
@@ -287,7 +391,7 @@ paths:
         The recorded execution scope is separate; no retry ordinal is assigned.
       parameters: [ { $ref: "#/components/parameters/run" }, { name: event, in: query, schema: { type: string } } ]
       responses:
-        "200": { description: correlation evidence, content: { application/json: { schema: { $ref: "#/components/schemas/VersionedEnvelope" } } } }
+        "200": { description: correlation evidence, content: { application/json: { schema: { $ref: "#/components/schemas/CorrelationReport" } } } }
   /v1/telemetry/producer-health:
     get:
       operationId: telemetry_producer_health
