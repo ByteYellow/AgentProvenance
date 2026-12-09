@@ -36,6 +36,26 @@
 
 ## 复算与重采
 
+### 签名包的离线页面验收
+
+从同一份 ARM64 采集生成有交接、无交接两份 `derived` 选择性导出。在两个临时库中分别追加一条本机导出进程的观测作为排除对照；清单逐 ID 核实各包保留 2 个调用和 2 条 socket 事件、排除 1 条对照。接收端用导出前固定的测试公钥独立验证 ZIP 和解压目录；私钥临时生成并销毁。签名覆盖派生包，浏览器顶部的验签提示与外部 CLI 验签结果分别记录。
+
+在断网 Chrome 中从各包的 `index.html` 打开 **Graph → Raw → 对应的 network_connect**。**Summary** 显示 PID 和进程键，有交接时还显示调用 ID；**Events → 展开事件** 显示归因等级。两条有交接事件分别显示 Bound 和正确 owner；两条无交接事件均显示 Ambiguous、`candidate_count: 2` 和两个候选绑定 ID，owner 为空。**页面缺口：**事件详情没有把候选绑定 ID 展开成调用 ID。[四条页面 JSON 摘要](../../internal/hooksbridge/testdata/a5/file-reader-summary.json)将实际页面字段与 CLI 解析的绑定到调用映射分列。两页均为 `file:`，HTTP(S) 请求数为 0。
+
+**两层真值：**接收端用 `SO_PEERCRED` 与存活进程的 `/proc` 记录，独立确认哪个进程连接了 socket。进程对应哪个工具调用，来自受控执行器放行子进程前记录的派发标签。进程键最后一段 `115269546` 是 `/proc/PID/stat` 第 22 字段的启动 **ticks**；页面显示原始 `process_id`，未标注为 ns。
+
+绑定候选二进制时直接复用它，无需重新构建。另需 Python 3、Node.js、可通过 `require('playwright')` 加载的 Playwright 和本机 Chrome；目标目录必须尚不存在：
+
+```sh
+p=internal/hooksbridge/testdata/a5
+python3 -B "$p/export_reader.py" "$B1_BIN" output/a5-b1-reader
+node "$p/check_reader.cjs" output/a5-b1-reader
+```
+
+`page-summary.json` 记录浏览器版本、签名清单绑定的二进制 SHA-256 和实际页面结果；同目录保留两份 ZIP、接收端公开信任策略、验签报告和四张截图。此次留档的二进制 SHA-256 为 `0823253cb810fa1aad9a7b0c14b32eb25cbc0b258ca6ddee8566d6fa97451d96`。
+
+### 原始采集
+
 在仓库根目录执行；离线构建需要已缓存 Go 依赖，并安装 Python 3：
 
 ```sh

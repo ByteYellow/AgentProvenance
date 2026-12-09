@@ -36,6 +36,26 @@ Background submissions, missing operands, conflicting path aliases and unknown t
 
 ## Reproduce
 
+### Signed offline reader
+
+Two selective `derived` exports use the same ARM64 capture. Each temporary store also gets a local exporter-process observation as an exclusion control. The selection inventory retains exactly the two calls and two socket events and excludes the control by ID. A recipient policy pins the disposable test exporter's public key before export; the CLI verifies both the ZIP and its extracted directory. The private key is discarded. The signature covers the derived package; the browser banner and the external verifier report are separate.
+
+In offline Chrome, open each extracted `index.html`, then **Graph → Raw → network_connect**. **Summary** shows the PID, process key and, for a bound event, the owner call ID. **Events → expand event** shows the attribution grade. Both dispatch rows show Bound with the correct owners. Both no-dispatch rows show Ambiguous, two binding IDs, `candidate_count: 2` and no owner. **Reader gap:** the event inspector does not resolve those candidate bindings to call IDs. The [four rendered results](../internal/hooksbridge/testdata/a5/file-reader-summary.json) separate page fields from the CLI binding-to-call map. Both pages used `file:` with zero HTTP(S) attempts.
+
+**Two sources of truth:** the independent receiver's `SO_PEERCRED` and live procfs observations identify the socket peer. Call labels come from the controlled executor's dispatch records taken before releasing each child. The final component, `115269546`, is Linux procfs stat field 22 in **clock ticks**. The UI shows it in the opaque `process_id`, not as nanoseconds.
+
+To check an existing candidate without rebuilding, use Python 3, Node.js with a resolvable Playwright module, installed Chrome and a new output directory:
+
+```sh
+p=internal/hooksbridge/testdata/a5
+python3 -B "$p/export_reader.py" "$B1_BIN" output/a5-b1-reader
+node "$p/check_reader.cjs" output/a5-b1-reader
+```
+
+The directory retains the signed ZIPs, public trust policy, verifier reports, four screenshots and `page-summary.json` with the browser version and manifest-bound executable digest. The archived check used SHA-256 `0823253cb810fa1aad9a7b0c14b32eb25cbc0b258ca6ddee8566d6fa97451d96`.
+
+### Original capture
+
 From the repository root, with Go dependencies cached and Python 3 installed:
 
 ```sh

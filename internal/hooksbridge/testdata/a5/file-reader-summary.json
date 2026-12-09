@@ -1,0 +1,89 @@
+{
+  "browser": "155.0.8059.85",
+  "views": {
+    "dispatch": {
+      "zip_sha256": "f920e87ce6ceb890cb9a68578497799baae6efd786c658d2f25311723a84d139",
+      "exporter_binary_sha256": "0823253cb810fa1aad9a7b0c14b32eb25cbc0b258ca6ddee8566d6fa97451d96",
+      "integrity": "passed",
+      "trusted_exporter": true,
+      "protocol": "file:",
+      "online": false,
+      "http_attempts": 0,
+      "excluded_records": 1,
+      "rows": [
+        {
+          "pid": 4148633,
+          "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148633:115269546",
+          "start_ticks": 115269546,
+          "event": "evt-23f6f25b5cf5",
+          "page_grade": "Execution attribution · Bound",
+          "page_owner": "pyd_ai_52993d17fd524f30be508598edf6728a",
+          "page_candidate_count": 0,
+          "page_candidate_bindings": [],
+          "page_candidate_calls": [],
+          "cli_binding_to_call": {}
+        },
+        {
+          "pid": 4148632,
+          "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148632:115269546",
+          "start_ticks": 115269546,
+          "event": "evt-0d49835032a7",
+          "page_grade": "Execution attribution · Bound",
+          "page_owner": "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264",
+          "page_candidate_count": 0,
+          "page_candidate_bindings": [],
+          "page_candidate_calls": [],
+          "cli_binding_to_call": {}
+        }
+      ]
+    },
+    "scope_only": {
+      "zip_sha256": "838e9dd081ef3c68066c80139bfc76392926d3b95a597aaf9f1888a49e9be24a",
+      "exporter_binary_sha256": "0823253cb810fa1aad9a7b0c14b32eb25cbc0b258ca6ddee8566d6fa97451d96",
+      "integrity": "passed",
+      "trusted_exporter": true,
+      "protocol": "file:",
+      "online": false,
+      "http_attempts": 0,
+      "excluded_records": 1,
+      "rows": [
+        {
+          "pid": 4148633,
+          "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148633:115269546",
+          "start_ticks": 115269546,
+          "event": "evt-3345a219933d",
+          "page_grade": "Execution attribution · Ambiguous · Multiple candidates",
+          "page_owner": null,
+          "page_candidate_count": 2,
+          "page_candidate_bindings": [
+            "bind-b846600fb510",
+            "bind-f0103328f5ee"
+          ],
+          "page_candidate_calls": [],
+          "cli_binding_to_call": {
+            "bind-b846600fb510": "pyd_ai_52993d17fd524f30be508598edf6728a",
+            "bind-f0103328f5ee": "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264"
+          }
+        },
+        {
+          "pid": 4148632,
+          "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148632:115269546",
+          "start_ticks": 115269546,
+          "event": "evt-48f7a58b5fec",
+          "page_grade": "Execution attribution · Ambiguous · Multiple candidates",
+          "page_owner": null,
+          "page_candidate_count": 2,
+          "page_candidate_bindings": [
+            "bind-b846600fb510",
+            "bind-f0103328f5ee"
+          ],
+          "page_candidate_calls": [],
+          "cli_binding_to_call": {
+            "bind-b846600fb510": "pyd_ai_52993d17fd524f30be508598edf6728a",
+            "bind-f0103328f5ee": "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264"
+          }
+        }
+      ]
+    }
+  }
+}

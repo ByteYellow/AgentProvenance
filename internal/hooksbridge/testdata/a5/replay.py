@@ -85,6 +85,7 @@ def replay(binary, directory, capture, with_dispatch):
                   and alternatives == sorted(calls), f"guessed call: {item}")
         print(json.dumps(dict(view="dispatch" if with_dispatch else "scope_only",
                               process=key, grade=grade, call=owner, candidates=alternatives)))
+    return report, candidates
 
 
 if __name__ == "__main__":
