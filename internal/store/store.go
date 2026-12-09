@@ -14,7 +14,7 @@ import (
 )
 
 const DefaultDataDir = ".agentprov"
-const SchemaVersion = 29
+const SchemaVersion = 30
 
 type Paths struct {
 	Root       string
