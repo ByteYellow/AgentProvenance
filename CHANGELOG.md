@@ -4,8 +4,11 @@ English | [中文](CHANGELOG.zh-CN.md)
 
 <a id="unreleased"></a>
 
-## Unreleased: workspace read retention
+## Unreleased: execution attribution and workspace reads
 
+- Bind controlled Claude Bash attempts to the observed child process. Keep launch evidence separate from tool-call attribution when reviewing native sessions.
+- Read resident executor, external MCP, remote delivery and provider claims as separate evidence hops. Selective exports recalculate the grade from included evidence.
+- Add opt-in Node worker observation for registered Linux ARM64 builds and document the lightweight Harness contract, with Kimi mappings, historical Grok compatibility and a live Pydantic AI example.
 - Successful workspace opens from interleaved readers can now accumulate in four bounded batches. A batch of 2 to 4 successful opens uses the existing v1 encoding; missing-path lookups (`ENOENT`) retain their own slot and budget.
 - Fixed Linux ARM64 scan, two runs per variant: successful opens retained rose from 66,111/73,728 (single slot) to 68,982/73,728 (short batches) to 73,728/73,728 (four slots). Each variant retained 24,576/24,576 missing-path lookups. [Draft release notes and remaining checks](docs/releases/v1.1.0.md).
 
