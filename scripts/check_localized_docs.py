@@ -57,7 +57,9 @@ def main():
         ["git", "ls-files", "-z", "--", "*.md"], cwd=ROOT
     ).decode().split("\0")
     files = [ROOT / name for name in tracked if name]
-    chinese = [p for p in files if "zh-CN" in p.parts or p.name.endswith(".zh-CN.md")]
+    # Research manuscripts retain the filenames used by their typesetter.
+    chinese = [p for p in files if "zh-CN" in p.parts or p.name.endswith(".zh-CN.md") or
+               (p.parent.name == "paper" and p.name == "paper-zh.md")]
     errors = []
     for path in files:
         relative = path.relative_to(ROOT)
@@ -68,6 +70,8 @@ def main():
         if path in chinese or path.name in {"AGENTS.md", "SKILL.md"}:
             continue
         candidates = [path.with_name(path.stem + ".zh-CN.md")]
+        if path.parent.name == "paper" and path.name == "paper-en.md":
+            candidates.append(path.with_name("paper-zh.md"))
         if path == ROOT / "SECURITY.md":
             candidates.append(ROOT / "docs/zh-CN/security.md")
         if path.is_relative_to(ROOT / "docs"):
@@ -84,6 +88,9 @@ def main():
             url = urlsplit(target)
             if url.scheme or url.netloc:
                 continue
+            if (path.name == "paper-zh.md" and (path.parent / "figures.py").is_file() and
+                    target in {"loss.png", "ladder.png", "budget.png"}):
+                continue  # The paper build writes these figures next to the rendered manuscript.
             destination = path.parent / unquote(url.path) if url.path else path
             count += 1
             if not destination.exists():

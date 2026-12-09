@@ -3016,6 +3016,7 @@
   "Documentation": "文档",
   "Getting started": "使用入门",
   "Trace and compare": "追溯与比较",
+  "Harness attribution": "Harness 接入",
   "Linux, KVM and Kubernetes": "Linux、KVM 与 Kubernetes",
   "Controlled remote workspace": "受控远端工作区",
   "Runtime adapters": "运行时适配",

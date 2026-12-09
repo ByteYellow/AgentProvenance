@@ -17,6 +17,7 @@ import (
 //go:embed derived-evidence.md zh-CN/derived-evidence.md
 //go:embed workspace.md zh-CN/workspace.md runtime-adapters.md zh-CN/runtime-adapters.md
 //go:embed validation/kata-qemu.md zh-CN/validation/kata-qemu.md
+//go:embed execution-attribution.md zh-CN/execution-attribution.md harness-attribution.md zh-CN/harness-attribution.md
 var Files embed.FS
 
 type Entry struct{ ID, Title, Path, Group string }
@@ -53,6 +54,7 @@ func Catalog() []Entry {
 		{"gvisor-seccheck", "gVisor collection", "docs/gvisor-seccheck.md", "Record and deploy"},
 		{"demo-library", "Choose an investigation", "docs/demo-library.md", "Investigate evidence"},
 		{"graph", "Trace and compare", "docs/graph-commands.md", "Investigate evidence"},
+		{"execution-attribution", "Execution attribution", "docs/execution-attribution.md", "Investigate evidence"},
 		{"derived-evidence", "Evidence delivery and verification", "docs/derived-evidence.md", "Investigate evidence"},
 		{"security", "Security and policies", "docs/security-commands.md", "Investigate evidence"},
 		{"compliance", "Compliance evidence", "docs/compliance.md", "Investigate evidence"},
@@ -61,11 +63,12 @@ func Catalog() []Entry {
 		{"ai-access", "API access and permissions", "docs/ai-access.md", "Integrate"},
 		{"python", "Python integration", "docs/python-sdk.md", "Integrate"},
 		{"telemetry", "Telemetry schema", "docs/telemetry-schema.md", "Integrate"},
+		{"harness-attribution", "Harness attribution", "docs/harness-attribution.md", "Integrate"},
 		{"notebook-context", "Notebook context", "docs/notebook-context.md", "Integrate"},
 		{"browser-context", "Browser context", "docs/browser-context.md", "Integrate"},
 		{"comparisons", "Related projects", "docs/comparisons.md", "Reference"},
 		{"falco", "Falco compatibility", "docs/falco-receiver.md", "Reference"},
-		{"release-notes", "Release notes", "docs/releases/v1.0.0.md", "Reference"},
+		{"release-notes", "Release notes", "docs/releases/v1.1.0.md", "Reference"},
 		{"upgrade-v0.10.1", "Upgrade to v0.10.1", "docs/upgrading-v0.10.1.md", "Reference"},
 		{"changelog", "Release history", "CHANGELOG.md", "Reference"},
 	}
@@ -85,7 +88,7 @@ func Groups() []Group {
 func Pages() []Entry {
 	pages := Catalog()
 	pages = append(pages, Entry{"kata-qemu-acceptance", "Kata/QEMU acceptance", "docs/validation/kata-qemu.md", "Reference"})
-	for _, version := range []string{"v0.7.2", "v0.8.0", "v0.8.1", "v0.8.2-rc.1", "v0.8.2-rc.2", "v0.8.2", "v0.9.0", "v0.10.0", "v0.10.1", "v1.0.0-preview", "v1.0.0"} {
+	for _, version := range []string{"v0.7.2", "v0.8.0", "v0.8.1", "v0.8.2-rc.1", "v0.8.2-rc.2", "v0.8.2", "v0.9.0", "v0.10.0", "v0.10.1", "v1.0.0-preview", "v1.0.0", "v1.1.0"} {
 		pages = append(pages, Entry{"release-" + version, version, "docs/releases/" + version + ".md", "Reference"})
 	}
 	return pages

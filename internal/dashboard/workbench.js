@@ -39,6 +39,10 @@
     return labels.length ? `<p class="wb-ins-sub" title="${esc(a.rule_version)}">${title} · ${labels.map(k => esc(evidenceTerms.get(k) || k)).join(' · ')}</p>` : '';
   }
 
+  function eventLabel(type) {
+    return type === 'resident_ipc_reply' ? L('常驻执行器回包', 'Resident executor reply') : tr(type);
+  }
+
   const EDGE_LABEL = {
     llm_call: tr('request→response'), llm_intent_caused: tr('intent→action'),
     llm_request: tr('request'), llm_response: tr('response'), llm_caused: tr('caused syscall'),
@@ -992,7 +996,7 @@
         pane.innerHTML = evs.length ? `<p class="wb-ins-sub" style="margin-bottom:10px">${L('共', 'Total')} ${res.total} ${L('条事件', 'events')}</p>` + evs.map(ev => {
           let pl = ev.payload || '';
           try { pl = JSON.stringify(JSON.parse(pl), null, 2); } catch {}
-          return `<details class="cmp-row"><summary><span style="font-weight:600;font-size:12px">${esc(tr(ev.event_type))}</span><span class="pill-tag">${esc(fmtTime(ev.created_at).slice(11))}</span></summary><div style="padding:8px 12px;border-top:1px solid var(--line)">${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box">${esc(pl)}</pre></div></details>`;
+          return `<details class="cmp-row"><summary><span style="font-weight:600;font-size:12px">${esc(eventLabel(ev.event_type))}</span><span class="pill-tag">${esc(fmtTime(ev.created_at).slice(11))}</span></summary><div style="padding:8px 12px;border-top:1px solid var(--line)">${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box">${esc(pl)}</pre></div></details>`;
         }).join('') : `<div class="empty">${L('此节点无直接关联的原始事件。', 'No direct raw events for this node.')}</div>`;
       } catch (err) { pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
     } else {
@@ -1979,7 +1983,7 @@
             <tbody>${evs.map((e, i) => `
               <tr>
                 <td class="mono">${esc(fmtTime(e.created_at).slice(11))}</td>
-                <td style="font-weight:600">${esc(tr(e.event_type))}</td>
+                <td style="font-weight:600">${esc(eventLabel(e.event_type))}</td>
                 <td class="mono">${esc(e.source || '')}</td>
                 <td><span class="pill-tag">${esc(tr(e.correlation_class || e.correlation_method || ''))}</span></td>
                 <td class="mono">${e.payload ? `<button type="button" style="border:0;background:none;padding:0;text-align:left;color:var(--ink-2);font-family:var(--mono);font-size:11.5px;word-break:break-all" data-tl-pl="${i}">${esc(String(e.payload).slice(0, 120))}${String(e.payload).length > 120 ? '…' : ''}</button>` : '—'}</td>
@@ -2008,7 +2012,7 @@
         const ev = evs[+b.dataset.tlPl];
         let txt = ev.payload || '';
         try { txt = JSON.stringify(JSON.parse(txt), null, 2); } catch {}
-        openInfoModal(`${tr(ev.event_type)} · ${fmtTime(ev.created_at)}`, `${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box" style="max-height:70vh">${esc(txt)}</pre>`);
+        openInfoModal(`${eventLabel(ev.event_type)} · ${fmtTime(ev.created_at)}`, `${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box" style="max-height:70vh">${esc(txt)}</pre>`);
       };
     });
   }
