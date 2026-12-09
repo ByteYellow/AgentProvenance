@@ -184,3 +184,71 @@ func TestContextWriteToolsAssertWithinTrustBoundary(t *testing.T) {
 		t.Errorf("get_timeline broke on app-asserted tool_call: %v", err)
 	}
 }
+
+func TestGetAttributionTool(t *testing.T) {
+	db := openTestStore(t)
+	// Ensure get_attribution is advertised as read-only (Writes == false).
+	foundTool := false
+	for _, tool := range Catalog() {
+		if tool.Name == "get_attribution" {
+			foundTool = true
+			if tool.Writes {
+				t.Fatal("get_attribution must be read-only")
+			}
+		}
+	}
+	if !foundTool {
+		t.Fatal("get_attribution missing from Catalog()")
+	}
+
+	// Seed a bound control_plane event + an unresolved unknown event.
+	if _, err := correlation.RecordBinding(db, correlation.Binding{
+		RunID: "run-attr", ToolCallID: "call-1", ProcessID: "boot:100:1",
+		BindingSource: "control_plane", StartedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := telemetry.IngestFiltered(db, telemetry.IngestEvent{
+		Source: "agentprov_ebpf", RunID: "run-attr", ProcessID: "boot:100:1",
+		Timestamp: "2026-01-01T00:00:01Z", EventType: "file_open", Payload: `{"path":"/ws/a.go"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := telemetry.IngestFiltered(db, telemetry.IngestEvent{
+		Source: "agentprov_ebpf", RunID: "run-attr", ProcessID: "boot:999:1",
+		Timestamp: "2026-01-01T00:00:02Z", EventType: "file_open", Payload: `{"path":"/ws/b.go"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := Dispatch(db, "get_attribution", map[string]any{"run": "run-attr", "limit": float64(1)})
+	if err != nil {
+		t.Fatalf("get_attribution: %v", err)
+	}
+	rep, ok := raw.(AttributionToolReport)
+	if !ok {
+		t.Fatalf("unexpected type %T", raw)
+	}
+	if rep.TotalItems != 2 || rep.ReturnedItems != 1 || !rep.Truncated {
+		t.Fatalf("unexpected pagination summary: %+v", rep)
+	}
+	if rep.EventGrades["bound"] != 1 || rep.EventGrades["unknown"] != 1 {
+		t.Fatalf("unexpected grade counts: %+v", rep.EventGrades)
+	}
+	if rep.EventReasons[string(correlation.MissingIdentity)] != 1 {
+		t.Fatalf("expected missing_execution_identity count 1, got %+v", rep.EventReasons)
+	}
+
+	filteredRaw, err := Dispatch(db, "get_attribution", map[string]any{"run": "run-attr", "grade": "bound"})
+	if err != nil {
+		t.Fatalf("get_attribution grade filter: %v", err)
+	}
+	filtered := filteredRaw.(AttributionToolReport)
+	if filtered.TotalItems != 1 || filtered.ReturnedItems != 1 || filtered.Items[0].Attribution.Grade != correlation.Bound {
+		t.Fatalf("unexpected filtered report: %+v", filtered)
+	}
+
+	if _, err := Dispatch(db, "get_attribution", map[string]any{"run": "run-attr", "grade": "bogus"}); err == nil {
+		t.Fatal("expected error for invalid grade filter")
+	}
+}

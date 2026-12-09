@@ -83,6 +83,8 @@ func AppProcessRule(id string) string {
 		return ClaudeInProcessMethod
 	case strings.HasPrefix(id, ResidentExecutorEdgePrefix):
 		return ResidentExecutorMethod
+	case strings.HasPrefix(id, RuntimeHandoffEdgePrefix):
+		return RuntimeHandoffMethod
 	case strings.HasPrefix(id, "agent-correlation-v2-"):
 		return "agentprov.command_time_process/v2"
 	}

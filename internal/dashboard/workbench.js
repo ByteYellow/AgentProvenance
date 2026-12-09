@@ -20,7 +20,11 @@
     ['unknown', L('未知', 'Unknown')], ['conflict', L('证据冲突', 'Conflicting evidence')],
     ['subprocess', L('独立子进程', 'Subprocess')],
     ['in_process', L('进程内执行', 'In-process')],
+    ['in_process_thread_pool', L('进程内线程池交接', 'In-process thread pool')],
     ['resident_executor', L('常驻执行器', 'Resident executor')],
+    ['external_mcp', L('外部 MCP 服务', 'External MCP server')],
+    ['openat_write', L('写入意向打开', 'Write-intent open')],
+    ['openat_read', L('只读打开', 'Read-only open')],
     ['missing_execution_identity', L('缺少执行身份', 'Missing execution identity')],
     ['shared_worker', L('多个调用共用执行器', 'Shared worker')],
     ['missing_dispatch_receipt', L('派单证据不完整', 'Missing dispatch support')],
@@ -42,6 +46,9 @@
   function eventLabel(type) {
     if (type === 'resident_ipc_reply') return L('常驻执行器回包', 'Resident executor reply');
     if (type === 'resident_file_publish') return L('下载文件发布', 'Downloaded file published');
+    if (type === 'uv_worker_openat') return L('libuv 工作线程打开', 'libuv worker openat');
+    if (type === 'uv_worker_gap') return L('libuv 工作线程覆盖缺口', 'libuv worker coverage gap');
+    if (type === 'runtime_t2_handoff') return L('进程内线程交接回执', 'In-process runtime handoff receipt');
     return tr(type);
   }
 
@@ -55,7 +62,9 @@
     policy_decision_risk_signal: tr('→ risk'), risk_signal_response_action: tr('→ response'),
     runtime_tool_call_event: tr('tool→event'), runtime_process_event: tr('proc→event'),
     possible_sensitive_data_flow: tr('data flow'), runtime_process_parent: tr('parent→child'),
-    policy_decision_session: tr('→ session'), refused_intent: tr('⊘ blocked')
+    policy_decision_session: tr('→ session'), refused_intent: tr('⊘ blocked'),
+    uv_worker_openat: tr('worker→openat'), resident_ipc_reply: tr('IPC→reply'),
+    resident_file_publish: tr('download→file')
   };
   const CAPTURE_STATUS = {
     ok: L('正常采集', 'Captured'), complete: L('采集完整', 'Complete'),

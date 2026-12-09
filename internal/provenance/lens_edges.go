@@ -159,6 +159,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		return nil, err
 	}
 	edges = checkedUVEdges(db, runID, edges)
+	edges = checkedRuntimeHandoffEdges(db, runID, edges)
 	selected := edges[:0]
 	for _, e := range edges {
 		switch e.EdgeType {

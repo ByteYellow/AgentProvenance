@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -87,6 +89,35 @@ class TestPythonT2Handoff(unittest.TestCase):
             self.assertEqual(rows[0]["mode"], "asyncio_inline")
             self.assertEqual(rows[0]["call_id"], "call-inline")
             self.assertEqual(rows[0]["operation"], "open_write")
+
+    def test_preload_sitecustomize_auto_installs_via_pythonpath(self):
+        python_root = Path(__file__).resolve().parents[1]
+        preload_dir = python_root / "agentprov" / "preload"
+        self.assertTrue((preload_dir / "sitecustomize.py").is_file())
+        self.assertFalse((python_root / "agentprov" / "sitecustomize.py").exists())
+        with tempfile.TemporaryDirectory() as tmp:
+            sink = Path(tmp) / "preload.jsonl"
+            target = Path(tmp) / "p.txt"
+            target.write_text("hi", encoding="utf-8")
+            env = os.environ.copy()
+            env["PYTHONPATH"] = f"{preload_dir}{os.pathsep}{python_root}"
+            env["AGENTPROV_T2_HANDOFF_PATH"] = str(sink)
+            code = (
+                "from concurrent.futures import ThreadPoolExecutor\n"
+                "from pathlib import Path\n"
+                "from agentprov.t2_handoff import tool_call_scope\n"
+                f"p = Path({str(target)!r})\n"
+                "with ThreadPoolExecutor(max_workers=1) as pool:\n"
+                "    with tool_call_scope('call-preload', run_id='run-pre', operation='open_read', target=str(p)):\n"
+                "        assert pool.submit(p.read_text, encoding='utf-8').result() == 'hi'\n"
+            )
+            res = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            rows = [json.loads(line) for line in sink.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["call_id"], "call-preload")
+            self.assertEqual(rows[0]["run_id"], "run-pre")
+            self.assertEqual(rows[0]["mode"], "thread_pool_executor")
 
 
 if __name__ == "__main__":

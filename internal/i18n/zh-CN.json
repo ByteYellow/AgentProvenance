@@ -3459,5 +3459,15 @@
   "Next action": "建议下一步",
   "conflict": "版本冲突",
   "reread": "重新读取当前文件",
-  "Evidence Workbench": "证据工作台"
+  "Evidence Workbench": "证据工作台",
+  "uv_worker_openat": "libuv 工作线程打开",
+  "uv_worker_gap": "libuv 工作线程覆盖缺口",
+  "runtime_t2_handoff": "进程内线程交接回执",
+  "openat_write": "写入意向打开",
+  "in_process_thread_pool": "进程内线程池交接",
+  "external_mcp": "外部 MCP 服务",
+  "worker→openat": "工作线程→打开",
+  "IPC→reply": "IPC→回包",
+  "download→file": "下载→文件",
+  "ingested=%d local_pin=%v runtime_t2_edges=%d\n": "已入库=%d 本地锚定=%v 进程内交接边=%d\n"
 }

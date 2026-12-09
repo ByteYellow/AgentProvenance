@@ -100,7 +100,7 @@ func TestToolsListMatchesCatalog(t *testing.T) {
 		}
 		got[name] = true
 	}
-	for _, want := range []string{"verify_run", "get_signals", "list_risks", "list_events", "get_audit_associations", "get_timeline", "evaluate_action"} {
+	for _, want := range []string{"verify_run", "get_signals", "list_risks", "list_events", "get_audit_associations", "get_attribution", "get_timeline", "evaluate_action"} {
 		if !got[want] {
 			t.Errorf("tools/list missing %q", want)
 		}
