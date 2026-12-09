@@ -1340,6 +1340,7 @@
               <dt>${L('目标代次', 'Generation')}</dt><dd>${esc(id.target?.generation)}</dd>
               <dt>${L('目标 Run', 'Target Run')}</dt><dd>${esc(id.local_run_id)}</dd>
               ${h.attribution ? `<dt>${L('派单关联', 'Dispatch')}</dt><dd>${attributionLine(h.attribution)}</dd>` : ''}
+              ${h.launch_attribution ? `<dt>${L('根进程启动', 'Root launch')}</dt><dd>${attributionLine(h.launch_attribution)}</dd>` : ''}
               ${h.provider ? `<dt>${L('服务商声明', 'Provider statement')}</dt><dd>${esc(h.provider.status)} · ${attributionLine(h.provider.attribution)}</dd>` : ''}
             </dl>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">

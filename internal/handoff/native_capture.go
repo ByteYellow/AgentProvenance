@@ -31,6 +31,7 @@ type NativeCaptureReport struct {
 	Progress          *telemetry.NativePrefixProgress `json:"shared_prefix,omitempty"`
 	ScopePrefix       *telemetry.NativeScopePrefix    `json:"scope_prefix,omitempty"`
 	ScopeProgress     *telemetry.NativePrefixProgress `json:"scope_progress,omitempty"`
+	RootLaunch        *telemetry.RootLaunch           `json:"root_launch,omitempty"`
 	Issues            []string                        `json:"issues"`
 	Error             string                          `json:"error,omitempty"`
 	CapabilityHistory *sensor.CapabilityHistoryRange  `json:"capability_history,omitempty"`
@@ -124,6 +125,14 @@ func (n *NativeCapture) Finish(ctx context.Context, start NativeCapturePoint, re
 	r.ScopeProgress = &progress
 	if err != nil {
 		r.Issues, r.Error = append(r.Issues, "spool_drain_failed"), err.Error()
+	} else if w, anchor := result.Scope.SpawnWindow, result.Scope.RecoveryAnchor; w != nil && anchor != nil {
+		r.RootLaunch, err = n.Stream.ReadRootLaunch(ctx, prefix, telemetry.SpawnIdentity{
+			RunID: result.RunID, StartEventID: result.Scope.StartEventID, PID: result.RootPID,
+			HostID: w.HostID, BootID: anchor.BootID, Before: w.Before, After: w.After,
+		})
+		if err != nil {
+			r.Issues, r.Error = append(r.Issues, "root_launch_read_failed"), err.Error()
+		}
 	}
 	// Preserve node backlog separately, including when scope drain timed out.
 	sharedCtx, sharedCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)

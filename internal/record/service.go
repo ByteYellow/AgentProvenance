@@ -309,7 +309,7 @@ func (s Service) RunContext(ctx context.Context, req Request) (Result, error) {
 				correlation.CloseBindingByID(s.DB, bindingID, time.Now().UTC().Format(time.RFC3339Nano)))
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startCommand(cmd, &scope, s.Lifecycle != nil && s.Lifecycle.ObserveSpawn); err != nil {
 		endedAt := time.Now().UTC().Format(time.RFC3339Nano)
 		status, exitCode := "failed", 125
 		if errors.Is(execCtx.Err(), context.Canceled) {

@@ -54,8 +54,8 @@ func persistJSONLBatch(tx *sql.Tx, opts JSONLIngestOptions, r *JSONLIngestResult
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	write := func(id, parent, run string, read, stored, skipped, failed int, members []byte, hash string) error {
 		_, err := tx.Exec(`INSERT INTO telemetry_batches
-			(id,source_batch_id,run_id,format,path,file_sha256,read_count,ingested_count,skipped_count,failed_count,event_ids_json,event_ids_sha256,created_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, parent, run, r.Format, r.Path, r.FileSHA256, read, stored, skipped, failed, string(members), hash, now)
+			(id,source_batch_id,run_id,format,path,file_sha256,read_count,ingested_count,skipped_count,failed_count,event_ids_json,event_ids_sha256,created_at,native_spool_id)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, parent, run, r.Format, r.Path, r.FileSHA256, read, stored, skipped, failed, string(members), hash, now, opts.nativeSpoolID)
 		return err
 	}
 	var genuine []string

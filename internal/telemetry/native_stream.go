@@ -1228,7 +1228,7 @@ func (n *NativeStream) processNativeChunk(ctx context.Context, id, path, expecte
 			}
 		}
 		result.EventIDsSHA256 = hashStrings(result.EventIDs)
-		if err := persistJSONLBatch(tx, JSONLIngestOptions{RunID: runID}, result); err != nil {
+		if err := persistJSONLBatch(tx, JSONLIngestOptions{RunID: runID, nativeSpoolID: id}, result); err != nil {
 			return 0, nil, err
 		}
 	}

@@ -23,9 +23,10 @@ import (
 )
 
 type JSONLIngestOptions struct {
-	Format string
-	Path   string
-	RunID  string
+	nativeSpoolID string // Set only by the live collector's spool reader.
+	Format        string
+	Path          string
+	RunID         string
 	// WorkspaceReadRunID applies only to verified workspace records; unrelated
 	// node activity must not inherit this receiver's Run.
 	WorkspaceReadRunID string `json:",omitempty"`

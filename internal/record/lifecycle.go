@@ -28,6 +28,7 @@ type ExecutionScope struct {
 	Workdir        string               `json:"workdir"`
 	StartedAt      string               `json:"started_at"`
 	RootPID        int64                `json:"root_pid,omitempty"`
+	SpawnWindow    *SpawnWindow         `json:"spawn_window,omitempty"`
 	StartEventID   string               `json:"start_event_id,omitempty"`
 	RecoveryAnchor *ScopeRecoveryAnchor `json:"recovery_anchor,omitempty"`
 	DeadlineAt     string               `json:"deadline_at,omitempty"`
@@ -63,9 +64,18 @@ func (c executionCgroup) observe(scope ExecutionScope) *ScopeObservation {
 // Completed runs after the end event is committed, while the scope is still
 // owned. A hook error is returned alongside the saved execution result.
 type Lifecycle struct {
-	Prepared  func(ExecutionScope) error
-	Started   func(ExecutionScope) error
-	Completed func(Result) error
+	ObserveSpawn bool
+	Prepared     func(ExecutionScope) error
+	Started      func(ExecutionScope) error
+	Completed    func(Result) error
+}
+
+// SpawnWindow brackets the owned child's successful Start; it is not a
+// sampled birth time. Missing or incomparable clocks leave this field absent.
+type SpawnWindow struct {
+	HostID string `json:"host_id"`
+	Before uint64 `json:"before_monotonic_ns,string"`
+	After  uint64 `json:"after_monotonic_ns,string"`
 }
 
 func (s Service) persistStart(scope ExecutionScope, command string, capture *CaptureReport) (string, error) {

@@ -867,6 +867,8 @@ func ensureSchemaTx(db *sql.Tx) error {
 	}
 	alterStmts := []string{
 		`ALTER TABLE telemetry_batches ADD COLUMN source_batch_id TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE telemetry_batches ADD COLUMN native_spool_id TEXT NOT NULL DEFAULT '';`,
+		`CREATE INDEX IF NOT EXISTS idx_native_receipt_spool ON telemetry_batches(native_spool_id,run_id) WHERE native_spool_id!='';`,
 		`ALTER TABLE intent_diffs ADD COLUMN rule_version TEXT NOT NULL DEFAULT 'agentprov.intent_scope/v1';`,
 		`ALTER TABLE intent_diffs ADD COLUMN association TEXT NOT NULL DEFAULT '{}';`,
 		`ALTER TABLE agent_context_entries ADD COLUMN source_ordinal INTEGER NOT NULL DEFAULT 0;`,

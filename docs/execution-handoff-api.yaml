@@ -330,6 +330,18 @@ components:
       additionalProperties: false
       required: [identity, admission_ref, basis, issues]
       properties:
+        attribution: { $ref: '#/components/schemas/ExecutionAttribution' }
+        launch_attribution:
+          $ref: '#/components/schemas/ExecutionAttribution'
+          description: Extends the execution link to the controlled root lifetime. If either root witness is absent, the launch is unknown.
+        provider:
+          type: object
+          additionalProperties: false
+          required: [status, statement_ref, attribution]
+          properties:
+            status: { type: string }
+            statement_ref: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+            attribution: { $ref: '#/components/schemas/ExecutionAttribution' }
         identity: { $ref: '#/components/schemas/ExecutionIdentity' }
         admission_ref: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
         admission: { $ref: '#/components/schemas/SourceAdmission' }
@@ -341,6 +353,39 @@ components:
           enum: [authenticated_admission, authenticated_delivery, unanchored_delivery]
           description: Admission-only, both signatures match the source anchor, or signed delivery whose source anchor is absent from this store
         issues: { type: array, items: { type: string } }
+    AttributionGrade:
+      enum: [verified, bound, inferred, ambiguous, unknown, conflict]
+    AttributionReason:
+      enum: [missing_execution_identity, shared_worker, missing_dispatch_receipt, ambiguous_candidates, lifecycle_conflict, clock_uncertainty, capture_budget_exhausted, telemetry_degraded]
+    ExecutionAttribution:
+      type: object
+      required: [rule_version, grade, hops]
+      properties:
+        rule_version: { type: string }
+        grade: { $ref: '#/components/schemas/AttributionGrade' }
+        mechanism: { type: string }
+        reasons:
+          type: array
+          items: { $ref: '#/components/schemas/AttributionReason' }
+        hops:
+          type: array
+          items:
+            type: object
+            required: [from, to, grade, origin, rule_version, verification]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              grade: { $ref: '#/components/schemas/AttributionGrade' }
+              origin: { enum: [independently_witnessed, executor_attested, harness_reported, provider_attested, agent_asserted, derived] }
+              rule_version: { type: string }
+              verification: { type: string }
+              mechanism: { type: string }
+              invocation: { type: string }
+              location: { type: string }
+              evidence_refs: { type: array, items: { type: string } }
+              reasons:
+                type: array
+                items: { $ref: '#/components/schemas/AttributionReason' }
     ExecutionLinksPage:
       type: object
       additionalProperties: false
@@ -548,6 +593,7 @@ components:
             workdir: { type: string }
             started_at: { type: string, format: date-time }
             root_pid: { type: integer, minimum: 1 }
+            spawn_window: { $ref: '#/components/schemas/SpawnWindow' }
             start_event_id: { type: string }
             recovery_anchor: { $ref: '#/components/schemas/ScopeRecoveryAnchor' }
             deadline_at: { type: string, format: date-time, description: Original execution deadline saved before launch; absent when no deadline applies }
@@ -807,6 +853,7 @@ components:
         shared_prefix: { $ref: '#/components/schemas/NativePrefixProgress' }
         scope_prefix: { $ref: '#/components/schemas/NativeScopePrefix' }
         scope_progress: { $ref: '#/components/schemas/NativePrefixProgress' }
+        root_launch: { $ref: '#/components/schemas/RootLaunch' }
         capability_history: { $ref: 'agent-context-api.yaml#/components/schemas/CapabilityHistoryRange' }
         issues: { type: array, items: { type: string } }
         error: { type: string }
@@ -816,6 +863,28 @@ components:
         uses scope_progress for closure, retaining shared_prefix independently.
         Scope counts include unclassified rows conservatively. Sealed describes
         a closed observed interval within the saved probe capabilities.
+    SpawnWindow:
+      type: object
+      additionalProperties: false
+      required: [host_id, before_monotonic_ns, after_monotonic_ns]
+      description: Executor observations immediately before and after successful process start, in the initial Linux PID and time namespaces.
+      properties:
+        host_id: { type: string }
+        before_monotonic_ns: { type: string, pattern: '^[0-9]+$' }
+        after_monotonic_ns: { type: string, pattern: '^[0-9]+$' }
+    RootLaunch:
+      type: object
+      additionalProperties: false
+      required: [start_event_id, fork_event_id, host_id, boot_id, pid, process_start_ns, process_instance_id]
+      description: The owned root process matched to a kernel fork. Missing witnesses leave the field absent. Later execs in this lifetime are not new launches.
+      properties:
+        start_event_id: { type: string }
+        fork_event_id: { type: string }
+        host_id: { type: string }
+        boot_id: { type: string }
+        pid: { type: integer, minimum: 1 }
+        process_start_ns: { type: string, pattern: '^[0-9]+$' }
+        process_instance_id: { type: string }
     NativeCapturePoint:
       type: object
       required: [scope, sensor, spool, capabilities]

@@ -223,6 +223,7 @@ func (e *Executor) execute(ctx context.Context, a Attempt) error {
 	var captureStart *NativeCapturePoint
 	completed := false
 	svc := record.Service{DB: e.Ledger.DB, Paths: e.Paths, Options: e.Options, Lifecycle: &record.Lifecycle{
+		ObserveSpawn: e.Capture != nil,
 		Prepared: func(scope record.ExecutionScope) error {
 			stop, err := e.Ledger.stopRequested(ctx, a.ID)
 			if err != nil {

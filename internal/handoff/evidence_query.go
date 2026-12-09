@@ -18,17 +18,19 @@ const ExecutionLinksSchema = "agentprovenance.execution_links/v1"
 type EvidenceService struct{ DB *sql.DB }
 
 type ExecutionLink struct {
-	Attribution  correlation.Attribution `json:"attribution"`
-	Provider     *ProviderReport         `json:"provider,omitempty"`
-	Identity     ExecutionIdentity       `json:"identity"`
-	AdmissionRef string                  `json:"admission_ref"`
-	Admission    *SourceAdmission        `json:"admission,omitempty"`
-	DeliveryRef  string                  `json:"delivery_ref,omitempty"`
-	Manifest     *DeliveryManifest       `json:"manifest,omitempty"`
-	Receipt      *DeliveryReceipt        `json:"receipt,omitempty"`
-	Checkpoint   *Checkpoint             `json:"checkpoint,omitempty"`
-	Basis        string                  `json:"basis"`
-	Issues       []string                `json:"issues"`
+	LaunchAttribution *correlation.Attribution `json:"launch_attribution,omitempty"`
+	launchChecked     bool
+	Attribution       correlation.Attribution `json:"attribution"`
+	Provider          *ProviderReport         `json:"provider,omitempty"`
+	Identity          ExecutionIdentity       `json:"identity"`
+	AdmissionRef      string                  `json:"admission_ref"`
+	Admission         *SourceAdmission        `json:"admission,omitempty"`
+	DeliveryRef       string                  `json:"delivery_ref,omitempty"`
+	Manifest          *DeliveryManifest       `json:"manifest,omitempty"`
+	Receipt           *DeliveryReceipt        `json:"receipt,omitempty"`
+	Checkpoint        *Checkpoint             `json:"checkpoint,omitempty"`
+	Basis             string                  `json:"basis"`
+	Issues            []string                `json:"issues"`
 }
 
 type ExecutionLinksPage struct {
@@ -151,7 +153,7 @@ func (s EvidenceService) Links(ctx context.Context, opts ExecutionLinksOptions) 
 }
 
 // RefreshAttribution projects the verified source and delivery still in view.
-// The claim ends at the target Run, not a particular syscall or exit status.
+// Run attribution stays separate from the optional physical launch chain.
 func (link *ExecutionLink) RefreshAttribution() {
 	id := link.Identity
 	attempt := "attempt/" + id.AttemptID
@@ -172,6 +174,7 @@ func (link *ExecutionLink) RefreshAttribution() {
 		target.Reasons = []correlation.Diagnostic{correlation.MissingIdentity}
 	}
 	link.Attribution = correlation.Compose(source, target)
+	link.refreshLaunchAttribution()
 }
 
 func outgoingExecutionLink(ctx context.Context, tx *sql.Tx, run, ref string) (ExecutionLink, error) {
@@ -244,6 +247,10 @@ func incomingExecutionLink(ctx context.Context, tx *sql.Tx, run, ref string) (Ex
 			return link, fmt.Errorf("%w: checkpoint does not match delivery", ErrConflict)
 		}
 		link.Checkpoint = &checkpoint
+		link.launchChecked, err = checkRootLaunch(ctx, tx, run, checkpoint)
+		if err != nil {
+			return link, err
+		}
 	}
 	return link, ctx.Err()
 }
