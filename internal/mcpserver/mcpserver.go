@@ -17,7 +17,9 @@ package mcpserver
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,13 +75,17 @@ type rpcResponse struct {
 // from r and writes responses to w until r reaches EOF (a clean shutdown). It
 // returns a non-nil error only on an unrecoverable transport failure.
 func Serve(db *sql.DB, r io.Reader, w io.Writer) error {
+	return serve(db, r, w, nil)
+}
+
+func serve(db *sql.DB, r io.Reader, w io.Writer, capture *stdioCapture) error {
 	br := bufio.NewReaderSize(r, 1<<20)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	for {
 		line, readErr := br.ReadBytes('\n')
 		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
-			if err := handleLine(db, trimmed, enc); err != nil {
+			if err := handleLine(db, line, enc, w, capture); err != nil {
 				return err
 			}
 		}
@@ -92,9 +98,9 @@ func Serve(db *sql.DB, r io.Reader, w io.Writer) error {
 	}
 }
 
-func handleLine(db *sql.DB, line []byte, enc *json.Encoder) error {
+func handleLine(db *sql.DB, line []byte, enc *json.Encoder, w io.Writer, capture *stdioCapture) error {
 	var req rpcRequest
-	if err := json.Unmarshal(line, &req); err != nil {
+	if err := json.Unmarshal(bytes.TrimSpace(line), &req); err != nil {
 		// Per JSON-RPC, a parse error is answered with a null id.
 		return enc.Encode(rpcResponse{
 			JSONRPC: "2.0",
@@ -102,11 +108,25 @@ func handleLine(db *sql.DB, line []byte, enc *json.Encoder) error {
 			Error:   &rpcError{Code: codeParse, Message: "parse error"},
 		})
 	}
+	if capture != nil && !isNotification(req.ID) {
+		capture.request(req, line)
+	}
 	resp, respond := dispatch(db, req)
 	if !respond {
 		return nil
 	}
-	return enc.Encode(resp)
+	if capture == nil {
+		return enc.Encode(resp)
+	}
+	// Hash the actual reply, including the stdio newline, only after delivery
+	// to the local writer succeeds. Never persist arguments or result bodies.
+	sum := sha256.New()
+	reply := json.NewEncoder(io.MultiWriter(w, sum))
+	reply.SetEscapeHTML(false)
+	if err := reply.Encode(resp); err != nil {
+		return err
+	}
+	return capture.response(req, resp, "sha256:"+hex.EncodeToString(sum.Sum(nil)))
 }
 
 // dispatch routes one request. The bool is false for notifications (id absent or

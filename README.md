@@ -524,6 +524,11 @@ CLI/JSON, HTTP APIs, the Python SDK and MCP expose evidence to other tools.
 MCP also provides action preflight and explicit context-write tools; writing
 agent context does not execute an action or create kernel telemetry.
 
+To **call an external MCP tool**, use `agentprov ai mcp-call`. The client
+supports a named stdio subprocess, loopback SSE and Streamable HTTP. Its
+[request receipts and replay examples](docs/validation/a3-transport-attribution.md#external-mcp-client)
+link the local call to the protocol exchange.
+
 [Security commands](docs/security-commands.md) · [Compliance mapping](docs/compliance.md) ·
 [AI tools and MCP](docs/ai-tools.md) · [Python SDK](docs/python-sdk.md)
 

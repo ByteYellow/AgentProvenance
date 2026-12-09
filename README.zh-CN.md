@@ -478,6 +478,10 @@ LLM Judge 和 Jev 提供了这种接入示例；具体评分与奖励规则由�
 其他工具可通过 CLI/JSON、HTTP API、Python SDK 或 MCP 使用证据。
 MCP 还提供动作预检和显式上下文写入；写入 Agent 上下文不会执行动作或生成内核遥测。
 
+要**调用外部 MCP 工具**，使用 `agentprov ai mcp-call`。客户端支持指定的 stdio 子进程、
+本机回环 SSE 和 Streamable HTTP；[调用与裁剪回放示例](docs/zh-CN/validation/a3-transport-attribution.md)
+给出了如何从本地调用查到对应的协议回执。
+
 [安全命令](docs/zh-CN/security-commands.md) · [合规映射](docs/zh-CN/compliance.md) ·
 [AI 工具与 MCP](docs/zh-CN/ai-tools.md) · [Python SDK](docs/zh-CN/python-sdk.md)
 
