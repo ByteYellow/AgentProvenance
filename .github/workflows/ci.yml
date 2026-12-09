@@ -283,6 +283,7 @@ jobs:
           CGO_ENABLED: "0"
           GOTOOLCHAIN: local
         run: |
+          python3 scripts/pack-sensor-bpf.py "$GOARCH" --check
           go build -o /dev/null ./cmd/agentprov
           go build -o /dev/null ./cmd/agentprov-sensor
 

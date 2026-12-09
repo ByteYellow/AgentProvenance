@@ -4,7 +4,7 @@ set -euo pipefail
 # Regenerate only the native architecture's committed eBPF bindings/object.
 # amd64 and arm64 have different uprobe register layouts; never reuse a generic
 # endian-only object on another architecture. Requires clang, LLVM, libbpf-dev,
-# bpftool and a BTF-enabled matching Linux kernel.
+# bpftool, Python 3 and a BTF-enabled matching Linux kernel.
 # --check compares generated Go bindings to the files before regeneration.
 # --workspace-only rebuilds the optional CO-RE program (no register ABI).
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +24,7 @@ case "$(uname -m)" in
   aarch64) ARCH=arm64; SUFFIX=arm64_bpfel ;;
   *) echo 'regen-sensor: supported architectures are amd64 and arm64' >&2; exit 2 ;;
 esac
-for tool in clang llvm-strip go; do
+for tool in clang llvm-strip go python3; do
   command -v "$tool" >/dev/null || { echo "regen-sensor: missing $tool" >&2; exit 2; }
 done
 BPFTOOL="${BPFTOOL:-$(command -v bpftool || true)}"

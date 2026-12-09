@@ -4,7 +4,6 @@
 package sensor
 
 import (
-	"bytes"
 	_ "embed"
 	"fmt"
 	"io"
@@ -202,8 +201,7 @@ const (
 
 // loadSensorbpf returns the embedded CollectionSpec for sensorbpf.
 func loadSensorbpf() (*ebpf.CollectionSpec, error) {
-	reader := bytes.NewReader(_SensorbpfBytes)
-	spec, err := ebpf.LoadCollectionSpecFromReader(reader)
+	spec, err := loadCompressedSensorBPF(_SensorbpfBytes)
 	if err != nil {
 		return nil, fmt.Errorf("can't load sensorbpf: %w", err)
 	}
@@ -460,5 +458,5 @@ func _SensorbpfClose(closers ...io.Closer) error {
 
 // Do not access this directly.
 //
-//go:embed sensorbpf_arm64_bpfel.o
+//go:embed sensorbpf_arm64_bpfel.o.gz
 var _SensorbpfBytes []byte
