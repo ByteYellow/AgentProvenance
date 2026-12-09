@@ -174,6 +174,157 @@ func TestHeldFDLive(t *testing.T) {
 	}
 }
 
+// TestWriteIntentOpenLive verifies on a live ARM64 Linux kernel that the rebuilt
+// uvhandoff BPF object captures real openat(O_WRONLY|O_CREAT|O_TRUNC) and
+// openat(O_WRONLY|O_CREAT|O_APPEND) flags and distinguishes them from O_RDONLY
+// while keeping unmarked writes unattributed.
+func TestWriteIntentOpenLive(t *testing.T) {
+	node, marker := os.Getenv("A4_NODE"), os.Getenv("A4_MARKER")
+	if node == "" {
+		t.Skip("explicit A4_NODE required")
+	}
+	uid, e := strconv.Atoi(os.Getenv("SUDO_UID"))
+	if e != nil || uid <= 0 {
+		t.Fatal("non-root workload uid required")
+	}
+	gid, e := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if e != nil || gid <= 0 {
+		t.Fatal("non-root workload gid required")
+	}
+	dir, e := os.MkdirTemp("", "uvhandoff-write-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(dir)
+	if e = os.Chmod(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	root := filepath.Join(dir, "work")
+	if e = os.Mkdir(root, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chown(root, uid, gid); e != nil {
+		t.Fatal(e)
+	}
+	file := filepath.Join(root, "only")
+	if e = os.WriteFile(file, []byte("seed"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chown(file, uid, gid); e != nil {
+		t.Fatal(e)
+	}
+	script, e := filepath.Abs("testdata/write_intent.cjs")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.Command(node, script, marker, file)
+	cmd.Env = []string{"UV_THREADPOOL_SIZE=2"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	cmd.Stderr = os.Stderr
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		in.Close()
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	lines := bufio.NewReader(out)
+	line := func() string {
+		t.Helper()
+		v, err := lines.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(v)
+	}
+	if line() != "ready" {
+		t.Fatal("write_intent workload did not enter barrier")
+	}
+	id := cmd.Process.Pid
+	birth, e := ticks(fmt.Sprintf("/proc/%d", id))
+	if e != nil {
+		t.Fatal(e)
+	}
+	boot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil {
+		t.Fatal(e)
+	}
+	sc := Scope{
+		RunID:      "a6-write-intent",
+		PID:        id,
+		StartTicks: birth,
+		BootID:     strings.TrimSpace(string(boot)),
+		Workspace:  root,
+		File:       "only",
+		Marker:     marker,
+		Dispatches: []Dispatch{
+			{1, "call-read"},
+			{2, "call-write-trunc"},
+			{3, "call-write-append"},
+		},
+	}
+	probe, e := Start(sc)
+	if e != nil {
+		t.Fatalf("attach: %+v", e)
+	}
+	defer probe.Close()
+	fmt.Fprintln(in, "run")
+	if line() != "sealed" {
+		t.Fatal("write_intent workload not sealed")
+	}
+	b, e := probe.Finish()
+	if e != nil {
+		t.Fatalf("finish: %v", e)
+	}
+	fmt.Fprintln(in, "done")
+	if e = cmd.Wait(); e != nil {
+		t.Fatal(e)
+	}
+
+	byCall := map[string]Row{}
+	unmarkedWrites := 0
+	for _, row := range b.Rows {
+		if row.ToolCallID == "" {
+			if row.WriteIntent() && row.Flags != 0 {
+				unmarkedWrites++
+			}
+			continue
+		}
+		byCall[row.ToolCallID] = row
+	}
+	rRead, ok1 := byCall["call-read"]
+	rWrite, ok2 := byCall["call-write-trunc"]
+	rAppend, ok3 := byCall["call-write-append"]
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("missing expected attributed rows (have=%d): %+v", len(b.Rows), b.Rows)
+	}
+	if rRead.WriteIntent() {
+		t.Fatalf("call-read should have WriteIntent()==false, got flags=0x%x", rRead.Flags)
+	}
+	if !rWrite.WriteIntent() || (rWrite.Flags&syscall.O_WRONLY) == 0 || (rWrite.Flags&syscall.O_TRUNC) == 0 {
+		t.Fatalf("call-write-trunc expected WriteIntent()+O_WRONLY|O_TRUNC, got flags=0x%x", rWrite.Flags)
+	}
+	if !rAppend.WriteIntent() || (rAppend.Flags&syscall.O_WRONLY) == 0 || (rAppend.Flags&syscall.O_APPEND) == 0 {
+		t.Fatalf("call-write-append expected WriteIntent()+O_WRONLY|O_APPEND, got flags=0x%x", rAppend.Flags)
+	}
+	if unmarkedWrites != 1 {
+		t.Fatalf("expected 1 unattributed write-intent row, got %d (all rows=%+v)", unmarkedWrites, b.Rows)
+	}
+	t.Logf("live A6 write-intent verified: node=%s read_flags=0x%x trunc_flags=0x%x append_flags=0x%x unmarked_writes=%d",
+		b.NodeVersion, rRead.Flags, rWrite.Flags, rAppend.Flags, unmarkedWrites)
+}
+
 type commandCapture struct {
 	cmd *exec.Cmd
 	in  io.WriteCloser
