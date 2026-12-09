@@ -103,6 +103,7 @@ components:
         queued_spool: { type: [integer, "null"] }
         queued_spool_bytes: { type: [integer, "null"] }
         native_capture: { type: object, additionalProperties: true }
+      additionalProperties: true
     AttributionGrade:
       type: string
       enum: [verified, bound, inferred, ambiguous, unknown, conflict]
@@ -207,7 +208,6 @@ components:
         correlations: { type: array, items: { $ref: "#/components/schemas/CorrelationEvidenceItem" } }
         executor_registrations: { type: array, items: { type: object, additionalProperties: true } }
         event_mechanisms: { type: object, additionalProperties: { type: integer, minimum: 0 } }
-      additionalProperties: true
 paths:
   /v1/execution-readiness:
     $ref: './execution-handoff-api.yaml#/paths/~1v1~1execution-readiness'

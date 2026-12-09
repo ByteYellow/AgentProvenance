@@ -3469,5 +3469,12 @@
   "worker→openat": "工作线程→打开",
   "IPC→reply": "IPC→回包",
   "download→file": "下载→文件",
-  "ingested=%d local_pin=%v runtime_t2_edges=%d\n": "已入库=%d 本地锚定=%v 进程内交接边=%d\n"
+  "ingested=%d local_pin=%v runtime_t2_edges=%d\n": "已入库=%d 本地锚定=%v 进程内交接边=%d\n",
+  "import Python/Go in-process runtime T2 handoff receipts (JSONL)": "导入 Python/Go 进程内 T2 交接回执（JSONL）",
+  "run syscall attribution correlation after import": "导入后立即运行系统调用归因关联",
+  "runtime_t2_handoff JSONL file path, or - for stdin": "runtime_t2_handoff JSONL 文件路径，或传 - 从标准输入读取",
+  "emit structured JSON result": "输出结构化 JSON 结果",
+  "record local SHA-256 admission pins for trusted local receipts (unpinned imports cap at Inferred)": "为本机可信回执记录 SHA-256 准入摘要（未锚定导入上限为 Inferred）",
+  "run id (fills omitted receipt run_id and validates non-empty receipt run_id)": "执行 ID（补齐缺省 run_id 并校验已有 run_id 一致）",
+  "wrap Node fs async operations automatically via AsyncLocalStorage without handler source edits": "通过 AsyncLocalStorage 自动包裹 Node fs 异步操作，无需修改处理器源码"
 }
