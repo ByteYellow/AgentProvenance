@@ -58,23 +58,40 @@ AgentProvenance 把任务要求、工具返回结果和操作系统中的实际�
 
 可以用它调试 Coding Agent、审查生成的产物、调查异常行为，也可以为评测和审计提供执行依据。
 
-**本页内容：**[实测归因表现](#实测归因与采集表现v11) · [快速开始](#快速开始) · [证据模型](#核心模型) ·
+**本页内容：**[归因准确率与 Harness 扩展](#归因准确率与-harness-扩展) · [快速开始](#快速开始) · [证据模型](#核心模型) ·
 [Agent 会话](#agent-会话) · [可视化界面](#可视化界面) · [演示](#演示) ·
 [运行时采集](#运行时采集) · [安全分析与外部评估](#安全分析与外部评估) ·
 [架构](#架构) · [文档导航](#功能与文档)
 
-## 实测归因与采集表现（v1.1）
+## 归因准确率与 Harness 扩展
 
-v1.1 将执行归因扩展到命令行子进程、Node.js / Python / Go 进程内工作线程、Jupyter / Chromium 等常驻工具与外部 MCP 服务，按证据等级（`verified` / `bound` / `inferred` / `unknown`）诚实呈现依据、不强行猜测。以下为 Linux ARM64 实测结果*（原生 `x86_64` 复测待补）*：
+### 实测归因准确率与留存（v1.1）
 
-| 实测场景 | Linux ARM64 实测结果 |
+AgentProvenance 将独立的操作系统内核观测与显式派单、运行时交接回执结合，为每条事件给出可核验的可信度等级（`verified` / `bound` / `inferred` / `ambiguous` / `unknown` / `conflict`），缺少依据时失败封闭、绝不强行猜测。以下为 Linux ARM64 实测结果*（原生 `x86_64` 复测待补）*：
+
+| 实测指标 / 场景 | Linux ARM64 实测结果 |
 | --- | --- |
-| 真实编程 Agent 任务（30 场已评分） | **Claude Code：** Run `94.97%` / Call `92.26%`，错绑 `0` · **Codex：** Run `94.14%` / Call `73.36%`，错绑 `0` · 已配对外部误入 `0 / 10,024` |
-| 大仓库文件读取留存（512 个包，沿用 16 MiB + 4 MiB 默认预算） | 成功打开留存 **`100%`**（`73,728 / 73,728`，原单槽 `89.67%`）· `ENOENT` 查找留存 **`100%`**（`24,576 / 24,576`）· 1 MiB 洪泛下关键事件 `600 / 600` 不丢（中位 CPU `0.97×`） |
-| 并发同文件工作线程区分 | Node.js 并发同文件打开 **`32 / 32`** 归因准确、`0` 错配（Linux 6.8 实机已验只读与写入意向打开）；未标注调用保持 `unknown` |
-| 查询与接入能力 | 新增只读 MCP 工具 `get_attribution`（第 10 个内置工具）、`agentprov doctor --attribution`、OpenAPI 3.1 归因 Schema 与零改码 Node.js / Python / Go 辅助工具 |
+| **Claude Code**（15 场真实任务） | Run 召回 **`94.97%`** · Call 召回 **`92.26%`** · 错绑 **`0`** |
+| **Codex**（15 场真实任务） | Run 召回 **`94.14%`** · Call 召回 **`73.36%`** · 错绑 **`0`** |
+| **外部误入率**（30 场汇总） | 已配对外部操作误入 **`0 / 10,024`** |
+| **并发同文件工作线程**（Node.js `libuv`） | **`32 / 32`** 归因准确、**`0`** 错配（Linux 6.8 实机已验只读与写入意向打开）；未标注调用诚实保持 `unknown` |
+| **并发框架工具消歧**（Pydantic AI） | 带派单交接 **`2 / 2`** 判为 `bound` · 去掉交接后 **`2 / 2`** 诚实判为 `ambiguous` |
+| **大仓库扫描留存**（512 个包，沿用 16 MiB + 4 MiB 默认预算） | 成功打开留存 **`100%`**（`73,728 / 73,728`，原单槽 `89.67%`）· `ENOENT` 查找留存 **`100%`**（`24,576 / 24,576`）· 1 MiB 洪泛下关键事件 **`600 / 600`** 不丢（中位 CPU `0.97×`） |
 
-详见 [执行归因说明](docs/zh-CN/execution-attribution.md)、[框架接入指南](docs/zh-CN/harness-attribution.md)、[v1.1 示例](examples/v1.1-attribution/README.zh-CN.md) 与 [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md)。
+可通过 `agentprov doctor --attribution`、OpenAPI 3.1 或内置只读 MCP 工具 `get_attribution` 随时查询完整归因链与诊断原因。
+
+### 面向多 Harness 与多运行时的可扩展接入
+
+AgentProvenance 不绑定单一编程 Agent，通过统一的分层证据模型与轻量 Hook / 派单契约，既支持主流客户端开箱接入，也方便自定义框架和各类执行环境按需扩展：
+
+| 扩展维度 | 当前支持 | 如何接入新框架 / 运行时 |
+| --- | --- | --- |
+| **主流编程 Agent** | **Claude Code**、**Codex**、**DeepSeek**、**Kimi**（`tool.call` / `tool.result` 规范化映射）、**Grok**（历史签名包兼容） | 任意 Harness 只需输出标准 `PreToolUse` / `PostToolUse` JSONL 到 `agentprov hooks bridge`，可选补充 `telemetry bind` 派单绑定 |
+| **Agent 开发框架** | 已在 **Pydantic AI** 真机验通并发工具精确消歧（零业务代码侵入） | 同一套轻量契约可直接接入 LangGraph、CrewAI、OpenAI Agents SDK 或自研编排器 |
+| **进程内工作线程池** | 提供 **Node.js**（`--preload`）、**Python**（`asyncio` / `ThreadPoolExecutor`）与 **Go**（锁 OS 线程）零改码预加载与辅助库 | 通过 `agentprov telemetry import-runtime-handoff` 导入回执（本机 SHA-256 锚定升至 `bound`，未锚定外部导入上限 `inferred`） |
+| **常驻、外部 MCP 与远端执行** | 受控 **Jupyter** 与 **Chromium**、**外部 MCP**（`mcp-call` 支持 `stdio` / `SSE` / `streamable-http`）及远端 / 服务商签名声明 | 每一跳独立取证、独立验签；选择性导出裁剪支撑回执时自动降级 |
+
+详见 [执行归因说明](docs/zh-CN/execution-attribution.md)、[Harness 接入指南](docs/zh-CN/harness-attribution.md)、[v1.1 示例](examples/v1.1-attribution/README.zh-CN.md) 与 [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md)。
 
 ## 快速开始
 

@@ -61,21 +61,38 @@ investigate a network connection, or feed an external evaluator.
 Use it for debugging coding agents, reviewing generated artifacts, investigating
 unexpected behavior, and building evaluation or audit workflows.
 
-**On this page:** [Measured attribution (v1.1)](#measured-attribution-v11) · [Quickstart](#quickstart) · [Evidence model](#core-model) ·
+**On this page:** [Attribution accuracy & harness extensibility](#attribution-accuracy--harness-extensibility) · [Quickstart](#quickstart) · [Evidence model](#core-model) ·
 [Agent session](#agent-session) · [Dashboard](#web-dashboard) · [Demos](#demos) ·
 [Runtime capture](#runtime-capture) · [Security and evaluation](#security-and-evaluation) ·
 [Architecture](#architecture) · [Documentation](#features-and-docs)
 
-## Measured attribution (v1.1)
+## Attribution accuracy & harness extensibility
 
-v1.1 extends execution attribution across shell commands, concurrent worker threads (Node.js, Python, Go), resident runtimes (Jupyter, Chromium), and external MCP servers, with explicit evidence grades (`verified`, `bound`, `inferred`, `unknown`) instead of silent guessing. Measured on Linux ARM64 *(native `x86_64` retest pending)*:
+### Measured attribution accuracy (v1.1)
 
-| Benchmark | Measured result (Linux ARM64) |
+AgentProvenance pairs independent OS-level observations with explicit dispatch and runtime handoff evidence, assigning every event a verifiable grade (`verified`, `bound`, `inferred`, `ambiguous`, `unknown`, `conflict`) instead of guessing. Measured on Linux ARM64 *(native `x86_64` retest pending)*:
+
+| Metric / Scenario | Measured result (Linux ARM64) |
 | --- | --- |
-| Real coding-agent runs (30 graded runs) | **Claude Code:** `94.97%` Run / `92.26%` Call recall, `0` wrong · **Codex:** `94.14%` Run / `73.36%` Call recall, `0` wrong · `0 / 10,024` paired external false positives |
-| Large-repository file-read retention (512 packages, 16 MiB + 4 MiB default budgets) | **`100%`** successful opens (`73,728 / 73,728`, up from `89.67%`) · **`100%`** `ENOENT` lookups (`24,576 / 24,576`) · `600 / 600` critical events kept under 1 MiB flood (`0.97×` median CPU) |
-| Concurrent same-file worker attribution | **`32 / 32`** concurrent Node.js opens attributed with `0` mismatches (read-only and write-intent verified on Linux 6.8); unmarked calls stay `unknown` |
-| Query & integration surface | Built-in read-only `get_attribution` MCP tool (10th tool), `agentprov doctor --attribution`, OpenAPI 3.1 schemas, and zero-edit Node.js / Python / Go helpers |
+| **Claude Code** (15 graded real-agent runs) | **`94.97%`** Run recall · **`92.26%`** Call recall · **`0`** wrong attributions |
+| **Codex** (15 graded real-agent runs) | **`94.14%`** Run recall · **`73.36%`** Call recall · **`0`** wrong attributions |
+| **External false-positive rate** (30 runs) | **`0 / 10,024`** paired external operations misattributed |
+| **Concurrent same-file workers** (Node.js `libuv`) | **`32 / 32`** attributed with **`0`** mismatches (read-only & write-intent verified on Linux 6.8); unmarked calls stay `unknown` |
+| **Concurrent framework tools** (Pydantic AI) | **`2 / 2`** `bound` with dispatch handoffs · **`2 / 2`** honestly `ambiguous` when handoffs are removed |
+| **Large-repository scan retention** (512 packages, default 16 MiB + 4 MiB budgets) | **`100%`** successful opens (`73,728 / 73,728`, up from `89.67%`) · **`100%`** `ENOENT` lookups (`24,576 / 24,576`) · **`600 / 600`** critical events kept under 1 MiB flood (`0.97×` median CPU) |
+
+Inspect grades and diagnostics anytime via `agentprov doctor --attribution`, OpenAPI 3.1, or the built-in read-only MCP tool `get_attribution`.
+
+### Extensible across harnesses and runtimes
+
+AgentProvenance is not locked to a single coding agent. Its layered evidence model and lightweight hook/binding contract extend across built-in harnesses, custom agent frameworks, and diverse execution runtimes:
+
+| Layer | Supported today | How to extend |
+| --- | --- | --- |
+| **Coding-agent harnesses** | **Claude Code**, **Codex**, **DeepSeek**, **Kimi** (`tool.call` / `tool.result` normalization), **Grok** (historical signed bundles) | Any harness can emit normalized `PreToolUse` / `PostToolUse` JSONL into `agentprov hooks bridge` plus optional `telemetry bind` dispatch keys |
+| **Agent frameworks** | Verified live on **Pydantic AI** (concurrent tool disambiguation with zero business-logic edits) | Plug the same lightweight hook + dispatch contract into LangGraph, CrewAI, OpenAI Agents SDK, or internal orchestrators |
+| **In-process worker pools** | Zero-edit preload & runtime helpers for **Node.js** (`--preload`), **Python** (`asyncio` / `ThreadPoolExecutor`), and **Go** (locked OS thread) | Import receipts via `agentprov telemetry import-runtime-handoff` (local SHA-256 pins for `bound`; unpinned external imports cap at `inferred`) |
+| **Resident, MCP & remote executors** | Controlled **Jupyter** & **Chromium**, **external MCP** (`stdio` / `SSE` / `streamable-http` via `mcp-call`), and signed remote/provider statements | Keep each hop independently verifiable; selective exports automatically downgrade when supporting receipts are omitted |
 
 See [Execution attribution](docs/execution-attribution.md), [Harness integration](docs/harness-attribution.md), [v1.1 examples](examples/v1.1-attribution/README.md), and [v1.1 draft notes](docs/releases/v1.1.0.md).
 
