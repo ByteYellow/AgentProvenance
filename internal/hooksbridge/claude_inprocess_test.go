@@ -22,7 +22,7 @@ func newTestInProcEnv(t *testing.T) *testInProcEnv {
 	t.Helper()
 	db, paths := openTestStore(t)
 	db.SetMaxOpenConns(1)
-	insertInProcExec(t, db, "evt-claude", 1000, 1, generationBoot + ":1000:10", generationBoot + ":1:1", "/client/claude", []string{"/client/claude", "-p"}, 1)
+	insertInProcExec(t, db, "evt-claude", 1000, 1, generationBoot+":1000:10", generationBoot+":1:1", "/client/claude", []string{"/client/claude", "-p"}, 1)
 	return &testInProcEnv{t: t, db: db, paths: paths}
 }
 
@@ -134,8 +134,8 @@ func TestClaudeInProcessFileAttribution(t *testing.T) {
 		correlationTool(t, env.db, "call-write", "write b.go", 6, 9)
 		env.saveClaudeTool("s1", "call-write", "Write", 6, map[string]string{"file_path": "/work/b.go"})
 
-		insertInProcFileEvent(t, env.db, "evt-open-a", "file_open", 1000, generationBoot + ":1000:10", "/work/a.go", "read", 3)
-		insertInProcFileEvent(t, env.db, "evt-write-b", "file_write", 1000, generationBoot + ":1000:10", "/work/b.go", "write", 7)
+		insertInProcFileEvent(t, env.db, "evt-open-a", "file_open", 1000, generationBoot+":1000:10", "/work/a.go", "read", 3)
+		insertInProcFileEvent(t, env.db, "evt-write-b", "file_write", 1000, generationBoot+":1000:10", "/work/b.go", "write", 7)
 
 		r, err := CorrelateSyscallsWithReport(env.db, "run")
 		if err != nil {
@@ -157,8 +157,8 @@ func TestClaudeInProcessFileAttribution(t *testing.T) {
 		correlationTool(t, env.db, "call-r2", "read config.json", 3, 9)
 		env.saveClaudeTool("s1", "call-r2", "Read", 3, map[string]string{"file_path": "/work/config.json"})
 
-		insertInProcFileEvent(t, env.db, "evt-open-1", "file_open", 1000, generationBoot + ":1000:10", "/work/config.json", "read", 4)
-		insertInProcFileEvent(t, env.db, "evt-open-2", "file_open", 1000, generationBoot + ":1000:10", "/work/config.json", "read", 5)
+		insertInProcFileEvent(t, env.db, "evt-open-1", "file_open", 1000, generationBoot+":1000:10", "/work/config.json", "read", 4)
+		insertInProcFileEvent(t, env.db, "evt-open-2", "file_open", 1000, generationBoot+":1000:10", "/work/config.json", "read", 5)
 
 		r, err := CorrelateSyscallsWithReport(env.db, "run")
 		if err != nil {
@@ -176,8 +176,8 @@ func TestClaudeInProcessFileAttribution(t *testing.T) {
 		correlationTool(t, env.db, "call-b", "read b.go", 3, 9)
 		env.saveClaudeTool("s1", "call-b", "Read", 3, map[string]string{"file_path": "/work/b.go"})
 
-		insertInProcFileEvent(t, env.db, "evt-a", "file_open", 1000, generationBoot + ":1000:10", "/work/a.go", "read", 4)
-		insertInProcFileEvent(t, env.db, "evt-b", "file_open", 1000, generationBoot + ":1000:10", "/work/b.go", "read", 5)
+		insertInProcFileEvent(t, env.db, "evt-a", "file_open", 1000, generationBoot+":1000:10", "/work/a.go", "read", 4)
+		insertInProcFileEvent(t, env.db, "evt-b", "file_open", 1000, generationBoot+":1000:10", "/work/b.go", "read", 5)
 
 		r, err := CorrelateSyscallsWithReport(env.db, "run")
 		if err != nil {
@@ -201,8 +201,8 @@ func TestClaudeInProcessFileAttribution(t *testing.T) {
 		correlationTool(t, env.db, "call-write", "write b.go", 3, 8)
 		env.saveClaudeTool("s1", "call-write", "Write", 3, map[string]string{"file_path": "/work/b.go"})
 
-		insertInProcFileEvent(t, env.db, "evt-read", "file_open", 1000, generationBoot + ":1000:10", "/work/a.go", "read", 4)
-		insertInProcFileEvent(t, env.db, "evt-write", "file_write", 1000, generationBoot + ":1000:10", "/work/b.go", "write", 5)
+		insertInProcFileEvent(t, env.db, "evt-read", "file_open", 1000, generationBoot+":1000:10", "/work/a.go", "read", 4)
+		insertInProcFileEvent(t, env.db, "evt-write", "file_write", 1000, generationBoot+":1000:10", "/work/b.go", "write", 5)
 
 		r, err := CorrelateSyscallsWithReport(env.db, "run")
 		if err != nil {
@@ -221,7 +221,7 @@ func TestClaudeInProcessFileAttribution(t *testing.T) {
 		env := newTestInProcEnv(t)
 		correlationTool(t, env.db, "call-read", "read a.go", 2, 8)
 		env.saveClaudeTool("s1", "call-read", "Read", 2, map[string]string{"file_path": "/work/a.go"})
-		insertInProcFileEvent(t, env.db, "evt-child", "file_open", 2000, generationBoot + ":2000:20", "/work/a.go", "read", 4)
+		insertInProcFileEvent(t, env.db, "evt-child", "file_open", 2000, generationBoot+":2000:20", "/work/a.go", "read", 4)
 
 		r, err := CorrelateSyscallsWithReport(env.db, "run")
 		if err != nil {

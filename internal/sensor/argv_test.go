@@ -70,7 +70,7 @@ func TestScriptWithColdNameRequiresOriginalCount(t *testing.T) {
 		}
 		if count == 3 && (ev["exec_arguments_source"] != "installed_vector" || len(argv) != 4 || argv[0] != interpreter[:31] ||
 			!execproof.MatchesScript(instance, file, argv, []string{"pytest", "-k", word}, sig) ||
-			execproof.MatchesScript(instance, file, argv, []string{"pytest", "-k", word+"x"}, sig)) {
+			execproof.MatchesScript(instance, file, argv, []string{"pytest", "-k", word + "x"}, sig)) {
 			t.Fatal("installed vector must stay visible and bind the full script operands")
 		}
 	}
