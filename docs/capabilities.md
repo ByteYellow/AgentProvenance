@@ -141,6 +141,11 @@ go test ./internal/telemetry -run '^TestIngestNativeSensorRiskEventsAndCorrelate
 into the same correlation/policy path. Details:
 [docs/falco-receiver.md](../docs/falco-receiver.md).
 
+For cross-process, in-process and remote attribution, see the
+[execution attribution guide](execution-attribution.md) and
+[Harness support matrix](harness-attribution.md). They describe which identities
+and evidence reach the Run, tool call and attempt respectively.
+
 ## Relationship To Existing Systems
 
 AgentProvenance is designed to coexist with system-level observability projects,

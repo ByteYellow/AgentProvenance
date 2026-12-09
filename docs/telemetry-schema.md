@@ -725,8 +725,11 @@ In `attribution` (rule `agentprov.execution_attribution/v1`), each hop records
 its endpoints, origin, verification state, rule and evidence references.
 Mechanism, invocation and location are independent: a remote command can use
 RPC for dispatch and a subprocess for execution. Missing coordinates stay
-absent. An execution link stops at the target Run. Check exit status and
-capture coverage separately.
+absent. In the execution-links API, `attribution` stops at the target Run.
+An optional `launch_attribution` extends it to the controlled root lifetime
+using the signed checkpoint, saved start and independently observed fork.
+The optional `provider.attribution` describes a separately verified provider
+statement. Check exit status and capture coverage separately.
 
 The summary retains the weakest supported grade. In display order, a
 conflict overrides unknown, ambiguous, inferred, bound and verified. Read

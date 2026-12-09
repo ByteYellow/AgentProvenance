@@ -68,6 +68,13 @@ RL pipeline. It emits structured trajectory evidence, behavior deviations,
 runtime/security signals, and provenance context so the external evaluator,
 trainer, or harness can assign reward, penalty, filtering, or review decisions.
 
+## Execution attribution
+
+Investigators can read a Run, identify a tool call, and check which individual
+execution attempt performed an effect. Each claim is as specific as its
+supporting records allow. See [execution attribution](execution-attribution.md)
+for the handoffs, evidence grades and diagnostic workflow.
+
 ## Evidence Layers
 
 AgentProvenance does not ask users to choose an integration mode. There is one

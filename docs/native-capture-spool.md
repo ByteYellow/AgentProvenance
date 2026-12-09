@@ -286,6 +286,12 @@ a chunk also ends after the current row once 50 ms has elapsed. Events, receipts
 manifests and counters commit together in each chunk. If a later chunk fails,
 earlier commits remain available for retry. Transient SQLite busy/locked errors
 receive at most three attempts; other failures retain their original error.
+
+Schema 30 also retains the local spool batch ID on new, committed import
+receipts. A controlled launch uses that ID to check that the fork witness
+came from its collector interval after the transient line receipts and
+buffer file have been cleaned up. Historical receipts keep their original
+events and hashes; the new local ID starts empty for those receipts.
 Opening a store at the current schema version does not write migration metadata.
 Two separate captures with identical bytes remain
 two events. Hashes verify spool contents before replay.

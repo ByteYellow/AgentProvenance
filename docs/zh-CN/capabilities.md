@@ -122,6 +122,8 @@ go test ./internal/telemetry -run '^TestIngestNativeSensorRiskEventsAndCorrelate
 已有 Falco 的主机也可使用 `ingest-falco`，将 Falco 的 JSON/stdout 输出接入
 同一流程。用法见 [Falco 接收器说明](../../docs/zh-CN/falco-receiver.md)。
 
+[执行归因指南](execution-attribution.md)说明跨进程、进程内和远端的归属依据。[Harness 支持矩阵](harness-attribution.md)列出不同入口能记录哪些信号，能追到 Run、调用还是执行尝试。
+
 ## 与现有系统的关系
 
 AgentProvenance 可以接收系统可观测性工具和沙箱提供的数据，也可以与
