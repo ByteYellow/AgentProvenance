@@ -125,6 +125,8 @@ recorded options show **Not recorded** instead of using the current host's setti
 | DeepSeek Harness | Native v4 Zstandard transcripts from 0.1.7-rc.2 and supported v3 records, including PTC tools and configuration |
 | Kimi / Grok | Existing supported transcript formats; historical replay does not require a new live capture |
 
+For call-level evidence, see the [lightweight harness support matrix and integration contract](harness-attribution.md).
+
 These versions identify checked formats, not a minimum-version guarantee. A
 newer unknown record type is reported as a coverage gap. Session parsing and
 signed offline replay are checked separately from Linux kernel/TLS collection.

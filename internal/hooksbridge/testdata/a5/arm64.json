@@ -1,0 +1,76 @@
+{
+  "platform": "aarch64",
+  "kernel": "6.8.0-149-generic",
+  "python": "3.12.3",
+  "harness": {
+    "framework": "1.39.0",
+    "run": "d8cbe646-6704-4858-bfe6-312989bbb1e0",
+    "cgroup": "1069439",
+    "hooks": [
+      {
+        "tool_name": "probe",
+        "tool_use_id": "pyd_ai_52993d17fd524f30be508598edf6728a",
+        "hook_event_name": "PreToolUse",
+        "timestamp": "2026-12-09T03:39:42.186099+00:00",
+        "tool_input": {}
+      },
+      {
+        "tool_name": "probe",
+        "tool_use_id": "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264",
+        "hook_event_name": "PreToolUse",
+        "timestamp": "2026-12-09T03:39:42.186148+00:00",
+        "tool_input": {}
+      },
+      {
+        "tool_name": "probe",
+        "tool_use_id": "pyd_ai_52993d17fd524f30be508598edf6728a",
+        "hook_event_name": "PostToolUse",
+        "timestamp": "2026-12-09T03:39:42.251410+00:00"
+      },
+      {
+        "tool_name": "probe",
+        "tool_use_id": "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264",
+        "hook_event_name": "PostToolUse",
+        "timestamp": "2026-12-09T03:39:42.251565+00:00"
+      }
+    ],
+    "dispatch": [
+      {
+        "call": "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264",
+        "pid": 4148632,
+        "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148632:115269546",
+        "timestamp": "2026-12-09T03:39:42.187809+00:00"
+      },
+      {
+        "call": "pyd_ai_52993d17fd524f30be508598edf6728a",
+        "pid": 4148633,
+        "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148633:115269546",
+        "timestamp": "2026-12-09T03:39:42.187978+00:00"
+      }
+    ],
+    "proposed": [
+      "pyd_ai_52993d17fd524f30be508598edf6728a",
+      "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264"
+    ],
+    "returned": [
+      "pyd_ai_52993d17fd524f30be508598edf6728a",
+      "pyd_ai_9fe5b50aa94946e2b4ce552d8634c264"
+    ]
+  },
+  "witnesses": [
+    {
+      "timestamp": "2026-12-09T03:39:42.240207+00:00",
+      "pid": 4148633,
+      "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148633:115269546",
+      "cgroup": "1069439",
+      "dst": "unix:witness.sock"
+    },
+    {
+      "timestamp": "2026-12-09T03:39:42.240630+00:00",
+      "pid": 4148632,
+      "process": "415f29fa-8f14-4153-a6e2-1667ff28c912:4148632:115269546",
+      "cgroup": "1069439",
+      "dst": "unix:witness.sock"
+    }
+  ]
+}

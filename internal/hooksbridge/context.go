@@ -99,7 +99,9 @@ func IngestContext(ctx context.Context, db *sql.DB, paths store.Paths, runID str
 				input = map[string]any{"raw_input": body}
 			}
 			name := e.ToolName
-			if isCodexShellTool(name) || isGrokShellTool(name) || name == "Bash" {
+			if e.Source.Harness == "kimi" && name != "Bash" {
+				name = kimiToolName(name, input)
+			} else if isCodexShellTool(name) || isGrokShellTool(name) || name == "Bash" {
 				if command := firstStr(input, "command", "cmd"); command != "" {
 					name = "Bash"
 					input["command"] = command
