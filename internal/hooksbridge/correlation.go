@@ -47,6 +47,8 @@ type CorrelationReport struct {
 	InProcessAmbiguous int      `json:"claude_inprocess_ambiguous,omitempty"`
 	ResidentEdges      int      `json:"resident_executor_edges,omitempty"`
 	ResidentAmbiguous  int      `json:"resident_executor_ambiguous,omitempty"`
+	RuntimeT2Edges     int      `json:"runtime_t2_edges,omitempty"`
+	RuntimeT2Ambiguous int      `json:"runtime_t2_ambiguous,omitempty"`
 	TerminalEdges      int      `json:"codex_terminal_edges,omitempty"`
 	PhysicalLaunches   int      `json:"native_physical_launches,omitempty"`
 	PhysicalEffects    int      `json:"native_physical_launch_effects,omitempty"`
@@ -185,6 +187,11 @@ func CorrelateSyscallsTx(tx *sql.Tx, runID string) (CorrelationReport, error) {
 		return r, err
 	}
 	links = append(links, resident...)
+	runtimeT2, err := runtimeHandoffLinks(tx, runID, events, links, &r)
+	if err != nil {
+		return r, err
+	}
+	links = append(links, runtimeT2...)
 	if _, err := tx.Exec(`DELETE FROM graph_edges WHERE run_id=? AND edge_type=?`, runID, EdgeAgentSyscall); err != nil {
 		return r, err
 	}

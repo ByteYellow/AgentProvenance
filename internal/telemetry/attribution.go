@@ -239,9 +239,9 @@ func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.A
 			}
 			rows, err := db.Query(`SELECT id, from_id, to_id, COALESCE(source_event_id,''), edge_type
 				FROM graph_edges WHERE run_id=? AND (edge_type='agent_syscall'
-				AND (id LIKE ? OR id LIKE ?) OR edge_type=?)
+				AND (id LIKE ? OR id LIKE ? OR id LIKE ?) OR edge_type=?)
 				AND to_id IN (SELECT value FROM json_each(?))`,
-				runID, c.ClaudeInProcessEdgePrefix+"%", c.ResidentExecutorEdgePrefix+"%", c.ResidentIPCEdge, string(raw))
+				runID, c.ClaudeInProcessEdgePrefix+"%", c.ResidentExecutorEdgePrefix+"%", c.RuntimeHandoffEdgePrefix+"%", c.ResidentIPCEdge, string(raw))
 			if err != nil {
 				return nil, err
 			}
@@ -287,6 +287,9 @@ func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.A
 					if strings.HasPrefix(edge.id, c.ResidentDispatchPrefix) {
 						a = c.MissingResident(evID)
 					}
+					out[evID] = &a
+				} else if strings.HasPrefix(edge.id, c.RuntimeHandoffEdgePrefix) {
+					a := c.VerifyRuntimeHandoff(db, runID, evID, edge.call, edge.anchor)
 					out[evID] = &a
 				}
 			}
