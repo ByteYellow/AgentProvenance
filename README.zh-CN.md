@@ -29,17 +29,16 @@
 
 ---
 
-> **v1.1 一览（零删减总览）：** 补齐 `T1–T6` 多跳执行归因、四槽大仓读取留存、Node/Python/Go 零改码进程内 T2 交接与只读 `get_attribution` AI/MCP 查询，同时完整保留 v1.0 的离线签名验证与原有功能细节。
+> **v1.1 新能力一览（开发中）：** 面向真实多工具并发场景，把文件改动、进程启动和网络请求准确追回对应的工具调用——覆盖命令行子进程、Node.js / Python / Go 进程内工作线程、Jupyter / Chromium 等常驻工具以及外部 MCP 服务；同时提升大仓库扫描留存，并提供开箱即用的只读归因查询接口。
 >
-> | 维度 | v1.0.0 | v1.1.0（开发中） |
-> | --- | --- | --- |
-> | 执行归因链路 | 子进程与作用域关联 | 完整 `T1–T6` 多跳证据链（6 级可信度 + 8 类诊断码）、受控 Claude Bash 与 Codex 观察器、常驻 Jupyter/Chromium（`A2`）、外部 `mcp-call` 与提供方 DSSE 声明 |
-> | 进程内 T2（`Node` / `Python` / `Go`） | 仅进程级 | ARM64 Node `libuv` 只读与写入意向（`openat_write`）+ `--preload`；Python `t2_handoff`（`preload/sitecustomize.py`）与 Go `runtimehandoff`（`LockOSThread`）+ `local_runtime_t2_pins` 本地信任边界 |
-> | 大仓工作区读取 | 单槽 `v1`（固定扫描 89.67%） | 四槽 LRU `v2`/`v1` 混合编码（同 16 MiB + 4 MiB 预算下固定扫描 **100% 留存**；流式关联输入上限提至 256 MiB） |
-> | AI/MCP 与接口 | 9 个内置工具 | **10 个内置工具**（新增只读 `get_attribution`）+ OpenAPI 3.1 归因 Schema + `examples/v1.1-attribution/` 可运行示例 |
+> | 能力 | v1.1 带来什么 |
+> | --- | --- |
+> | 跨边界工具归因 | 无论工具通过子进程、线程池、常驻执行环境、外部 MCP 还是远端服务执行，都可逐段追溯证据链，并明确标注可信度（已核验 / 已绑定 / 推断 / 未知），缺少依据时不强行猜测 |
+> | 零改码并发区分 | 提供可选的 Node.js / Python / Go 预加载与辅助工具，多个并发调用同时读写同一文件时也能分清来源，无需改造业务代码 |
+> | 大仓库高留存采集 | 在保持原有默认内存与磁盘预算的前提下，大幅提升密集文件扫描的记录留存，同时保护进程、网络与文件变更等关键事件不丢失 |
+> | AI / MCP 与 API 查询 | 支持通过 CLI（`agentprov doctor --attribution`）、OpenAPI 或内置 MCP 工具（`get_attribution`）直接查询归因结论与诊断原因 |
 >
-> **30 秒离线体验与核验：** `agentprov demo`（浏览器打开签名示例库） · `agentprov doctor --attribution --run <run> --json` · `agentprov ai call get_attribution --input '{"run":"<run>"}'`
-> 直达：[执行归因](docs/zh-CN/execution-attribution.md) · [Harness 支持矩阵](docs/zh-CN/harness-attribution.md) · [v1.1 示例](examples/v1.1-attribution/README.zh-CN.md) · [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md) *（ARM64 已实测；原生 `x86_64` 复测延后）*
+> **30 秒本地体验：** `agentprov demo`（浏览器打开内置签名回放） · [执行归因说明](docs/zh-CN/execution-attribution.md) · [框架接入指南](docs/zh-CN/harness-attribution.md) · [使用示例](examples/v1.1-attribution/README.zh-CN.md) · [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md)
 
 **用类似 Git 的方式追溯 Agent 执行：记录 → 查看行为 → 追溯产物 → 比较执行 → 导出验证。**
 
