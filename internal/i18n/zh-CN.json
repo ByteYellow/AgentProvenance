@@ -1343,7 +1343,7 @@
   "bind a receiver-observed local IPC reply using an independently supplied observation digest": "用独立观测摘要绑定接收端实际读到的本地 IPC 回包",
   "transport receiver observation file": "传输接收端的观测记录文件",
   "SHA-256 supplied by the operator's independent transport observer": "由操作方的独立传输观测器提供的 SHA-256",
-  "receiver-sealed Linux file witness from a packet pipe or Jupyter kernel": "由接收端封存的 Linux 文件写入证据，来源为分包管道或 Jupyter 内核",
+  "receiver-sealed Linux file witness from a packet pipe, Jupyter kernel, or Chromium download": "由接收端封存的 Linux 文件证据，来源为分包管道、Jupyter 内核或 Chromium 下载",
   "selected local run": "选定的本地运行编号",
   "receipt directory saved by the Linux host receiver": "Linux 宿主机接收并保存的回执目录",
   "independently pinned SHA-256 of the receiver's host.json": "经独立核对的接收端 host.json 文件 SHA-256",

@@ -22,3 +22,20 @@ python3 -B scripts/accept_resident_jupyter.py --binary "$AGENTPROV" --out "$NEW_
 ```
 
 在装有 `strace` 和 ipykernel 6.29.5 的 Linux ARM64 环境运行。用例包含两个同时在途的 Shell 请求，以及第二个请求执行时的后台线程写入。两次前台写入各归其主；后台写入保留在原始轨迹。验收同时检查错配回执、查询及选择性 ZIP 裁掉证据后的降级。用 `--capture` 和 `--capture-sha256` 可重验同一份采集。原始轨迹和 multipart 帧留在本地私有目录。
+
+## Linux ARM64：Chromium 下载文件发布
+
+接收方使用自己控制的 Chromium CDP 管道，每次下载使用独立目标和唯一的导航 URL。保留原始 `Page.navigate` 请求和回复、`allowAndName` 设置、下载标识及完成事件。Linux `strace` 独立记录浏览器进程内成功的 `renameat`。验证查询核对会话和命令、URL、frame、GUID、目标路径、字节数和进程出生身份；结果 `resident_file_publish` 表示下载文件已发布，不把重命名记作写入系统调用。
+
+用例让两次工具导航同时在途，并由另一个页面触发不属于工具调用的下载。前两笔关联各自的文件发布结果，后台下载保留独立记录但不建工具边。选区移除任一调用正文或内核见证时，仅对应的边降级。
+
+实跑使用已有 Chromium AppArmor 配置，并保持浏览器 sandbox 启用。采集端须在只有回环接口的网络命名空间内运行，使用本次独享的 cgroup 和私有可写临时目录。
+
+```sh
+python3 -B scripts/capture_resident_browser.py --chromium "$CHROMIUM" \
+  --cgroup "$TEST_CGROUP" --out "$CAPTURE"
+python3 -B scripts/accept_resident_browser.py --capture "$CAPTURE" \
+  --capture-sha256 "$MANIFEST_SHA256" --binary "$AGENTPROV" --out "$NEW_OUT"
+```
+
+第二步只读已封存的采集，不启动 Chromium。采集时独立保存 `SHA256SUMS` 的摘要。该规则适用于独占目标的下载导航；普通点击、共享目标及浏览器网络行为仍需要各自的操作级证据。

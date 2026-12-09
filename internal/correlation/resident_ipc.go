@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	ResidentIPCSource = "resident_ipc_observer"
-	ResidentIPCReply  = "resident_ipc_reply"
-	ResidentIPCEdge   = "resident_operation"
-	ResidentIPCRule   = "agentprov.resident_ipc_exchange/v1"
+	ResidentIPCSource           = "resident_ipc_observer"
+	ResidentIPCReply            = "resident_ipc_reply"
+	ResidentIPCEdge             = "resident_operation"
+	ResidentIPCRule             = "agentprov.resident_ipc_exchange/v1"
+	ResidentCDPDownloadProtocol = "cdp-pipe-download"
 )
 
 // Written by the receiver of a private transport, not by the worker. Frame
@@ -40,11 +41,16 @@ var residentID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$`)
 var residentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (x ResidentExchange) Valid() bool {
-	if x.LinuxTraceSHA != "" && ((x.Protocol != "jsonrpc-stdio" && x.Protocol != "jupyter-shell") || !residentHash.MatchString(x.LinuxTraceSHA)) {
+	if x.LinuxTraceSHA != "" && ((x.Protocol != "jsonrpc-stdio" && x.Protocol != "jupyter-shell" &&
+		x.Protocol != ResidentCDPDownloadProtocol) || !residentHash.MatchString(x.LinuxTraceSHA)) {
 		return false
 	}
 	switch x.Protocol {
 	case "jsonrpc-stdio", "cdp-pipe", "jupyter-shell":
+	case ResidentCDPDownloadProtocol:
+		if x.LinuxTraceSHA == "" {
+			return false
+		}
 	default:
 		return false
 	}
@@ -126,6 +132,7 @@ func verifyResidentIPC(db contentread.ObjectReader, run, event, call, anchor str
 	if x.Protocol != "jsonrpc-stdio" {
 		coords.Invocation = InvocationRPC
 	}
+	a.CDPFrame = b.CDPFrame
 	return Compose(Hop{From: "tool/" + call, To: "executor/" + exec, Coordinates: coords, Rule: ResidentIPCRule, Grade: Bound, Origin: Executor, Verification: "checked", Refs: []string{event, req, a.ContentRef}},
 		Hop{From: "executor/" + exec, To: "event/" + event, Coordinates: coords, Rule: ResidentIPCRule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{event, res, b.ContentRef}}), a
 }

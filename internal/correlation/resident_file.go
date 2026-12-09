@@ -17,12 +17,14 @@ import (
 )
 
 const (
-	ResidentFileRule    = "agentprov.linux_pipe_write/v1"
-	ResidentFileSource  = "resident_linux_strace"
-	ResidentFileWrite   = "resident_file_write"
-	ResidentFileWitness = "resident_pipe_trace"
-	ResidentFileEdge    = "resident_os_effect"
-	ResidentTraceLimit  = 16384
+	ResidentFileRule       = "agentprov.linux_pipe_write/v1"
+	ResidentFileSource     = "resident_linux_strace"
+	ResidentFileWrite      = "resident_file_write"
+	ResidentFileWitness    = "resident_pipe_trace"
+	ResidentFilePublish    = "resident_file_publish"
+	ResidentBrowserWitness = "resident_browser_trace"
+	ResidentFileEdge       = "resident_os_effect"
+	ResidentTraceLimit     = 16384
 )
 
 type linuxPipeTrace struct {
@@ -55,6 +57,7 @@ type ResidentFile struct {
 	Requests  []string `json:"request_digests,omitempty"`
 	RequestID string   `json:"request_id,omitempty"`
 	CodeSHA   string   `json:"code_sha256,omitempty"`
+	browser   *residentBrowserDownload
 }
 
 var (
@@ -83,20 +86,65 @@ func traceIs(line, call, ret string) bool {
 
 func traceSHA(b []byte) string            { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 func ResidentFileID(digest string) string { return ResidentFileWrite + "-" + digest }
-func IsResidentFile(id, kind string) bool {
-	return kind == ResidentFileWrite || strings.HasPrefix(id, ResidentFileWrite+"-")
+
+func ResidentEffectID(protocol, digest string) string {
+	if protocol == ResidentCDPDownloadProtocol {
+		return ResidentFilePublish + "-" + digest
+	}
+	return ResidentFileID(digest)
 }
+
+func IsResidentFile(id, kind string) bool {
+	return kind == ResidentFileWrite || kind == ResidentFilePublish ||
+		strings.HasPrefix(id, ResidentFileWrite+"-") || strings.HasPrefix(id, ResidentFilePublish+"-")
+}
+
+func (f ResidentFile) EventKind() string {
+	if f.browser != nil {
+		return ResidentFilePublish
+	}
+	return ResidentFileWrite
+}
+
+func (f ResidentFile) WitnessKind() string {
+	if f.browser != nil {
+		return ResidentBrowserWitness
+	}
+	return ResidentFileWitness
+}
+
 func (f ResidentFile) Process() string {
 	if f.RequestID != "" {
 		return f.Executor
 	}
 	return fmt.Sprintf("%s:child:%d:pipe:%s", f.Executor, f.Child, f.Pipe)
 }
-func (f ResidentFile) Payload() string { b, _ := json.Marshal(f); return string(b) }
+func (f ResidentFile) Payload() string {
+	if f.browser != nil {
+		p := struct {
+			Witness   string `json:"witness"`
+			Path      string `json:"path"`
+			From      string `json:"from_path"`
+			Bytes     int    `json:"bytes"`
+			FileSHA   string `json:"file_sha256"`
+			Download  string `json:"download_id"`
+			RequestID string `json:"request_id"`
+			TID       int    `json:"tid"`
+			At        string `json:"observed_at"`
+		}{f.Witness, f.Path, f.browser.from, f.Bytes, f.FileSHA, f.browser.guid, f.RequestID, f.browser.tid, f.At}
+		b, _ := json.Marshal(p)
+		return string(b)
+	}
+	b, _ := json.Marshal(f)
+	return string(b)
+}
 
 func (f ResidentFile) MatchesExchange(x ResidentExchange) bool {
 	if f.Executor != x.Executor {
 		return false
+	}
+	if f.browser != nil {
+		return x.Protocol == ResidentCDPDownloadProtocol && f.RequestID == x.RequestID
 	}
 	if f.RequestID != "" {
 		return x.Protocol == "jupyter-shell" && f.RequestID == x.RequestID
@@ -113,10 +161,14 @@ func ParseResidentFile(raw []byte, run string) (ResidentFile, error) {
 	if len(raw) > ResidentTraceLimit || !validResidentJSON(raw) || json.Unmarshal(raw, &h) != nil {
 		return ResidentFile{}, errors.New("invalid resident Linux file witness")
 	}
-	if h.Schema == ResidentJupyterRule {
+	switch h.Schema {
+	case ResidentJupyterRule:
 		return parseJupyterTrace(raw, run)
+	case ResidentBrowserRule:
+		return parseCDPBrowserTrace(raw, run)
+	default:
+		return parsePipeTrace(raw, run)
 	}
-	return parsePipeTrace(raw, run)
 }
 
 func linuxProcessStat(stat string) (pid, parent int, start uint64, ok bool) {
@@ -214,11 +266,16 @@ func parsePipeTrace(raw []byte, run string) (ResidentFile, error) {
 func VerifyResidentFile(db contentread.ObjectReader, run, event string) Attribution {
 	missing := MissingResident(event)
 	missing.Hops[0].Rule = ResidentFileRule
-	digest := strings.TrimPrefix(event, ResidentFileWrite+"-")
-	if event != ResidentFileID(digest) || !residentHash.MatchString(digest) {
+	kind, proof := ResidentFileWrite, ResidentFileWitness
+	if strings.HasPrefix(event, ResidentFilePublish+"-") {
+		kind, proof = ResidentFilePublish, ResidentBrowserWitness
+		missing.Hops[0].Rule = ResidentBrowserRule
+	}
+	digest := strings.TrimPrefix(event, kind+"-")
+	if event != kind+"-"+digest || !residentHash.MatchString(digest) {
 		return missing
 	}
-	witness := ResidentFileWitness + "-" + digest
+	witness := proof + "-" + digest
 	var raw, payload, session, proc, at string
 	var pid, ppid int
 	err := db.QueryRow(`SELECT w.payload,e.payload,e.session_id,e.process_id,e.pid,e.ppid,e.created_at
@@ -227,12 +284,12 @@ func VerifyResidentFile(db contentread.ObjectReader, run, event string) Attribut
 		AND e.tool_call_id='' AND w.tool_call_id='' AND e.tgid=e.pid AND w.created_at=e.created_at
 		AND w.process_id=e.process_id AND w.pid=e.pid AND w.tgid=e.tgid AND w.ppid=e.ppid
 		AND length(w.payload)<=? AND length(e.payload)<=4096`,
-		witness, run, event, ResidentFileWrite, ResidentFileWitness, ResidentFileSource, ResidentTraceLimit).Scan(&raw, &payload, &session, &proc, &pid, &ppid, &at)
+		witness, run, event, kind, proof, ResidentFileSource, ResidentTraceLimit).Scan(&raw, &payload, &session, &proc, &pid, &ppid, &at)
 	if err != nil || traceSHA([]byte(raw)) != digest {
 		return missing
 	}
 	f, err := ParseResidentFile([]byte(raw), run)
-	if err != nil || payload != f.Payload() || proc != f.Process() || f.Child != pid || f.Parent != ppid || f.At != at {
+	if err != nil || f.EventKind() != kind || f.Witness != witness || payload != f.Payload() || proc != f.Process() || f.Child != pid || f.Parent != ppid || f.At != at {
 		return missing
 	}
 	coords := Coordinates{Mechanism: MechanismResident, Invocation: InvocationIPC, Location: LocationLocal}
@@ -240,6 +297,16 @@ func VerifyResidentFile(db contentread.ObjectReader, run, event string) Attribut
 	if f.RequestID != "" {
 		rule, protocol, field, requests = ResidentJupyterRule, "jupyter-shell", "$.request_id", []string{f.RequestID}
 		coords.Invocation = InvocationRPC
+	}
+	if f.browser != nil {
+		rule, protocol = ResidentBrowserRule, ResidentCDPDownloadProtocol
+		var claims int
+		if db.QueryRow(`SELECT count(*) FROM events WHERE run_id=? AND process_id=? AND event_type=? AND source=?
+			AND CASE WHEN json_valid(payload) AND length(payload)<=4096 THEN
+			json_extract(payload,'$.download_id')=? OR json_extract(payload,'$.request_id')=? END`,
+			run, proc, kind, ResidentFileSource, f.browser.guid, f.RequestID).Scan(&claims) != nil || claims != 1 {
+			return missing
+		}
 	}
 	missing.Hops[0].Rule = rule
 	h := Hop{From: "executor/" + f.Executor, To: "process/" + proc, Coordinates: coords, Rule: rule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{witness}}
@@ -259,6 +326,9 @@ func VerifyResidentFile(db contentread.ObjectReader, run, event string) Attribut
 		budget := int64(2 * 65536)
 		a, frame := verifyResidentIPC(db, run, id, call, anchor, &budget)
 		if a.Grade != Bound || f.CodeSHA != "" && f.CodeSHA != frame.CodeSHA {
+			return missing
+		}
+		if f.browser != nil && (f.browser.frame != frame.CDPFrame || f.browser.urlSHA != frame.CDPURLSHA) {
 			return missing
 		}
 		first, from = a.Hops[0], call

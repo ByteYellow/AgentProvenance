@@ -40,7 +40,9 @@
   }
 
   function eventLabel(type) {
-    return type === 'resident_ipc_reply' ? L('常驻执行器回包', 'Resident executor reply') : tr(type);
+    if (type === 'resident_ipc_reply') return L('常驻执行器回包', 'Resident executor reply');
+    if (type === 'resident_file_publish') return L('下载文件发布', 'Downloaded file published');
+    return tr(type);
   }
 
   const EDGE_LABEL = {

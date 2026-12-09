@@ -23,6 +23,8 @@ type ResidentReceipt struct {
 	Session    string
 	Digest     string
 	CodeSHA    string
+	CDPURLSHA  string
+	CDPFrame   string
 }
 
 func WithinResidentLifetime(at time.Time, start, end string) bool {
@@ -194,6 +196,16 @@ func readResidentFrame(db contentread.ObjectReader, run, requestRef, kind, proto
 			if code, ok := content["code"].(string); ok {
 				sum := sha256.Sum256([]byte(code))
 				receipt.CodeSHA = hex.EncodeToString(sum[:])
+			}
+		}
+		if protocol == ResidentCDPDownloadProtocol {
+			if kind == "tool_call" {
+				params, _ := fields["params"].(map[string]any)
+				u, _ := params["url"].(string)
+				receipt.CDPURLSHA = traceSHA([]byte(u))
+			} else {
+				result, _ := fields["result"].(map[string]any)
+				receipt.CDPFrame, _ = result["frameId"].(string)
 			}
 		}
 		return receipt

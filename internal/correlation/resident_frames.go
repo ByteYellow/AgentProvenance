@@ -8,8 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// Protocol IDs are inspected only in their actual wire position. CDP target
-// sessions and non-shell notebook channels require their own witnesses.
+// Protocol IDs are inspected only in their actual wire position.
 func residentFrameID(f map[string]any, kind, protocol string) string {
 	if protocol == "jupyter-shell" {
 		header, _ := f["header"].(map[string]any)
@@ -52,11 +51,37 @@ func residentFrameID(f map[string]any, kind, protocol string) string {
 		if r || s {
 			return ""
 		}
-		n, ok := f["id"].(json.Number)
-		i, err := n.Int64()
-		if ok && err == nil && i > 0 && i <= 2147483647 {
-			return n.String()
+		return cdpCommandID(f["id"])
+	case ResidentCDPDownloadProtocol:
+		id := cdpCommandID(f["id"])
+		session, _ := f["sessionId"].(string)
+		if _, rpc := f["jsonrpc"]; rpc || id == "" || !residentID.MatchString(session) || strings.Contains(session, ":") {
+			return ""
 		}
+		if kind == "tool_call" {
+			params, _ := f["params"].(map[string]any)
+			url, _ := params["url"].(string)
+			if name != "Page.navigate" || url == "" {
+				return ""
+			}
+		} else {
+			result, _ := f["result"].(map[string]any)
+			frame, _ := result["frameId"].(string)
+			download, _ := result["isDownload"].(bool)
+			if !download || !residentID.MatchString(frame) {
+				return ""
+			}
+		}
+		return session + ":" + id
+	}
+	return ""
+}
+
+func cdpCommandID(value any) string {
+	n, ok := value.(json.Number)
+	i, err := n.Int64()
+	if ok && err == nil && i > 0 && i <= 2147483647 {
+		return n.String()
 	}
 	return ""
 }

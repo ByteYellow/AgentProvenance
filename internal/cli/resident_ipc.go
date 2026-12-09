@@ -45,13 +45,13 @@ func residentIPCCmd(dataDir *string) *cobra.Command {
 		result := map[string]string{"event_id": id}
 		if trace != nil {
 			x, _ := correlation.DecodeResidentExchange(raw)
-			result["effect_id"] = correlation.ResidentFileID(x.LinuxTraceSHA)
+			result["effect_id"] = correlation.ResidentEffectID(x.Protocol, x.LinuxTraceSHA)
 		}
 		return printJSON(cmd.OutOrStdout(), result)
 	}}
 	cmd.Flags().StringVar(&run, "run", "", "selected local run")
 	cmd.Flags().StringVar(&path, "observation", "", "transport receiver observation file")
-	cmd.Flags().StringVar(&witness, "linux-trace", "", "receiver-sealed Linux file witness from a packet pipe or Jupyter kernel")
+	cmd.Flags().StringVar(&witness, "linux-trace", "", "receiver-sealed Linux file witness from a packet pipe, Jupyter kernel, or Chromium download")
 	cmd.Flags().StringVar(&digest, "observer-sha256", "", "SHA-256 supplied by the operator's independent transport observer")
 	for _, f := range []string{"run", "observation", "observer-sha256"} {
 		_ = cmd.MarkFlagRequired(f)

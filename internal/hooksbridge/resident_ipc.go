@@ -91,9 +91,9 @@ func ApproveResidentIPCWithTrace(ctx context.Context, db *sql.DB, run, digest st
 }
 
 func admitResidentFile(tx *sql.Tx, x c.ResidentExchange, call string, trace []byte, f c.ResidentFile) error {
-	id := c.ResidentFileID(x.LinuxTraceSHA)
+	id := c.ResidentEffectID(x.Protocol, x.LinuxTraceSHA)
 	for _, row := range []struct{ id, kind, raw string }{
-		{f.Witness, c.ResidentFileWitness, string(trace)}, {id, c.ResidentFileWrite, f.Payload()},
+		{f.Witness, f.WitnessKind(), string(trace)}, {id, f.EventKind(), f.Payload()},
 	} {
 		if _, err := tx.Exec(`INSERT INTO events(id,run_id,session_id,process_id,pid,tgid,ppid,source,event_type,payload,created_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, row.id, x.Run, x.Session, f.Process(), f.Child, f.Child, f.Parent, c.ResidentFileSource, row.kind, row.raw, f.At); err != nil {

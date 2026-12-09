@@ -172,7 +172,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 			e.Data = map[string]any{"grade": a.Grade}
 			e.EvidenceRefs = []string{e.FromID, e.ToID, "runtime_event/" + e.SourceEventID}
 		case "agent_syscall":
-			if strings.HasPrefix(e.ToID, "runtime_event/"+correlation.ResidentFileWrite+"-") {
+			if id, ok := strings.CutPrefix(e.ToID, "runtime_event/"); ok && correlation.IsResidentFile(id, "") {
 				continue
 			}
 			if strings.HasPrefix(e.ID, correlation.ResidentExecutorEdgePrefix) &&

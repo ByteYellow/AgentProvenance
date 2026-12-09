@@ -146,3 +146,37 @@ write stays in the raw trace. The fixture rejects crossed receipts and
 checks the queried attribution and full and selectively exported ZIPs.
 Use `--capture` and `--capture-sha256` to recheck the same raw capture.
 Keep the raw trace and multipart messages in the private output directory.
+
+## Linux ARM64: Chromium download publication
+
+For an owned Chromium CDP pipe, the receiver gives each download a dedicated
+target and unique navigation URL. It pins the exact `Page.navigate` frames, the
+browser's `allowAndName` setting and download lifecycle, and an independent
+Linux `strace` record of the successful `renameat` in the browser process.
+The join checks the session and command, URL, frame, GUID, destination, byte
+count and process generation. The resulting `resident_file_publish` event
+describes publication of the downloaded file, not the content-write syscall.
+
+The fixture starts two navigations concurrently and a third page download
+without a tool call. It checks independent file readback and records the
+actual browser TGID and worker TID. Background effects have no tool edge.
+Wrong frame or file evidence is rejected; omitting one request or trace in a
+selected ZIP downgrades only its own publication.
+
+Use the ARM64 lab's existing Chromium AppArmor profile and keep the browser
+sandbox on. The supervisor needs a fresh cgroup, a private writable scratch
+directory and a network namespace with only loopback. The capture driver pins
+the tested Chromium image and writes the observation privately.
+
+```sh
+python3 -B scripts/capture_resident_browser.py --chromium "$CHROMIUM" \
+  --cgroup "$TEST_CGROUP" --out "$CAPTURE"
+python3 -B scripts/accept_resident_browser.py --capture "$CAPTURE" \
+  --capture-sha256 "$MANIFEST_SHA256" --binary "$AGENTPROV" --out "$NEW_OUT"
+```
+
+The first command is run by the lab supervisor in the isolated namespace. The
+second consumes the sealed capture and can run without a browser or network.
+Record the digest of `SHA256SUMS` separately at capture time. This route
+covers dedicated download navigations. General clicks, shared target work and
+browser network activity still require their own operation-level evidence.
