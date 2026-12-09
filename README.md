@@ -61,40 +61,39 @@ investigate a network connection, or feed an external evaluator.
 Use it for debugging coding agents, reviewing generated artifacts, investigating
 unexpected behavior, and building evaluation or audit workflows.
 
-**On this page:** [Attribution accuracy & harness extensibility](#attribution-accuracy--harness-extensibility) · [Quickstart](#quickstart) · [Evidence model](#core-model) ·
+**On this page:** [Attribution accuracy & framework support](#attribution-accuracy--framework-support) · [Quickstart](#quickstart) · [Evidence model](#core-model) ·
 [Agent session](#agent-session) · [Dashboard](#web-dashboard) · [Demos](#demos) ·
 [Runtime capture](#runtime-capture) · [Security and evaluation](#security-and-evaluation) ·
 [Architecture](#architecture) · [Documentation](#features-and-docs)
 
-## Attribution accuracy & harness extensibility
+## Attribution accuracy & framework support
 
 ### Measured attribution accuracy (v1.1)
 
-AgentProvenance pairs independent OS-level observations with explicit dispatch and runtime handoff evidence, assigning every event a verifiable grade (`verified`, `bound`, `inferred`, `ambiguous`, `unknown`, `conflict`) instead of guessing. Measured on Linux ARM64 *(native `x86_64` retest pending)*:
+When an agent runs multiple tools at once, AgentProvenance independently records what happened in the OS (processes, files, network) and matches it against tool-call records. Every match gets an explicit confidence grade (`verified`, `bound`, `inferred`, `ambiguous`, or `unknown`) — if the evidence isn't there, it says so instead of guessing by timestamp. Measured on Linux ARM64 *(native `x86_64` retest pending)*:
 
-| Metric / Scenario | Measured result (Linux ARM64) |
+| What was tested | Measured result (Linux ARM64) |
 | --- | --- |
-| **Claude Code** (15 graded real-agent runs) | **`94.97%`** Run recall · **`92.26%`** Call recall · **`0`** wrong attributions |
-| **Codex** (15 graded real-agent runs) | **`94.14%`** Run recall · **`73.36%`** Call recall · **`0`** wrong attributions |
-| **External false-positive rate** (30 runs) | **`0 / 10,024`** paired external operations misattributed |
-| **Concurrent same-file workers** (Node.js `libuv`) | **`32 / 32`** attributed with **`0`** mismatches (read-only & write-intent verified on Linux 6.8); unmarked calls stay `unknown` |
-| **Concurrent framework tools** (Pydantic AI) | **`2 / 2`** `bound` with dispatch handoffs · **`2 / 2`** honestly `ambiguous` when handoffs are removed |
-| **Large-repository scan retention** (512 packages, default 16 MiB + 4 MiB budgets) | **`100%`** successful opens (`73,728 / 73,728`, up from `89.67%`) · **`100%`** `ENOENT` lookups (`24,576 / 24,576`) · **`600 / 600`** critical events kept under 1 MiB flood (`0.97×` median CPU) |
+| **Claude Code** (15 real coding tasks) | **`94.97%`** task-level attribution · **`92.26%`** per-tool-call attribution · **`0`** wrong attributions |
+| **Codex** (15 real coding tasks) | **`94.14%`** task-level attribution · **`73.36%`** per-tool-call attribution · **`0`** wrong attributions |
+| **Unrelated host noise** (across all 30 tasks) | **`0 / 10,024`** external operations falsely blamed on the agent |
+| **Concurrent reads/writes to the same file** (Node.js) | **`32 / 32`** attributed with **`0`** mismatches (both reads and writes verified on Linux 6.8); unmarked calls stay `unknown` |
+| **Concurrent calls to the same tool** (Pydantic AI) | **`2 / 2`** accurately bound with process handoff · **`2 / 2`** honestly marked `ambiguous` when handoff is removed |
+| **Heavy repo scanning** (512 packages, same 16 MiB + 4 MiB default budget) | **`100%`** file reads kept (`73,728 / 73,728`, up from `89.67%`) · **`100%`** missing-file lookups kept (`24,576 / 24,576`) · **`600 / 600`** critical process/network/write events kept under 1 MiB flood (`0.97×` CPU) |
 
-Inspect grades and diagnostics anytime via `agentprov doctor --attribution`, OpenAPI 3.1, or the built-in read-only MCP tool `get_attribution`.
+You can inspect grades and failure reasons anytime via `agentprov doctor --attribution`, the OpenAPI HTTP endpoints, or the built-in read-only MCP tool `get_attribution`.
 
-### Extensible across harnesses and runtimes
+### Works with your agent or framework
 
-AgentProvenance is not locked to a single coding agent. Its layered evidence model and lightweight hook/binding contract extend across built-in harnesses, custom agent frameworks, and diverse execution runtimes:
+AgentProvenance isn't locked to one coding agent. Whether you use an off-the-shelf CLI agent or your own framework, you can plug in at three levels:
 
-| Layer | Supported today | How to extend |
+| Level | What's supported | What you need to do |
 | --- | --- | --- |
-| **Coding-agent harnesses** | **Claude Code**, **Codex**, **DeepSeek**, **Kimi** (`tool.call` / `tool.result` normalization), **Grok** (historical signed bundles) | Any harness can emit normalized `PreToolUse` / `PostToolUse` JSONL into `agentprov hooks bridge` plus optional `telemetry bind` dispatch keys |
-| **Agent frameworks** | Verified live on **Pydantic AI** (concurrent tool disambiguation with zero business-logic edits) | Plug the same lightweight hook + dispatch contract into LangGraph, CrewAI, OpenAI Agents SDK, or internal orchestrators |
-| **In-process worker pools** | Zero-edit preload & runtime helpers for **Node.js** (`--preload`), **Python** (`asyncio` / `ThreadPoolExecutor`), and **Go** (locked OS thread) | Import receipts via `agentprov telemetry import-runtime-handoff` (local SHA-256 pins for `bound`; unpinned external imports cap at `inferred`) |
-| **Resident, MCP & remote executors** | Controlled **Jupyter** & **Chromium**, **external MCP** (`stdio` / `SSE` / `streamable-http` via `mcp-call`), and signed remote/provider statements | Keep each hop independently verifiable; selective exports automatically downgrade when supporting receipts are omitted |
+| **1. Ready out of the box** | **Claude Code**, **Codex**, **DeepSeek**, **Kimi** (plus Grok historical bundles) | No code changes — launch with `agentprov` or import session logs directly |
+| **2. Any custom agent framework** | Tested live on **Pydantic AI**; works with LangGraph, CrewAI, OpenAI Agents SDK, or internal orchestrators | Emit two small JSON lines (tool start / tool end) to `agentprov hooks bridge`; optionally pass the child PID to disambiguate concurrent calls |
+| **3. In-process workers, browsers & MCP** | **Node.js**, **Python**, and **Go** worker pools; **Jupyter**, **Chromium**, **external MCP** (`stdio` / `SSE` / `streamable-http`), and remote executors | Attach our zero-edit preload helper or lightweight wrapper so concurrent activity inside a shared process or external server stays attributable |
 
-See [Execution attribution](docs/execution-attribution.md), [Harness integration](docs/harness-attribution.md), [v1.1 examples](examples/v1.1-attribution/README.md), and [v1.1 draft notes](docs/releases/v1.1.0.md).
+Details and runnable examples: [Execution attribution](docs/execution-attribution.md) · [Connect your own framework](docs/harness-attribution.md) · [v1.1 examples](examples/v1.1-attribution/README.md) · [v1.1 draft notes](docs/releases/v1.1.0.md).
 
 ## Quickstart
 
@@ -609,6 +608,8 @@ evaluators consume the same recorded evidence.
 | What you want to do | Guide |
 | --- | --- |
 | Trace tools, files and execution differences | [Graph commands](docs/graph-commands.md) |
+| Understand attribution grades and multi-step chains | [Execution attribution](docs/execution-attribution.md) |
+| Connect your own agent framework or runtime | [Framework integration](docs/harness-attribution.md), [v1.1 examples](examples/v1.1-attribution/README.md) |
 | Capture sessions and compare configuration | [Agent session](docs/agent-context.md) |
 | Investigate risk, apply policies and inspect blocking decisions | [Security commands](docs/security-commands.md) |
 | Inspect control mappings and rule coverage | [Compliance mapping](docs/compliance.md) |
@@ -642,7 +643,7 @@ For upgrades, back up your data directory before opening it with a newer version
 An upgraded database should not be reopened with an older binary. macOS archives
 are not Apple notarized; download checksums verify archive integrity.
 
-[Release notes](docs/releases/v1.0.0.md) · [Changelog](CHANGELOG.md#v100) ·
+[Release notes](docs/releases/v1.0.0.md) · [v1.1 draft notes](docs/releases/v1.1.0.md) · [Changelog](CHANGELOG.md#v100) ·
 [Future work](docs/capabilities.md#future-work)
 
 When upgrading from before v0.10.1, read the [v0.10.1 upgrade guide](docs/upgrading-v0.10.1.md)

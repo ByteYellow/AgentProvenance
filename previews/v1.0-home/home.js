@@ -329,12 +329,12 @@
           </div>
           <div class="topic-grid">
             <article class="topic-card">
-              <span class="topic-kicker"><span class="topic-ic blue">${icon('cpu')}</span>${t('v1.1 执行归因与实测', 'v1.1 Attribution & benchmarks')}</span>
-              <h3>${t('跨子进程、工作线程与 MCP 的工具归因', 'Attribute actions across shells, workers & MCP')}</h3>
-              <p>${t('Linux ARM64 30 场实测：Claude Code Run 94.97% / Call 92.26%、Codex 94.14% / 73.36%，错绑 0；大仓读取留存 100%，并发同文件 32/32 准确。', 'Measured on Linux ARM64 (30 runs): Claude Code 94.97% / 92.26%, Codex 94.14% / 73.36% with 0 wrong attributions; 100% large-repo read retention & 32/32 concurrent same-file accuracy.')}</p>
+              <span class="topic-kicker"><span class="topic-ic blue">${icon('cpu')}</span>${t('v1.1 归因实测与扩展', 'v1.1 Accuracy & frameworks')}</span>
+              <h3>${t('并发调用怎么分清谁改了文件？', 'Which concurrent tool call changed that file?')}</h3>
+              <p>${t('Linux ARM64 30 场真实任务实测：Claude Code 任务 94.97% / 调用 92.26%、Codex 94.14% / 73.36%，错绑 0；大仓扫盘 100% 留存，并发同文件 32/32 准确，并支持任意自研框架轻量接入。', 'Measured on Linux ARM64 (30 real tasks): Claude Code 94.97% / 92.26%, Codex 94.14% / 73.36% with 0 wrong attributions; 100% large-repo read retention, 32/32 concurrent same-file accuracy, and lightweight hooks for custom frameworks.')}</p>
               <div class="topic-links">
                 <a href="${esc(guide('execution-attribution'))}">${t('执行归因 →', 'Attribution guide →')}</a>
-                <a href="${esc(guide('harness-attribution'))}">${t('框架接入', 'Harnesses')}</a>
+                <a href="${esc(guide('harness-attribution'))}">${t('接入自定义框架', 'Connect a framework')}</a>
                 <a href="${esc(guide('release-notes'))}">${t('v1.1 发行说明', 'v1.1 notes')}</a>
               </div>
             </article>
