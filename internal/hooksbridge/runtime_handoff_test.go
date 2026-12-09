@@ -115,3 +115,63 @@ func TestRuntimeT2HandoffEndToEndAndSelectiveExportDowngrade(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeT2UnpinnedExternalImportCapsAtInferred(t *testing.T) {
+	db, err := store.Open(store.ResolvePaths(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := IngestRuntimeHandoffReceiptsWithPin(tx, []correlation.RuntimeHandoffReceipt{
+		{
+			Schema: correlation.RuntimeHandoffSchema, Runtime: "python", Mode: "thread_pool_executor",
+			RunID: "run-t2-ext", SessionID: "sess-ext", CallID: "call-ext", Generation: 1,
+			ProcessID: "boot:9200:1", PID: 9200, WorkerTID: 9201,
+			Operation: "open_read", Target: "/ws/ext.txt",
+			SubmitNS: 100, WorkerEnterNS: 110, WorkerExitNS: 200,
+		},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO events(id,run_id,session_id,pid,tgid,process_id,cgroup_id,source,event_type,payload,created_at)
+		 VALUES('ev-ext','run-t2-ext','sess-ext',9200,9200,'boot:9200:1','cg-ext','agentprov_ebpf','file_open',?,?)`,
+		`{"origin":"local","cgroup_id":"cg-ext","tid":9201,"path":"/ws/ext.txt","monotonic_ns":150}`, now,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := CorrelateSyscallsWithReport(db, "run-t2-ext"); err != nil || rep.RuntimeT2Edges != 1 {
+		t.Fatalf("correlate external import: %+v %v", rep, err)
+	}
+	cr, err := telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{RunID: "run-t2-ext"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range cr.Items {
+		if item.Event.ID == "ev-ext" {
+			found = true
+			if item.Attribution.Grade != correlation.Inferred {
+				t.Fatalf("unpinned external import must cap at Inferred, got %+v", item.Attribution)
+			}
+			if len(item.Attribution.Hops) < 1 || item.Attribution.Hops[0].Origin != correlation.Harness {
+				t.Fatalf("expected Harness origin on unpinned hop 0, got %+v", item.Attribution.Hops)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing ev-ext in correlation report")
+	}
+}

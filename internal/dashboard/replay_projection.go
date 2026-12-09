@@ -112,6 +112,9 @@ func (snapshot *replaySnapshot) projectSelection(ctx context.Context, plan *repl
 	if err = projectUVPins(tx, run); err != nil {
 		return nil, err
 	}
+	if err = projectRuntimeT2Pins(tx, run); err != nil {
+		return nil, err
+	}
 	// Only the private projection needs dispatch records. Retain a binding
 	// only while both original frames and the local approval survive.
 	if err = copyTable("local_resident_ipc_pins", `x.run_id=? AND x.event_id IN (SELECT id FROM main.events)

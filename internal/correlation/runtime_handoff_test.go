@@ -102,9 +102,31 @@ func TestVerifyRuntimeHandoffDowngradesWhenReceiptRemoved(t *testing.T) {
 	}
 
 	got := VerifyRuntimeHandoff(db, "r1", "ev-1", "c1", "rcpt-1")
-	if got.Grade != Bound || len(got.Hops) != 2 || got.Hops[1].Grade != Verified {
-		t.Fatalf("expected Bound+Verified before redaction, got %+v", got)
+	if got.Grade != Inferred || len(got.Hops) != 2 || got.Hops[0].Origin != Harness || got.Hops[1].Grade != Verified {
+		t.Fatalf("expected Inferred/Harness for unpinned external receipt, got %+v", got)
 	}
+
+	// Recording a trusted local pin promotes hop 1 to Bound / Executor.
+	if _, err = db.Exec(RuntimeHandoffPinDDL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO local_runtime_t2_pins(run_id,event_id,sha256) VALUES ('r1','rcpt-1',?)`, RuntimeHandoffDigest(rcptJSON)); err != nil {
+		t.Fatal(err)
+	}
+	got = VerifyRuntimeHandoff(db, "r1", "ev-1", "c1", "rcpt-1")
+	if got.Grade != Bound || len(got.Hops) != 2 || got.Hops[0].Origin != Executor || got.Hops[1].Grade != Verified {
+		t.Fatalf("expected Bound+Verified with valid local pin, got %+v", got)
+	}
+
+	// Tampering with pin digest must fail closed to Unknown.
+	if _, err = db.Exec(`UPDATE local_runtime_t2_pins SET sha256='0000' WHERE event_id='rcpt-1'`); err != nil {
+		t.Fatal(err)
+	}
+	got = VerifyRuntimeHandoff(db, "r1", "ev-1", "c1", "rcpt-1")
+	if got.Grade != Unknown {
+		t.Fatalf("expected Unknown on tampered pin digest, got %+v", got)
+	}
+
 	// Selective export drops receipt event -> must downgrade to Unknown.
 	if _, err = db.Exec(`DELETE FROM events WHERE id='rcpt-1'`); err != nil {
 		t.Fatal(err)

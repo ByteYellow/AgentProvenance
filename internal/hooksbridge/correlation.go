@@ -23,6 +23,7 @@ const (
 	maxCorrelationEvents      = 200000
 	maxCorrelationCalls       = 10000
 	maxCorrelationBytes       = 64 << 20
+	maxCorrelationEventBytes  = 256 << 20 // Expanded v2 workspace-read batches can exceed 64 MiB raw JSON while each row stays bounded and streamed.
 	maxCorrelationComparisons = 2000000
 )
 
@@ -351,7 +352,7 @@ func readProcessRows(tx *sql.Tx, runID, where string, r *CorrelationReport, supp
 			r.ExecEvents++
 		}
 		bytes += len(raw)
-		if count > maxCorrelationEvents || bytes > maxCorrelationBytes || len(raw) > 65536 {
+		if count > maxCorrelationEvents || bytes > maxCorrelationEventBytes || len(raw) > 65536 {
 			if supplemental {
 				r.InputComplete = false
 				r.Issues = append(r.Issues, "native_generation_input_limit")

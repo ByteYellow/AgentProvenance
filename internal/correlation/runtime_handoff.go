@@ -1,6 +1,7 @@
 package correlation
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,12 @@ const (
 	RuntimeHandoffEventType  = "runtime_t2_handoff"
 	RuntimeHandoffEdgePrefix = "runtime-t2-"
 	RuntimeHandoffMethod     = "runtime_t2_handoff/v1"
+	// RuntimeHandoffPinDDL stores SHA-256 pins written only by trusted local
+	// ingestion paths. Unpinned external imports cap at Inferred / Harness.
+	RuntimeHandoffPinDDL = "CREATE TABLE IF NOT EXISTS local_runtime_t2_pins (run_id TEXT NOT NULL, event_id TEXT NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(run_id, event_id))"
 )
+
+func RuntimeHandoffDigest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
 // RuntimeHandoffReceipt captures an in-process T2 dispatch handoff from a
 // Python (asyncio / ThreadPoolExecutor) or Go (locked OS thread) runtime.
@@ -287,5 +293,28 @@ func VerifyRuntimeHandoff(db *sql.DB, runID, evID, callID, receiptEventID string
 		Target:      target,
 		MonotonicNS: meta.MonotonicNS,
 	}, []RuntimeHandoffReceipt{receipt})
+	if !dec.Matched {
+		return dec.Attribution
+	}
+	// Trust boundary guard: only locally pinned receipts may assert Bound / Executor.
+	// Tampered pins fail closed to Unknown; unpinned external imports cap at Inferred / Harness.
+	var pinnedDigest string
+	pinErr := db.QueryRow(
+		`SELECT sha256 FROM local_runtime_t2_pins WHERE run_id=? AND event_id=?`,
+		runID, receiptEventID,
+	).Scan(&pinnedDigest)
+	if pinErr == nil && pinnedDigest != RuntimeHandoffDigest([]byte(receiptRaw)) {
+		return missing
+	}
+	if pinErr != nil {
+		hops := append([]Hop(nil), dec.Attribution.Hops...)
+		if len(hops) >= 1 {
+			hops[0].Grade = Inferred
+			hops[0].Origin = Harness
+			hops[0].Verification = ""
+			hops[0].Reasons = []Diagnostic{MissingDispatch}
+		}
+		return Compose(hops...)
+	}
 	return dec.Attribution
 }

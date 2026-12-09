@@ -11,12 +11,23 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
 
-// IngestRuntimeHandoffReceipts validates and persists agentprov.runtime_t2_handoff/v1
-// receipts into the events table so CorrelateSyscallsTx and telemetry readback
-// can bind and independently re-verify Python/Go in-process T2 operations.
+// IngestRuntimeHandoffReceipts validates and persists locally received
+// agentprov.runtime_t2_handoff/v1 receipts with local SHA-256 admission pins.
 func IngestRuntimeHandoffReceipts(tx *sql.Tx, receipts []correlation.RuntimeHandoffReceipt) ([]string, error) {
+	return IngestRuntimeHandoffReceiptsWithPin(tx, receipts, true)
+}
+
+// IngestRuntimeHandoffReceiptsWithPin persists runtime_t2_handoff receipts and
+// optionally records local_runtime_t2_pins. Unpinned imports remain capped at
+// Inferred / Harness on readback.
+func IngestRuntimeHandoffReceiptsWithPin(tx *sql.Tx, receipts []correlation.RuntimeHandoffReceipt, localPin bool) ([]string, error) {
 	if len(receipts) == 0 {
 		return nil, nil
+	}
+	if localPin {
+		if _, err := tx.Exec(correlation.RuntimeHandoffPinDDL); err != nil {
+			return nil, err
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	ids := make([]string, 0, len(receipts))
@@ -40,6 +51,14 @@ func IngestRuntimeHandoffReceipts(tx *sql.Tx, receipts []correlation.RuntimeHand
 			"runtime_t2_handoff", correlation.RuntimeHandoffEventType, string(raw), now,
 		); err != nil {
 			return nil, err
+		}
+		if localPin {
+			if _, err := tx.Exec(
+				`INSERT OR IGNORE INTO local_runtime_t2_pins(run_id,event_id,sha256) VALUES(?,?,?)`,
+				r.RunID, id, correlation.RuntimeHandoffDigest(raw),
+			); err != nil {
+				return nil, err
+			}
 		}
 		ids = append(ids, id)
 	}

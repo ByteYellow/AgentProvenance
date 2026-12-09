@@ -38,7 +38,7 @@ def main():
     archive = args.output / name
     with tempfile.TemporaryDirectory(prefix='agentprov-release-') as work:
         work = Path(work)
-        programs = ['agentprov-tools', 'agentprov', 'agentprov-verify'] + (['agentprov-sensor'] if args.os == 'linux' else [])
+        programs = ['agentprov-tools', 'agentprov', 'agentprov-verify'] + (['agentprov-sensor', 'agentprov-codex-observer'] if args.os == 'linux' else [])
         for program in programs:
             flags, cmd, linker = [], program, ldflags
             if program == 'agentprov-tools':
