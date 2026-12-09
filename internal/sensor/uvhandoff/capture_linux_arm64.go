@@ -271,17 +271,18 @@ func (c *capture) Finish() (Batch, error) {
 	b := c.batch
 	b.Submissions, b.QueueBridge, b.Takes, b.Returns = s.Submits, s.Queued, s.Takes, s.Returns
 	b.AddressReuses = s.Reused
+	b.ProcessBirthNS = s.Birth
 	for i := uint32(0); uint64(i) < s.Count; i++ {
 		var r struct {
-			Start, Gen uint64
-			TID, Token uint32
-			FD         int32
-			Pad        uint32
+			Start, Gen, ThreadBirth uint64
+			TID, Token              uint32
+			FD                      int32
+			InWorker                uint32
 		}
 		if err := c.coll.Maps["rows"].Lookup(i, &r); err != nil {
 			return Batch{}, err
 		}
-		b.Rows = append(b.Rows, Row{ThreadID: r.TID, OpenStartNS: r.Start, Generation: r.Gen, FD: r.FD, Token: r.Token, ToolCallID: c.dispatch[r.Token]})
+		b.Rows = append(b.Rows, Row{ThreadID: r.TID, ThreadBirthNS: r.ThreadBirth, InWorker: r.InWorker == 1, OpenStartNS: r.Start, Generation: r.Gen, FD: r.FD, Token: r.Token, ToolCallID: c.dispatch[r.Token]})
 	}
 	return b, nil
 }

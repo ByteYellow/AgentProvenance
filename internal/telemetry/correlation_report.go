@@ -38,14 +38,15 @@ type CorrelationReport struct {
 }
 
 type CorrelationEvidence struct {
-	Attribution     correlation.Attribution `json:"attribution"`
-	Event           CorrelationEvent        `json:"event"`
-	RawIdentity     CorrelationIdentity     `json:"raw_identity"`
-	ResolvedContext CorrelationContext      `json:"resolved_context"`
-	Binding         *CorrelationBinding     `json:"binding,omitempty"`
-	Match           CorrelationMatch        `json:"match"`
-	NativeLaunch    *NativeLaunchEvidence   `json:"native_launch,omitempty"`
-	Drilldowns      []string                `json:"drilldowns,omitempty"`
+	WorkerObservation *WorkerObservation      `json:"worker_observation,omitempty"`
+	Attribution       correlation.Attribution `json:"attribution"`
+	Event             CorrelationEvent        `json:"event"`
+	RawIdentity       CorrelationIdentity     `json:"raw_identity"`
+	ResolvedContext   CorrelationContext      `json:"resolved_context"`
+	Binding           *CorrelationBinding     `json:"binding,omitempty"`
+	Match             CorrelationMatch        `json:"match"`
+	NativeLaunch      *NativeLaunchEvidence   `json:"native_launch,omitempty"`
+	Drilldowns        []string                `json:"drilldowns,omitempty"`
 }
 
 type CorrelationEvent struct {
@@ -144,10 +145,13 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 			items = append(items, item)
 			continue
 		}
-		if chain := mechanisms[event.ID]; chain != nil && item.NativeLaunch == nil {
+		if chain := mechanisms[event.ID]; chain != nil && (item.NativeLaunch == nil || correlation.IsUVEffect(event.EventType)) {
 			item.Attribution = *chain
 		} else {
 			item.Attribution = explainAttribution(event, item.Match, item.Binding, item.NativeLaunch)
+		}
+		if correlation.IsUVEffect(event.EventType) {
+			applyUVReadback(&item, event)
 		}
 		items = append(items, item)
 	}

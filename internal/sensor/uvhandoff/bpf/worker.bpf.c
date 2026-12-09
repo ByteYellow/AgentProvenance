@@ -12,7 +12,7 @@ struct stats {
 };
 struct owner { __u64 gen, address; __u32 token, claimed; };
 struct call { __u64 start; __s64 installed; };
-struct row { __u64 start, gen; __u32 tid, token; __s32 fd; __u32 pad; };
+struct row { __u64 start, gen, thread_birth; __u32 tid, token; __s32 fd; __u32 in_worker; };
 #define MAP(n,t,k,v,limit) struct { __uint(type,t); __uint(max_entries,limit); \
     __type(key,k); __type(value,v); } n SEC(".maps")
 MAP(state,BPF_MAP_TYPE_ARRAY,__u32,struct stats,1);
@@ -89,7 +89,11 @@ SEC("uprobe.multi") int take(struct pt_regs *r) {
     __u32 tid=bpf_get_current_pid_tgid();
     if (bpf_map_lookup_elem(&workers,&tid)) { s->bad=1; return 0; }
     struct owner *o=bpf_map_lookup_elem(&pending,&key);
-    if (!o) return 0;
+    if (!o) {
+        struct owner unmarked={};
+        if (bpf_map_update_elem(&workers,&tid,&unmarked,BPF_NOEXIST)) s->bad=1;
+        return 0;
+    }
     if (__sync_val_compare_and_swap(&o->claimed,0,1) ||
         bpf_map_update_elem(&workers,&tid,o,BPF_NOEXIST)) s->bad=1;
     __sync_fetch_and_add(&s->takes,1);
@@ -102,8 +106,11 @@ SEC("uprobe.multi") int done(struct pt_regs *r) {
     struct owner *o=bpf_map_lookup_elem(&workers,&tid);
     if (o) {
         __u64 key=o->address;
-        if (bpf_map_delete_elem(&pending,&key) || bpf_map_delete_elem(&workers,&tid)) s->bad=1;
-        __sync_fetch_and_add(&s->returns,1);
+        if (o->gen) {
+            if (bpf_map_delete_elem(&pending,&key)) s->bad=1;
+            __sync_fetch_and_add(&s->returns,1);
+        }
+        if (bpf_map_delete_elem(&workers,&tid)) s->bad=1;
     }
     return 0;
 }
@@ -140,9 +147,10 @@ SEC("tp/syscalls/sys_exit_openat") int result(struct trace_event_raw_sys_exit *x
     struct call *call=bpf_map_lookup_elem(&opens,&tid);
     if (!call) return 0;
     if (x->ret>=0 && call->installed==x->ret) {
-        struct row row={.start=call->start,.tid=tid,.fd=x->ret};
+        struct task_struct *task=(void *)bpf_get_current_task();
+        struct row row={.start=call->start,.tid=tid,.fd=x->ret,.thread_birth=BPF_CORE_READ(task,start_boottime)};
         struct owner *o=bpf_map_lookup_elem(&workers,&tid);
-        if (o) { row.token=o->token; row.gen=o->gen; }
+        if (o) { row.in_worker=1; row.token=o->token; row.gen=o->gen; }
         __u32 i=__sync_fetch_and_add(&s->count,1);
         if (i>=1024 || bpf_map_update_elem(&rows,&i,&row,BPF_EXIST)) s->bad=1;
     }

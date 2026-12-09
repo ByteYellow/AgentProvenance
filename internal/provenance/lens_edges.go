@@ -158,6 +158,7 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	edges = checkedUVEdges(db, runID, edges)
 	edges = slices.DeleteFunc(edges, func(e GraphLensEdge) bool {
 		if e.EdgeType == correlation.ResidentFileEdge {
 			id := strings.TrimPrefix(e.ToID, "runtime_event/")

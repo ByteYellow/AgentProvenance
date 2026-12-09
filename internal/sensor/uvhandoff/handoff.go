@@ -48,6 +48,8 @@ func dispatchIndex(entries []Dispatch) (map[uint32]string, error) {
 }
 
 type Row struct {
+	InWorker                bool   `json:",omitempty"`
+	ThreadBirthNS           uint64 `json:",omitempty"`
 	ThreadID                uint32
 	OpenStartNS, Generation uint64
 	FD                      int32
@@ -58,6 +60,7 @@ type Row struct {
 }
 
 type Batch struct {
+	ProcessBirthNS                                                      uint64 `json:",omitempty"`
 	MountID, WorkspaceInode, FileInode                                  uint64
 	RunID, BootID, ImageSHA256, NodeVersion, File                       string
 	PID                                                                 int

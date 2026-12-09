@@ -203,7 +203,7 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 			m.Method = e.CorrelationMethod
 			m.Status = matchStatus(e, m)
 			var chain c.Attribution
-			if dm := edgeMechs[e.ID]; dm != nil && launches[e.ID] == nil {
+			if dm := edgeMechs[e.ID]; dm != nil && (launches[e.ID] == nil || c.IsUVEffect(e.EventType)) {
 				chain = *dm
 			} else {
 				chain = explainAttribution(e, m, bindings[m.BindingID], launches[e.ID])
@@ -290,6 +290,14 @@ func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.A
 					out[evID] = &a
 				}
 			}
+		}
+	}
+	// A local worker admission (or its absence) is authoritative for this
+	// event family, including when an imported edge claims a stronger grade.
+	for _, e := range events {
+		if c.IsUVEffect(e.EventType) {
+			a := c.UVAttribution(db, e.RunID, e.ID, e.EventType)
+			out[e.ID] = &a
 		}
 	}
 	return out, nil

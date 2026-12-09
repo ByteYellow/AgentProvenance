@@ -85,6 +85,7 @@ func telemetryCmd(dataDir, daemonURL *string) *cobra.Command {
 	cmd := &cobra.Command{Use: "telemetry", Short: "telemetry inspection commands"}
 	cmd.AddCommand(list)
 	cmd.AddCommand(residentIPCCmd(dataDir))
+	cmd.AddCommand(uvWorkerCmd(dataDir))
 	cmd.AddCommand(telemetryBindCmd(dataDir))
 	cmd.AddCommand(telemetryBindingsCmd(dataDir))
 	cmd.AddCommand(telemetryCodexExecutorCmd(dataDir))

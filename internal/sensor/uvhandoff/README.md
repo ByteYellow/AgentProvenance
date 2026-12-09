@@ -1,9 +1,45 @@
 # A4: scoped Node/libuv worker handoff
 
+[简体中文](README.zh-CN.md)
+
 This opt-in sensor answers one question: which cooperative dispatch, if any,
-was active on the worker that successfully opened the enrolled file? It does
-not launch Node, scan for agents, install an addon, or enable the general host
-sensor. The embedding controller owns the process and the dispatch receipts.
+was active on the worker that successfully opened the enrolled file?
+The product controller launches and registers a specific unprivileged Node
+process; the sensor never scans for agents or enables general host capture.
+
+## Product entry point
+
+```sh
+agentprov --data-dir "$STORE" telemetry node-worker --run "$RUN" --session "$SESSION" \
+  --node "$NODE" --marker "$MARKER" --workspace "$WORK" --file input --request left --request right
+agentprov --data-dir "$STORE" telemetry correlations --run "$RUN" --event "$EVENT" --json
+```
+
+The first command dispatches real read-only opens and returns registration and
+event IDs. An optional absolute `--module` selects a trusted cooperating
+CommonJS handler receiving `{request,call,file,submit}`: call `submit(fn)`
+once, around the synchronous issuance of the native async operation, and await
+completion before returning. The group has one acknowledgement barrier; its
+requests stay outstanding at the controller until then. A privileged observer
+launches the child with the non-root invoking UID/GID and no inherited secrets.
+The command accepts neither a batch file nor a claimed kernel event.
+
+The query uses `agentprov.resident_executor/v1`. The checked product dispatch
+to a submission generation is **bound / executor_attested**. The actual thread
+lifetime and successful file operation are **verified / independently_witnessed**
+by the local sensor. `worker_observation` exposes TID, thread birth, monotonic
+open start, installed FD, generation and whether execution was inside the libuv
+worker call. Without a token, two outstanding requests on an observed worker
+stay ambiguous (`shared_worker`); a direct main-thread open stays unknown.
+
+The receiver keeps the original sealed batch locally. Readback rehashes the
+admitted operation, kernel row and dispatch registration. Dashboard export
+rechecks the selected records: omitting a registration removes its bound edge.
+Forensics Bundle import carries the events, not local approvals; a fresh
+recipient reports unknown. The original six mechanism trials are retained in
+`testdata/arm64.jsonl`. [Three product runs with callback witnesses](../../uvexec/testdata/product-arm64.jsonl)
+also exercised the real CLI, query, Bundle, complete ZIP and selectively
+exported ZIP. [Acceptance driver](../../../scripts/accept_uv_worker.py).
 
 ## Protocol
 
@@ -55,8 +91,10 @@ at a broader scope. The command exits nonzero for:
 
 Scope is one cooperative main submitter, classic worker dispatch and successful
 read-only openat. Failed opens, io_uring-only execution, generic JS agents,
-other filesystems/versions/architectures, unmodified non-cooperating callers
-and general CLI/replay attribution integration are outside this package.
+other filesystems/versions/architectures and unmodified non-cooperating callers
+are outside this package. In particular this is not general attribution for
+native Claude tools. An unsupported image or no supported tagged IO produces
+a product coverage event with unknown attribution and telemetry_degraded.
 Maximum 1,024 result rows, unique tokens and tracked work addresses per epoch.
 
 ## Qualification and replay
