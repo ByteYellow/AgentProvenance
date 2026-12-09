@@ -19,6 +19,7 @@ type EvidenceService struct{ DB *sql.DB }
 
 type ExecutionLink struct {
 	Attribution  correlation.Attribution `json:"attribution"`
+	Provider     *ProviderReport         `json:"provider,omitempty"`
 	Identity     ExecutionIdentity       `json:"identity"`
 	AdmissionRef string                  `json:"admission_ref"`
 	Admission    *SourceAdmission        `json:"admission,omitempty"`
@@ -132,6 +133,12 @@ func (s EvidenceService) Links(ctx context.Context, opts ExecutionLinksOptions) 
 		src := link.Identity.Source
 		if (opts.Harness == "" || opts.Harness == src.Harness) && (opts.SessionID == "" || opts.SessionID == src.SessionID) &&
 			(opts.ToolCallID == "" || opts.ToolCallID == src.ToolCallID) {
+			if link.Admission != nil {
+				link.Provider, err = readProviderReport(ctx, tx, *link.Admission, link.AdmissionRef)
+				if err != nil {
+					return page, err
+				}
+			}
 			link.RefreshAttribution()
 			page.Links = append(page.Links, link)
 		}
@@ -149,17 +156,18 @@ func (link *ExecutionLink) RefreshAttribution() {
 	id := link.Identity
 	attempt := "attempt/" + id.AttemptID
 	source := correlation.Hop{From: "source", To: attempt, Rule: ExecutionLinksSchema, Origin: correlation.Executor, Grade: correlation.Unknown}
-	source.Invocation, source.Location = "rpc", "controlled_remote"
 	if link.Admission != nil {
+		source.Invocation, source.Location = "rpc", "controlled_remote"
 		source.From = "tool/" + id.Source.ToolCallID
 		source.Grade, source.Verification, source.Refs = correlation.Bound, "checked", []string{link.AdmissionRef}
 	} else {
+		link.Provider = nil
 		source.Reasons = []correlation.Diagnostic{correlation.MissingDispatch}
 	}
 	target := correlation.Hop{From: attempt, To: "run/" + id.LocalRunID, Rule: ExecutionLinksSchema, Origin: correlation.Executor, Grade: correlation.Unknown}
-	target.Mechanism, target.Location = "subprocess", "controlled_remote"
-	if link.Manifest != nil && link.Receipt != nil {
-		target.Grade, target.Verification, target.Refs = correlation.Bound, "checked", []string{link.DeliveryRef}
+	if link.Manifest != nil && link.Receipt != nil && link.Admission != nil {
+		target.Location = "controlled_remote"
+		target.Grade, target.Verification, target.Refs = correlation.Bound, "checked", []string{link.AdmissionRef, link.DeliveryRef}
 	} else {
 		target.Reasons = []correlation.Diagnostic{correlation.MissingIdentity}
 	}
