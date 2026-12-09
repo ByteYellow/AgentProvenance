@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/contentread"
@@ -38,7 +37,7 @@ func ApproveResidentIPCWithTrace(ctx context.Context, db *sql.DB, run, digest st
 		if err != nil {
 			return "", err
 		}
-		if file.Executor != x.Executor || !slices.Contains(file.Requests, x.RequestSHA) {
+		if !file.MatchesExchange(x) {
 			return "", errors.New("Linux handoff and receiver disagree")
 		}
 	}
@@ -107,7 +106,7 @@ func admitResidentFile(tx *sql.Tx, x c.ResidentExchange, call string, trace []by
 			return errors.New("conflicting resident file evidence")
 		}
 	}
-	if len(f.Requests) == 1 {
+	if f.SingleRequest() {
 		if _, err := tx.Exec(`INSERT INTO graph_edges(id,run_id,from_id,to_id,edge_type,source_event_id,created_at)
 			VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, "edge-"+id, x.Run, call, "runtime_event/"+id, c.ResidentFileEdge, f.Witness, f.At); err != nil {
 			return err

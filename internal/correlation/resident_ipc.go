@@ -40,7 +40,7 @@ var residentID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$`)
 var residentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (x ResidentExchange) Valid() bool {
-	if x.LinuxTraceSHA != "" && (x.Protocol != "jsonrpc-stdio" || !residentHash.MatchString(x.LinuxTraceSHA)) {
+	if x.LinuxTraceSHA != "" && ((x.Protocol != "jsonrpc-stdio" && x.Protocol != "jupyter-shell") || !residentHash.MatchString(x.LinuxTraceSHA)) {
 		return false
 	}
 	switch x.Protocol {
@@ -81,6 +81,11 @@ func MissingResident(event string) Attribution {
 // both offline indexes. Only selected table rows and registered CAS objects
 // are readable. A portable graph edge is never itself a verifier.
 func VerifyResidentIPC(db contentread.ObjectReader, run, event, call, anchor string, budget *int64) Attribution {
+	a, _ := verifyResidentIPC(db, run, event, call, anchor, budget)
+	return a
+}
+
+func verifyResidentIPC(db contentread.ObjectReader, run, event, call, anchor string, budget *int64) (Attribution, ResidentReceipt) {
 	unknown := MissingResident(event)
 	var raw, session, exec, at, req, res, start, end, wireID string
 	err := db.QueryRow(`SELECT e.payload,e.session_id,e.process_id,e.created_at,p.request_ref,p.reply_ref,t.started_at,t.ended_at,p.request_id
@@ -98,31 +103,31 @@ func VerifyResidentIPC(db contentread.ObjectReader, run, event, call, anchor str
 		AND EXISTS(SELECT 1 FROM graph_edges g WHERE g.run_id=p.run_id AND g.from_id=p.reply_ref AND g.to_id=t.id AND g.edge_type='context_tool_result')`,
 		run, event, call, anchor, ResidentIPCSource, ResidentIPCReply).Scan(&raw, &session, &exec, &at, &req, &res, &start, &end, &wireID)
 	if err != nil || ResidentEventID([]byte(raw)) != event {
-		return unknown
+		return unknown, ResidentReceipt{}
 	}
 	x, ok := DecodeResidentExchange([]byte(raw))
 	if !ok || x.Run != run || x.Executor != exec || x.Received != at || x.Session != session || x.RequestID != wireID {
-		return unknown
+		return unknown, ResidentReceipt{}
 	}
 	s, e1 := time.Parse(time.RFC3339Nano, start)
 	e, e2 := time.Parse(time.RFC3339Nano, end)
 	sent, _ := time.Parse(time.RFC3339Nano, x.Sent)
 	received, _ := time.Parse(time.RFC3339Nano, x.Received)
 	if e1 != nil || e2 != nil || sent.Before(s) || received.After(e) {
-		return unknown
+		return unknown, ResidentReceipt{}
 	}
 	a := readResidentFrame(db, run, req, "tool_call", x.Protocol, budget)
 	b := readResidentFrame(db, run, res, "tool_result", x.Protocol, budget)
 	if a.CallID != x.Call || b.CallID != x.Call || a.Session != session || b.Session != session ||
 		a.HandoffRef != x.RequestID || b.HandoffRef != x.RequestID || a.Digest != x.RequestSHA || b.Digest != x.ReplySHA {
-		return unknown
+		return unknown, ResidentReceipt{}
 	}
 	coords := Coordinates{Mechanism: MechanismResident, Invocation: InvocationIPC, Location: LocationLocal}
 	if x.Protocol != "jsonrpc-stdio" {
 		coords.Invocation = InvocationRPC
 	}
 	return Compose(Hop{From: "tool/" + call, To: "executor/" + exec, Coordinates: coords, Rule: ResidentIPCRule, Grade: Bound, Origin: Executor, Verification: "checked", Refs: []string{event, req, a.ContentRef}},
-		Hop{From: "executor/" + exec, To: "event/" + event, Coordinates: coords, Rule: ResidentIPCRule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{event, res, b.ContentRef}})
+		Hop{From: "executor/" + exec, To: "event/" + event, Coordinates: coords, Rule: ResidentIPCRule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{event, res, b.ContentRef}}), a
 }
 
 // An unapproved exchange can expose competing request windows, never a

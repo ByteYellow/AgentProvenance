@@ -124,3 +124,25 @@ the test bundle signature against the test public key, starts with no local
 approvals, and re-admits records read from the recipient database using the
 separate receiver pins. The test-only private key is temporary. All run JSON,
 original frames, signed artifact, traces and replay ZIPs stay in local output.
+
+## Linux ARM64: Jupyter shell to a file write
+
+For synchronous cells in a controlled ipykernel, a kernel adapter reads the
+actual shell parent and hashes the code passed to `do_execute`. Independent
+`strace -ff -yy` records both adapter markers on the same kernel thread, the
+exclusive creation of a file, the complete write and successful close on the
+same descriptor. The observer independently reads back the written file.
+The join uses the shell identity, code digest and boot/PID/start ticks.
+
+Run in a private Linux ARM64 directory with `strace` and ipykernel 6.29.5:
+
+```sh
+python3 -B scripts/accept_resident_jupyter.py --binary "$AGENTPROV" --out "$NEW_OUT"
+```
+
+The fixture has two requests outstanding before the first returns. Each
+foreground write binds to its own request; a simultaneous background thread
+write stays in the raw trace. The fixture rejects crossed receipts and
+checks the queried attribution and full and selectively exported ZIPs.
+Use `--capture` and `--capture-sha256` to recheck the same raw capture.
+Keep the raw trace and multipart messages in the private output directory.

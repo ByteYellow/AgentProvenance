@@ -22,6 +22,7 @@ type ResidentReceipt struct {
 	Harness    string
 	Session    string
 	Digest     string
+	CodeSHA    string
 }
 
 func WithinResidentLifetime(at time.Time, start, end string) bool {
@@ -186,7 +187,16 @@ func readResidentFrame(db contentread.ObjectReader, run, requestRef, kind, proto
 		if id == "" {
 			return ResidentReceipt{}
 		}
-		return ResidentReceipt{entry.ToolCallID, id, body.Ref, entry.Source.Harness, entry.Source.Session, body.SHA256}
+		receipt := ResidentReceipt{CallID: entry.ToolCallID, HandoffRef: id, ContentRef: body.Ref,
+			Harness: entry.Source.Harness, Session: entry.Source.Session, Digest: body.SHA256}
+		if protocol == "jupyter-shell" && kind == "tool_call" {
+			content, _ := fields["content"].(map[string]any)
+			if code, ok := content["code"].(string); ok {
+				sum := sha256.Sum256([]byte(code))
+				receipt.CodeSHA = hex.EncodeToString(sum[:])
+			}
+		}
+		return receipt
 	}
 	if ref == "" {
 		return meta

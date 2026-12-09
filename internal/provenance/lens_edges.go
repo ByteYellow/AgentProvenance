@@ -159,27 +159,32 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		return nil, err
 	}
 	edges = checkedUVEdges(db, runID, edges)
-	edges = slices.DeleteFunc(edges, func(e GraphLensEdge) bool {
-		if e.EdgeType == correlation.ResidentFileEdge {
+	selected := edges[:0]
+	for _, e := range edges {
+		switch e.EdgeType {
+		case correlation.ResidentFileEdge:
 			id := strings.TrimPrefix(e.ToID, "runtime_event/")
 			a := correlation.VerifyResidentFile(db, runID, id)
-			return a.Grade != correlation.Bound || a.Hops[0].From != "tool/"+e.FromID || e.ID != "edge-"+id || e.ToID != "runtime_event/"+id
+			if a.Grade != correlation.Bound || a.Hops[0].From != "tool/"+e.FromID || e.ID != "edge-"+id || e.ToID != "runtime_event/"+id {
+				continue
+			}
+			e.Derived, e.DerivationRule = true, a.Hops[len(a.Hops)-1].Rule
+			e.Data = map[string]any{"grade": a.Grade}
+			e.EvidenceRefs = []string{e.FromID, e.ToID, "runtime_event/" + e.SourceEventID}
+		case "agent_syscall":
+			if strings.HasPrefix(e.ToID, "runtime_event/"+correlation.ResidentFileWrite+"-") {
+				continue
+			}
+			if strings.HasPrefix(e.ID, correlation.ResidentExecutorEdgePrefix) &&
+				(strings.HasPrefix(e.ID, correlation.ResidentDispatchPrefix) || correlation.ResidentWindow(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID).Grade != correlation.Inferred) {
+				continue
+			}
 		}
-		if e.EdgeType == "agent_syscall" && strings.HasPrefix(e.ToID, "runtime_event/"+correlation.ResidentFileWrite+"-") {
-			return true
-		}
-		if e.EdgeType == "agent_syscall" && strings.HasPrefix(e.ID, correlation.ResidentExecutorEdgePrefix) {
-			return strings.HasPrefix(e.ID, correlation.ResidentDispatchPrefix) || correlation.ResidentWindow(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID).Grade != correlation.Inferred
-		}
-		return false
-	})
+		selected = append(selected, e)
+	}
+	edges = selected
 	for i := range edges {
 		e := &edges[i]
-		if e.EdgeType == correlation.ResidentFileEdge {
-			e.Derived, e.DerivationRule = true, correlation.ResidentFileRule
-			e.Data = map[string]any{"grade": correlation.Bound}
-			e.EvidenceRefs = []string{e.FromID, e.ToID, "runtime_event/" + e.SourceEventID}
-		}
 		if e.EdgeType == correlation.ResidentIPCEdge {
 			budget := int64(2 * 65536)
 			a := correlation.VerifyResidentIPC(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID, &budget)

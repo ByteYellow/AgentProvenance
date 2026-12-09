@@ -51,7 +51,7 @@ func residentIPCCmd(dataDir *string) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&run, "run", "", "selected local run")
 	cmd.Flags().StringVar(&path, "observation", "", "transport receiver observation file")
-	cmd.Flags().StringVar(&witness, "linux-trace", "", "Linux packet-pipe and child file witness sealed by the receiver")
+	cmd.Flags().StringVar(&witness, "linux-trace", "", "receiver-sealed Linux file witness from a packet pipe or Jupyter kernel")
 	cmd.Flags().StringVar(&digest, "observer-sha256", "", "SHA-256 supplied by the operator's independent transport observer")
 	for _, f := range []string{"run", "observation", "observer-sha256"} {
 		_ = cmd.MarkFlagRequired(f)

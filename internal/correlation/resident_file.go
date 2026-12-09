@@ -42,17 +42,19 @@ type linuxPipeTrace struct {
 // The portable effect is a projection. Approval and every read reconstruct it
 // from the separately pinned syscall record and compare it byte for byte.
 type ResidentFile struct {
-	Witness  string   `json:"witness"`
-	Path     string   `json:"path"`
-	FD       int      `json:"fd"`
-	Bytes    int      `json:"bytes"`
-	FileSHA  string   `json:"file_sha256"`
-	Pipe     string   `json:"pipe_inode"`
-	Child    int      `json:"child_pid"`
-	Parent   int      `json:"parent_pid"`
-	Executor string   `json:"executor"`
-	At       string   `json:"observed_at"`
-	Requests []string `json:"request_digests"`
+	Witness   string   `json:"witness"`
+	Path      string   `json:"path"`
+	FD        int      `json:"fd"`
+	Bytes     int      `json:"bytes"`
+	FileSHA   string   `json:"file_sha256"`
+	Pipe      string   `json:"pipe_inode"`
+	Child     int      `json:"child_pid"`
+	Parent    int      `json:"parent_pid"`
+	Executor  string   `json:"executor"`
+	At        string   `json:"observed_at"`
+	Requests  []string `json:"request_digests,omitempty"`
+	RequestID string   `json:"request_id,omitempty"`
+	CodeSHA   string   `json:"code_sha256,omitempty"`
 }
 
 var (
@@ -85,20 +87,72 @@ func IsResidentFile(id, kind string) bool {
 	return kind == ResidentFileWrite || strings.HasPrefix(id, ResidentFileWrite+"-")
 }
 func (f ResidentFile) Process() string {
+	if f.RequestID != "" {
+		return f.Executor
+	}
 	return fmt.Sprintf("%s:child:%d:pipe:%s", f.Executor, f.Child, f.Pipe)
 }
 func (f ResidentFile) Payload() string { b, _ := json.Marshal(f); return string(b) }
 
+func (f ResidentFile) MatchesExchange(x ResidentExchange) bool {
+	if f.Executor != x.Executor {
+		return false
+	}
+	if f.RequestID != "" {
+		return x.Protocol == "jupyter-shell" && f.RequestID == x.RequestID
+	}
+	return x.Protocol == "jsonrpc-stdio" && slices.Contains(f.Requests, x.RequestSHA)
+}
+
+func (f ResidentFile) SingleRequest() bool {
+	return f.RequestID != "" || len(f.Requests) == 1
+}
+
+func ParseResidentFile(raw []byte, run string) (ResidentFile, error) {
+	var h struct{ Schema string }
+	if len(raw) > ResidentTraceLimit || !validResidentJSON(raw) || json.Unmarshal(raw, &h) != nil {
+		return ResidentFile{}, errors.New("invalid resident Linux file witness")
+	}
+	if h.Schema == ResidentJupyterRule {
+		return parseJupyterTrace(raw, run)
+	}
+	return parsePipeTrace(raw, run)
+}
+
+func linuxProcessStat(stat string) (pid, parent int, start uint64, ok bool) {
+	prefix, rest, found := strings.Cut(stat, " (")
+	end := strings.LastIndex(rest, ") ")
+	if !found || end < 1 {
+		return
+	}
+	fields := strings.Fields(rest[end+2:])
+	if len(fields) < 20 {
+		return
+	}
+	pid, e1 := strconv.Atoi(prefix)
+	parent, e2 := strconv.Atoi(fields[1])
+	start, e3 := strconv.ParseUint(fields[19], 10, 64)
+	return pid, parent, start, e1 == nil && e2 == nil && e3 == nil && pid > 0 && start > 0
+}
+
+func completeFileWrite(fd, write, close, digest string) (int, bool) {
+	call, result := traceResult(write)
+	m := fileWriteCall.FindStringSubmatch(call)
+	if m == nil || m[1] != fd || m[3] != result || !traceIs(close, "close("+fd+")", "0") {
+		return 0, false
+	}
+	body, err := strconv.Unquote(m[2])
+	n := len(body)
+	return n, err == nil && n > 0 && n <= 4096 && strconv.Itoa(n) == result && digest == traceSHA([]byte(body))
+}
+
 // This narrow grammar consumes the complete fork-to-exit child trace. An
 // extra read, another syscall, a partial write or an unfinished trace fails
 // closed. Only the parent pipe setup, fork and matching writes are projected.
-func ParseResidentFile(raw []byte, run string) (ResidentFile, error) {
+func parsePipeTrace(raw []byte, run string) (ResidentFile, error) {
 	var f ResidentFile
 	bad := errors.New("incomplete or inconsistent Linux packet-pipe/file witness")
 	var t linuxPipeTrace
-	if len(raw) > ResidentTraceLimit || !validResidentJSON(raw) {
-		return f, bad
-	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&t) != nil || t.Schema != ResidentFileRule || t.Run != run || !residentID.MatchString(run) || !bootID.MatchString(t.Boot) ||
@@ -108,18 +162,8 @@ func ParseResidentFile(raw []byte, run string) (ResidentFile, error) {
 	if _, err := time.Parse(time.RFC3339Nano, t.At); err != nil {
 		return f, bad
 	}
-	pid, rest, ok := strings.Cut(t.ParentStat, " (")
-	end := strings.LastIndex(rest, ") ")
-	if !ok || end < 1 {
-		return f, bad
-	}
-	parent, e := strconv.Atoi(pid)
-	fields := strings.Fields(rest[end+2:])
-	if e != nil || parent <= 0 || parent == t.Child || len(fields) < 20 {
-		return f, bad
-	}
-	start, e := strconv.ParseUint(fields[19], 10, 64)
-	if e != nil || start == 0 {
+	parent, _, start, ok := linuxProcessStat(t.ParentStat)
+	if !ok || parent == t.Child {
 		return f, bad
 	}
 	fork, ret := traceResult(t.Fork)
@@ -152,22 +196,16 @@ func ParseResidentFile(raw []byte, run string) (ResidentFile, error) {
 	if target == nil || fd == nil || fd[2] != target[1] || path.Clean(fd[2]) != fd[2] || fd[1] == m[1] {
 		return ResidentFile{}, bad
 	}
-	write, n := traceResult(tail[1])
-	written := fileWriteCall.FindStringSubmatch(write)
-	if written == nil || written[1] != ret || written[3] != n {
+	size, ok := completeFileWrite(ret, tail[1], tail[2], t.FileSHA)
+	if !ok || !traceIs(tail[3], "exit_group(0)", "?") || tail[4] != "+++ exited with 0 +++" {
 		return ResidentFile{}, bad
 	}
-	data, err := strconv.Unquote(written[2])
-	if err != nil || len(data) == 0 || len(data) > 4096 || strconv.Itoa(len(data)) != n ||
-		!traceIs(tail[2], "close("+ret+")", "0") || !traceIs(tail[3], "exit_group(0)", "?") || tail[4] != "+++ exited with 0 +++" ||
-		t.FileSHA != traceSHA([]byte(data)) {
-		return ResidentFile{}, bad
-	}
+	var e error
 	f.FD, e = strconv.Atoi(fd[1])
 	if e != nil {
 		return ResidentFile{}, bad
 	}
-	f.Path, f.Bytes, f.FileSHA, f.Pipe, f.Child, f.Parent, f.At = fd[2], len(data), t.FileSHA, m[2], t.Child, parent, t.At
+	f.Path, f.Bytes, f.FileSHA, f.Pipe, f.Child, f.Parent, f.At = fd[2], size, t.FileSHA, m[2], t.Child, parent, t.At
 	f.Executor = fmt.Sprintf("linux:%s:%d:%d", t.Boot, parent, start)
 	f.Witness = ResidentFileWitness + "-" + traceSHA(raw)
 	return f, nil
@@ -198,29 +236,35 @@ func VerifyResidentFile(db contentread.ObjectReader, run, event string) Attribut
 		return missing
 	}
 	coords := Coordinates{Mechanism: MechanismResident, Invocation: InvocationIPC, Location: LocationLocal}
-	h := Hop{From: "executor/" + f.Executor, To: "process/" + proc, Coordinates: coords, Rule: ResidentFileRule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{witness}}
-	last := Hop{From: h.To, To: "event/" + event, Coordinates: coords, Rule: ResidentFileRule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{witness, event}}
+	rule, protocol, field, requests := ResidentFileRule, "jsonrpc-stdio", "$.request_sha256", f.Requests
+	if f.RequestID != "" {
+		rule, protocol, field, requests = ResidentJupyterRule, "jupyter-shell", "$.request_id", []string{f.RequestID}
+		coords.Invocation = InvocationRPC
+	}
+	missing.Hops[0].Rule = rule
+	h := Hop{From: "executor/" + f.Executor, To: "process/" + proc, Coordinates: coords, Rule: rule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{witness}}
+	last := Hop{From: h.To, To: "event/" + event, Coordinates: coords, Rule: rule, Grade: Verified, Origin: Independent, Verification: "checked", Refs: []string{witness, event}}
 	var first Hop
 	var from string
-	for _, req := range f.Requests {
+	for _, req := range requests {
 		var id, call, anchor string
 		err = db.QueryRow(`SELECT p.event_id,p.call_node,p.request_ref FROM local_resident_ipc_pins p
 			JOIN events e ON e.id=p.event_id AND e.run_id=p.run_id WHERE p.run_id=? AND p.executor=? AND e.session_id=?
 			AND CASE WHEN json_valid(e.payload) AND length(e.payload)<=4096 THEN
-			json_extract(e.payload,'$.request_sha256')=? AND json_extract(e.payload,'$.linux_trace_sha256')=? END
-			GROUP BY p.executor HAVING COUNT(*)=1`, run, f.Executor, session, req, digest).Scan(&id, &call, &anchor)
+				json_extract(e.payload,'$.protocol')=? AND json_extract(e.payload,?)=? AND json_extract(e.payload,'$.linux_trace_sha256')=? END
+			GROUP BY p.executor HAVING COUNT(*)=1`, run, f.Executor, session, protocol, field, req, digest).Scan(&id, &call, &anchor)
 		if err != nil {
 			return missing
 		}
 		budget := int64(2 * 65536)
-		a := VerifyResidentIPC(db, run, id, call, anchor, &budget)
-		if a.Grade != Bound {
+		a, frame := verifyResidentIPC(db, run, id, call, anchor, &budget)
+		if a.Grade != Bound || f.CodeSHA != "" && f.CodeSHA != frame.CodeSHA {
 			return missing
 		}
 		first, from = a.Hops[0], call
 		h.Refs = append(h.Refs, id)
 	}
-	if len(f.Requests) > 1 {
+	if !f.SingleRequest() {
 		h.Grade = Ambiguous
 		h.Reasons = []Diagnostic{SharedWorker, MultipleCandidates}
 		return Compose(h, last)
