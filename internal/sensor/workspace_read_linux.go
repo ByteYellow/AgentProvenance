@@ -4,6 +4,7 @@ package sensor
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -33,18 +35,42 @@ type workspaceReadCapture struct {
 	pendingScans                                                     int
 	scanSequence                                                     uint64
 	wireRecords, batches                                             uint64
-	pathLookup                                                       ProbeCapability
 	openReserve, lookupReserve                                       readReserve
 	repeats                                                          map[repeatKey]repeatReceipt
 	collapsed, groups, codecErrors, uncompressed                     uint64
 	config                                                           WorkspaceReadOptions
 	capability                                                       WorkspaceReadCapability
-	root, cg                                                         *os.File
-	objects                                                          *ebpf.Collection
-	links                                                            []link.Link
+	root                                                             *os.File
+	cgroup, generation                                               uint64
 	kept, bytes, privacy, eventBudget, byteBudget, malformed         uint64
 	spreadStartNS, spreadExcluded                                    uint64
 	missingKept, missingBytes, missingEventBudget, missingByteBudget uint64
+}
+
+type workspaceKernelScope struct {
+	RootMount, RootDentry, Inode, Generation, Pending uint64
+	Mount, Pad                                        uint32
+	Stats                                             [19]uint64
+}
+
+type workspaceRegistration struct {
+	Cgroup, Inode, Generation uint64
+	Mount, TID, FD, Pad       uint32
+}
+
+// One probe set and ordinary ring serve both fixed and executor-owned scopes.
+// The mutex orders enroll/retire against decoding; the kernel generation fences
+// events that were already queued when a scope was retired.
+type workspaceReadManager struct {
+	mu         sync.Mutex
+	active     map[uint64]*workspaceReadCapture
+	generation uint64
+	config     WorkspaceReadOptions
+	fixed      *workspaceReadCapture
+	fixedGroup *os.File
+	pathLookup ProbeCapability
+	objects    *ebpf.Collection
+	links      []link.Link
 }
 
 func pinWorkspaceDir(name string) (*os.File, unix.Statx_t, error) {
@@ -100,12 +126,67 @@ func newWorkspaceReadCapture(w WorkspaceReadOptions) *workspaceReadCapture {
 	return &workspaceReadCapture{config: w, batchReads: batchReads}
 }
 
-func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOptions ebpf.CollectionOptions) (capture *workspaceReadCapture, err error) {
-	if err = w.Validate(); err != nil || !w.enabled() {
+func openWorkspaceScope(w WorkspaceReadOptions, cg *os.File, expected string) (s *workspaceReadCapture, err error) {
+	var fs unix.Statfs_t
+	fd := int(cg.Fd())
+	if err = unix.Fstatfs(fd, &fs); err != nil || fs.Type != unix.CGROUP2_SUPER_MAGIC {
+		return nil, errors.New("workspace capture requires a dedicated cgroup v2 directory")
+	}
+	const identity = unix.STATX_MNT_ID | unix.STATX_INO
+	var cs, parent unix.Statx_t
+	if err = unix.Statx(fd, "", unix.AT_EMPTY_PATH, identity, &cs); err != nil || cs.Mask&identity != identity || cs.Ino == 0 || cs.Mnt_id == 0 {
+		return nil, errors.New("cannot identify workspace cgroup")
+	}
+	cgroupID := strconv.FormatUint(cs.Ino, 10)
+	if expected != "" && expected != cgroupID {
+		return nil, errors.New("workspace capture cgroup identity mismatch")
+	}
+	if err = unix.Statx(fd, "..", 0, identity, &parent); err != nil || parent.Mnt_id != cs.Mnt_id || parent.Ino == cs.Ino {
+		return nil, errors.New("workspace capture cannot select the cgroup hierarchy root")
+	}
+	s = newWorkspaceReadCapture(w)
+	w = s.config
+	var root *os.File
+	var rs unix.Statx_t
+	if w.RootPID != 0 {
+		root, rs, err = pinWorkloadWorkspace(w.RootPID, w.Root, cg)
+	} else {
+		root, rs, err = pinWorkspaceDir(w.Root)
+	}
+	if err != nil {
 		return nil, err
 	}
-	s := newWorkspaceReadCapture(w)
-	w = s.config
+	defer func() {
+		if err != nil {
+			root.Close()
+		}
+	}()
+	var system unix.Statx_t
+	if err = unix.Statx(unix.AT_FDCWD, "/", 0, unix.STATX_INO, &system); err != nil {
+		return nil, err
+	}
+	if rs.Ino == system.Ino && rs.Dev_major == system.Dev_major && rs.Dev_minor == system.Dev_minor {
+		return nil, errors.New("workspace capture cannot select the system root")
+	}
+	s.root, s.cgroup = root, cs.Ino
+	s.capability = WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: w.RunID, CgroupID: cgroupID,
+		RootInode: strconv.FormatUint(rs.Ino, 10), MountID: uint32(rs.Mnt_id), DisplayRoot: w.DisplayRoot,
+		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: workspaceKernelCandidateLimit(w.MaxEvents), BudgetSpreadMS: w.SpreadOver.Milliseconds(), MissingMaxBytes: w.MissingMaxBytes}
+	if w.RootPID != 0 {
+		s.capability.RootSource = "workload_mount"
+	}
+	s.capability.Profile = w.Profile
+	if s.batchReads {
+		s.capability.BatchMaxRows = WorkspaceBatchLimit
+	}
+	return s, nil
+}
+
+func startWorkspaceReads(w WorkspaceReadOptions, managed bool, base *sensorbpfObjects, loadOptions ebpf.CollectionOptions) (_ *workspaceReadManager, err error) {
+	if !managed && !w.enabled() {
+		return nil, nil
+	}
+	s := &workspaceReadManager{config: w, active: make(map[uint64]*workspaceReadCapture)}
 	defer func() {
 		if err != nil {
 			for _, l := range s.links {
@@ -114,57 +195,24 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 			s.close()
 		}
 	}()
-	var rs, cs unix.Statx_t
-	if s.cg, cs, err = pinWorkspaceDir(w.Cgroup); err != nil {
-		return nil, err
-	}
-	var fs unix.Statfs_t
-	if err = unix.Fstatfs(int(s.cg.Fd()), &fs); err != nil || fs.Type != unix.CGROUP2_SUPER_MAGIC {
-		return nil, errors.New("workspace capture requires a dedicated cgroup v2 directory")
-	}
-	var parent unix.Statx_t
-	if err = unix.Statx(int(s.cg.Fd()), "..", 0, unix.STATX_MNT_ID|unix.STATX_INO, &parent); err != nil || parent.Mnt_id != cs.Mnt_id || parent.Ino == cs.Ino {
-		return nil, errors.New("workspace capture cannot select the cgroup hierarchy root")
-	}
-	if w.RootPID != 0 {
-		s.root, rs, err = pinWorkloadWorkspace(w.RootPID, w.Root, s.cg)
-	} else {
-		s.root, rs, err = pinWorkspaceDir(w.Root)
-	}
-	if err != nil {
-		return nil, err
-	}
-	var system unix.Statx_t
-	if err = unix.Statx(unix.AT_FDCWD, "/", 0, unix.STATX_INO, &system); err != nil {
-		return nil, err
-	}
-	if rs.Ino == system.Ino && rs.Dev_major == system.Dev_major && rs.Dev_minor == system.Dev_minor {
-		return nil, errors.New("workspace capture cannot select the system root")
-	}
-	s.capability = WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: w.RunID, CgroupID: strconv.FormatUint(cs.Ino, 10),
-		RootInode: strconv.FormatUint(rs.Ino, 10), MountID: uint32(rs.Mnt_id), DisplayRoot: w.DisplayRoot,
-		MaxEvents: w.MaxEvents, MaxBytes: w.MaxBytes, KernelCandidateLimit: uint64(w.MaxEvents)*4 + 64, BudgetSpreadMS: w.SpreadOver.Milliseconds(), MissingMaxBytes: w.MissingMaxBytes}
-	if w.RootPID != 0 {
-		s.capability.RootSource = "workload_mount"
-	}
-	s.capability.Profile = w.Profile
-	if s.batchReads {
-		s.capability.BatchMaxRows = WorkspaceBatchLimit
-	}
-	if w.ArgvCommitment {
-		if err = base.ArgvScope.Update(uint32(0), cs.Ino, ebpf.UpdateAny); err != nil {
-			return nil, fmt.Errorf("enroll installed argv scope: %w", err)
+	var cgroup uint64
+	if !managed {
+		if s.fixedGroup, _, err = pinWorkspaceDir(w.Cgroup); err != nil {
+			return nil, err
 		}
-		s.capability.ArgvCommitment = true
+		if s.fixed, err = openWorkspaceScope(w, s.fixedGroup, ""); err != nil {
+			return nil, err
+		}
+		cgroup = s.fixed.cgroup
+		s.active[cgroup] = s.fixed
 	}
+	w = newWorkspaceReadCapture(w).config
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(workspaceReadObject))
 	if err != nil {
 		return nil, err
 	}
 	var namespace unix.Stat_t
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err = unix.Stat("/proc/thread-self/ns/pid", &namespace); err != nil {
+	if err = unix.Stat("/proc/self/ns/pid", &namespace); err != nil {
 		return nil, fmt.Errorf("resolve sensor PID namespace: %w", err)
 	}
 	var missingLimit uint64
@@ -176,15 +224,19 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 		spec.Maps["ws_recent"].MaxEntries = 1
 		spec.Maps["ws_activity"].MaxEntries = 1
 	}
+	limit := workspaceKernelCandidateLimit(w.MaxEvents)
 	if w.MissingMaxBytes != 0 {
-		missingLimit = s.capability.KernelCandidateLimit
+		missingLimit = limit
 	} else {
 		// Old kernels do not need the optional VFS hook or its BTF type.
 		delete(spec.Programs, "ws_lookup_in")
 		delete(spec.Programs, "ws_lookup_out")
 	}
-	for k, val := range map[string]any{"ws_cgroup": cs.Ino, "ws_mount": uint32(rs.Mnt_id), "ws_inode": rs.Ino, "ws_limit": s.capability.KernelCandidateLimit, "ws_missing_limit": missingLimit,
-		"ws_pidns_dev": uint64(namespace.Dev), "ws_pidns_ino": namespace.Ino, "ws_setup_tid": uint32(unix.Gettid()), "ws_root_fd": uint32(s.root.Fd())} {
+	if !managed {
+		spec.Maps["ws_scopes"].MaxEntries = 1
+	}
+	for k, val := range map[string]any{"ws_cgroup": cgroup, "ws_limit": limit, "ws_missing_limit": missingLimit,
+		"ws_pidns_dev": uint64(namespace.Dev), "ws_pidns_ino": namespace.Ino} {
 		if err = setSensorVariable(spec, k, val); err != nil {
 			return nil, err
 		}
@@ -219,7 +271,13 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 	if err != nil {
 		return nil, fmt.Errorf("load workspace open probes: %w", err)
 	}
-	if err = s.enrollRoot(); err != nil {
+	pin, err := link.Tracepoint("syscalls", "sys_enter_fcntl", s.objects.Programs["ws_pin"], nil)
+	if err != nil {
+		return nil, fmt.Errorf("attach workspace root registration: %w", err)
+	}
+	if managed {
+		s.links = append(s.links, pin)
+	} else if err = errors.Join(s.register(s.fixed), pin.Close()); err != nil {
 		return nil, err
 	}
 	l, err := link.AttachTracing(link.TracingOptions{Program: s.objects.Programs["ws_install"]})
@@ -259,37 +317,146 @@ func startWorkspaceReads(w WorkspaceReadOptions, base *sensorbpfObjects, loadOpt
 		}
 		s.links = append(s.links, l)
 	}
+	if !managed && w.ArgvCommitment {
+		if err = base.ArgvScope.Update(uint32(0), cgroup, ebpf.UpdateAny); err != nil {
+			return nil, fmt.Errorf("enroll installed argv scope: %w", err)
+		}
+		s.fixed.capability.ArgvCommitment = true
+	}
 	return s, nil
 }
 
-func (s *workspaceReadCapture) enrollRoot() (err error) {
-	probe, err := link.Tracepoint("syscalls", "sys_enter_fcntl", s.objects.Programs["ws_pin"], nil)
-	if err != nil {
-		return fmt.Errorf("attach workspace root registration: %w", err)
-	}
-	defer func() { err = errors.Join(err, probe.Close()) }()
-	if _, err = unix.FcntlInt(s.root.Fd(), unix.F_GETFD, 0); err != nil {
-		return fmt.Errorf("register workspace directory handle: %w", err)
-	}
-	var ref struct{ Mount, Dentry uint64 }
-	if err = s.objects.Maps["ws_root"].Lookup(uint32(0), &ref); err != nil {
+func workspaceKernelCandidateLimit(maxEvents int) uint64 { return uint64(maxEvents)*4 + 64 }
+
+func (m *workspaceReadManager) register(s *workspaceReadCapture) error {
+	m.generation++
+	s.generation = m.generation
+	inode, _ := strconv.ParseUint(s.capability.RootInode, 10, 64) // from statx
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	req := workspaceRegistration{Cgroup: s.cgroup, Inode: inode, Generation: s.generation,
+		Mount: s.capability.MountID, TID: uint32(unix.Gettid()), FD: uint32(s.root.Fd())}
+	registration := m.objects.Maps["ws_registration"]
+	if err := registration.Update(uint32(0), req, ebpf.UpdateExist); err != nil {
 		return err
 	}
-	if ref.Mount == 0 || ref.Dentry == 0 {
+	_, callErr := unix.FcntlInt(s.root.Fd(), unix.F_GETFD, 0)
+	if err := errors.Join(callErr, registration.Update(uint32(0), workspaceRegistration{}, ebpf.UpdateExist)); err != nil {
+		return errors.Join(err, m.objects.Maps["ws_scopes"].Delete(s.cgroup))
+	}
+	ref, err := m.kernelScope(s)
+	if err != nil {
+		return fmt.Errorf("register workspace directory handle: %w", err)
+	}
+	if ref.RootMount == 0 || ref.RootDentry == 0 || ref.Inode != inode || ref.Mount != req.Mount {
+		_ = m.objects.Maps["ws_scopes"].Delete(s.cgroup)
 		return errors.New("kernel did not verify the pinned workspace directory handle")
 	}
 	return nil
 }
 
-func (s *workspaceReadCapture) close() {
-	if s.objects != nil {
-		s.objects.Close()
+func (m *workspaceReadManager) kernelScope(s *workspaceReadCapture) (workspaceKernelScope, error) {
+	var ref workspaceKernelScope
+	err := m.objects.Maps["ws_scopes"].Lookup(s.cgroup, &ref)
+	if err == nil && ref.Generation != s.generation {
+		err = errors.New("workspace capture generation mismatch")
 	}
-	if s.cg != nil {
-		s.cg.Close()
+	return ref, err
+}
+
+func (m *workspaceReadManager) enroll(ctx context.Context, run, root, cgroupID string, cg *os.File) (WorkspaceReadCapability, func() (map[string]any, error), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return WorkspaceReadCapability{}, nil, err
 	}
-	if s.root != nil {
+	if !ValidWorkspaceRunID(run) || !workspaceAbs(root) || cgroupID == "" || cg == nil {
+		return WorkspaceReadCapability{}, nil, errors.New("executor workspace reads require a Run, absolute workdir and owned cgroup")
+	}
+	w := m.config
+	w.RunID, w.Root = run, root
+	s, err := openWorkspaceScope(w, cg, cgroupID)
+	if err != nil {
+		return WorkspaceReadCapability{}, nil, err
+	}
+	s.capability.RootSource = "owned_executor_workspace"
+	if m.active[s.cgroup] != nil {
 		s.root.Close()
+		return WorkspaceReadCapability{}, nil, errors.New("cgroup already enrolled for workspace capture")
+	}
+	if err := m.register(s); err != nil {
+		s.root.Close()
+		return WorkspaceReadCapability{}, nil, err
+	}
+	m.active[s.cgroup] = s
+	return s.capability, sync.OnceValues(func() (map[string]any, error) { return m.retire(s) }), nil
+}
+
+func (m *workspaceReadManager) retire(s *workspaceReadCapture) (map[string]any, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active[s.cgroup] != s {
+		return nil, ErrWorkspaceReadsUnavailable
+	}
+	defer s.root.Close()
+	delete(m.active, s.cgroup)
+	ref, err := m.kernelScope(s)
+	err = errors.Join(err, m.objects.Maps["ws_scopes"].Delete(s.cgroup))
+	if err != nil {
+		return nil, err
+	}
+	accounting := s.coverage(ref)
+	accounting["schema_version"] = WorkspaceExecutionCoverageSchema
+	accounting["capture_profile"] = s.config.Profile
+	accounting["codec_errors"] = s.codecErrors
+	return accounting, nil
+}
+
+func (m *workspaceReadManager) capability() *WorkspaceReadCapability {
+	if m.fixed != nil {
+		return &m.fixed.capability
+	}
+	s := newWorkspaceReadCapture(m.config)
+	return &WorkspaceReadCapability{Mode: "executor_scoped_open_metadata", Profile: s.config.Profile,
+		MaxEvents: s.config.MaxEvents, MaxBytes: s.config.MaxBytes, MissingMaxBytes: s.config.MissingMaxBytes,
+		KernelCandidateLimit: workspaceKernelCandidateLimit(s.config.MaxEvents), BatchMaxRows: WorkspaceBatchLimit}
+}
+
+func (m *workspaceReadManager) receive(e sensorbpfSensorEvent, r *cgroupResolver, task procTaskIDs, emit func(any)) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.active[e.CgroupId]
+	if s == nil || s.generation != e.ConnEpoch {
+		return false
+	}
+	s.capture(e, r, task, emit)
+	return s.pendingScans != 0
+}
+
+func (m *workspaceReadManager) flush(cgroup uint64, emit func(any)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cgroup == 0 {
+		for _, s := range m.active {
+			s.flushScan(emit)
+		}
+	} else if s := m.active[cgroup]; s != nil {
+		s.flushScan(emit)
+	}
+}
+
+func (m *workspaceReadManager) close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.objects != nil {
+		m.objects.Close()
+	}
+	for _, s := range m.active {
+		s.root.Close()
+	}
+	clear(m.active)
+	if m.fixedGroup != nil {
+		m.fixedGroup.Close()
 	}
 }
 
@@ -642,33 +809,14 @@ func (s *workspaceReadCapture) retained(key repeatKey, ns, original uint64) {
 	}
 }
 
-func (s *workspaceReadCapture) coverage() (map[string]any, error) {
+func (s *workspaceReadCapture) coverage(ref workspaceKernelScope) map[string]any {
 	names := []string{"scoped_read_entries", "outside_workspace", "object_not_verified", "failed_without_verified_object", "context_loss",
 		"kernel_candidates", "kernel_budget_excluded", "ring_loss", "fd_result_mismatch", "submitted", "unfinished_at_task_exit", "scope_changed"}
-	// Inspect keys only, after producers have detached. Values contain private
-	// transient pathname bytes which are not part of the accounting record.
-	pending := s.objects.Maps["ws_pending"]
-	var prev any
-	var unfinished, key uint64
-	for {
-		err := pending.NextKey(prev, &key)
-		if errors.Is(err, ebpf.ErrKeyNotExist) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		unfinished++
-		if unfinished > uint64(pending.MaxEntries()) {
-			return nil, errors.New("workspace capture scope is still changing")
-		}
-		prev = key
-	}
 	m := map[string]any{"source": "agentprov_ebpf", "event_type": "workspace_read_coverage", "schema_version": WorkspaceOpenCoverageSchema,
 		"workspace_capture_run_id": s.config.RunID, "cgroup_id": s.capability.CgroupID, "workspace_root_inode": s.capability.RootInode,
 		"workspace_mount_id": s.capability.MountID, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
 		"records_emitted": s.kept, "data_bytes": s.bytes, "privacy_excluded": s.privacy, "event_budget_excluded": s.eventBudget,
-		"byte_budget_excluded": s.byteBudget, "invalid_record": s.malformed, "unfinished_at_shutdown": unfinished}
+		"byte_budget_excluded": s.byteBudget, "invalid_record": s.malformed, "unfinished_at_shutdown": ref.Pending}
 	if s.capability.BudgetSpreadMS != 0 {
 		m["schema_version"] = WorkspaceSpreadCoverageSchema
 		m["budget_spread_ms"], m["spread_budget_excluded"] = s.capability.BudgetSpreadMS, s.spreadExcluded
@@ -693,11 +841,7 @@ func (s *workspaceReadCapture) coverage() (map[string]any, error) {
 		if i >= 12 && s.config.MissingMaxBytes == 0 {
 			i += 4 // Optional lookup counters occupy fixed slots 12..15.
 		}
-		var value uint64
-		if err := s.objects.Maps["ws_stats"].Lookup(uint32(i), &value); err != nil {
-			return nil, err
-		}
-		m[name] = value
+		m[name] = ref.Stats[i]
 	}
-	return m, nil
+	return m
 }

@@ -13,6 +13,9 @@ import (
 // ring-buffer reader are active, not that every TLS implementation is covered.
 type Options struct {
 	WorkspaceReads WorkspaceReadOptions
+	// WorkspaceScopes lets the native executor enroll its owned cgroups and
+	// workdirs before launch. It is exclusive with a fixed WorkspaceReads scope.
+	WorkspaceScopes *WorkspaceReadScopes
 	// Placement is operator-declared: host_kernel, guest_kernel or local_kernel
 	// when the deployment topology has not been specified.
 	Placement string

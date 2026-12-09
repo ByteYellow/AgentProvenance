@@ -19,6 +19,9 @@ const WorkspaceMissingCoverageSchema = "agentprov.workspace_open_coverage/v3"
 const WorkspaceLaneCoverageSchema = "agentprov.workspace_open_coverage/v4"
 const WorkspaceBalancedCoverageSchema = "agentprov.workspace_open_coverage/v5"
 const WorkspaceBatchCoverageSchema = "agentprov.workspace_open_coverage/v6"
+const WorkspaceExecutionCoverageSchema = "agentprov.workspace_execution_coverage/v1"
+
+const workspaceMissingDefaultBytes = 4 << 20
 
 const (
 	WorkspaceBalanced  = "balanced"
@@ -40,7 +43,7 @@ func (w WorkspaceReadOptions) WithDefaults() WorkspaceReadOptions {
 		w.ArgvCommitment = true
 	}
 	if w.Profile == WorkspaceBalanced && w.enabled() && !w.missingConfigured && w.MissingMaxBytes == 0 {
-		w.MissingMaxBytes = 4 << 20
+		w.MissingMaxBytes = workspaceMissingDefaultBytes
 		w.implicitMissing = true
 	}
 	return w

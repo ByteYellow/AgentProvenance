@@ -54,6 +54,10 @@ func TestRecoveredScopeRequiresOriginalIdentity(t *testing.T) {
 				recovered.Close()
 				t.Fatal("mismatched scope was adopted")
 			}
+			if fd, err := OpenOwnedScopeCgroup(scope); err == nil {
+				fd.Close()
+				t.Fatal("mismatched scope was opened for observation")
+			}
 		})
 	}
 	live, err := OpenRecoveredScope(original)
@@ -63,6 +67,23 @@ func TestRecoveredScopeRequiresOriginalIdentity(t *testing.T) {
 	defer live.Close()
 	if o := live.Observe(); o.Empty == nil || !*o.Empty {
 		t.Fatalf("original scope unreadable: %+v", o)
+	}
+}
+
+func TestOwnedScopeCgroupCloseLeavesScopeIntact(t *testing.T) {
+	group, scope, _ := recoveryScopeFixture(t)
+	fd, err := OpenOwnedScopeCgroup(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := group.empty(); err != nil || !empty {
+		t.Fatalf("closing a separate descriptor changed the owned scope: empty=%t %v", empty, err)
+	}
+	if _, err := os.Stat(fd.Name()); err != nil {
+		t.Fatalf("closing the descriptor removed the cgroup: %v", err)
 	}
 }
 

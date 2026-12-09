@@ -86,7 +86,15 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	if err := opts.WorkspaceReads.Validate(); err != nil {
 		return err
 	}
-	opts.WorkspaceReads = opts.WorkspaceReads.WithDefaults()
+	managedWorkspace := opts.WorkspaceScopes != nil
+	if managedWorkspace {
+		if opts.WorkspaceReads.enabled() || opts.WorkspaceReads.Profile != "" {
+			return errors.New("cannot combine fixed and executor workspace read capture")
+		}
+		opts.WorkspaceReads = WorkspaceReadOptions{Profile: WorkspaceBalanced, MissingMaxBytes: workspaceMissingDefaultBytes, implicitMissing: true}
+	} else {
+		opts.WorkspaceReads = opts.WorkspaceReads.WithDefaults()
+	}
 	readMode := opts.splitReadMode()
 	if len(opts.TLSTargets) > 1024 {
 		return fmt.Errorf("at most 1024 known TLS targets are allowed")
@@ -238,29 +246,32 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	// these kernels, but never downgrade an expressly requested probe.
 	if opts.WorkspaceReads.implicitMissing {
 		kernel, err := loadOptions.Cache.Kernel()
-		if err != nil {
+		if err != nil && !managedWorkspace {
 			return fmt.Errorf("resolve workspace lookup target: %w", err)
 		}
 		var lookup *btf.Func
-		if errors.Is(kernel.TypeByName("open_last_lookups", &lookup), btf.ErrNotFound) {
+		if err != nil || errors.Is(kernel.TypeByName("open_last_lookups", &lookup), btf.ErrNotFound) {
 			opts.WorkspaceReads.MissingMaxBytes = 0
 			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Status: "unsupported", Reason: "open_last_lookups missing from kernel BTF"})
 		}
 	}
-	ws, err := startWorkspaceReads(opts.WorkspaceReads, &objs, loadOptions)
+	ws, err := startWorkspaceReads(opts.WorkspaceReads, managedWorkspace, &objs, loadOptions)
 	if err != nil {
-		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "failed", Reason: err.Error()})
-		return err
+		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: !managedWorkspace, Status: "failed", Reason: capabilityFailure(err)})
+		if !managedWorkspace {
+			return err
+		}
+		reporter.workspace = &WorkspaceReadCapability{Mode: "executor_scope_unavailable"}
 	}
 	if ws != nil {
 		links = append(links, ws.links...)
 		defer func() { _ = detachProbes(); ws.close() }()
-		reporter.workspace = &ws.capability
+		reporter.workspace = ws.capability()
 		if ws.pathLookup.Name != "" {
 			reporter.add(ws.pathLookup)
 		}
-		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: true, Status: "attached"})
-		if ws.capability.MissingMaxBytes > 0 {
+		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: !managedWorkspace, Status: "attached"})
+		if ws.config.MissingMaxBytes > 0 {
 			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Required: !opts.WorkspaceReads.implicitMissing, Status: "attached"})
 		}
 	}
@@ -344,37 +355,42 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 	}()
 
-	if ws != nil {
+	if ws != nil && ws.fixed == nil {
+		defer ws.flush(0, emit)
+	}
+	if ws != nil && ws.fixed != nil {
+		fixed := ws.fixed
 		defer func() {
-			ws.flushScan(emit)
+			fixed.flushScan(emit)
 			if err := stopProducers(); err != nil {
 				return // the supervisor records the detach error
 			}
-			m, err := ws.coverage()
+			ref, err := ws.kernelScope(fixed)
 			if err != nil {
 				runErr = errors.Join(runErr, fmt.Errorf("read workspace capture accounting: %w", err))
 				return
 			}
-			if ws.config.Split() {
+			m := fixed.coverage(ref)
+			if fixed.config.Split() {
 				var total, ordinary uint64
 				if err := errors.Join(objs.Drops.Lookup(uint32(0), &total), objs.Drops.Lookup(uint32(1), &ordinary)); err != nil {
 					runErr = errors.Join(runErr, fmt.Errorf("read capture lane losses: %w", err))
 					return
 				}
 				m["schema_version"] = WorkspaceLaneCoverageSchema
-				if ws.config.Profile == WorkspaceBalanced {
+				if fixed.config.Profile == WorkspaceBalanced {
 					m["schema_version"] = WorkspaceBalancedCoverageSchema
-					if ws.batches > 0 {
+					if fixed.batches > 0 {
 						m["schema_version"] = WorkspaceBatchCoverageSchema
-						m["open_wire_records"], m["open_batches"] = ws.wireRecords, ws.batches
+						m["open_wire_records"], m["open_batches"] = fixed.wireRecords, fixed.batches
 					}
 				}
-				m["capture_profile"] = ws.config.Profile
+				m["capture_profile"] = fixed.config.Profile
 				m["protected_failures"], m["ordinary_failures"] = total-ordinary, ordinary
 				m["protected_queue_peak"], m["ordinary_queue_peak"] = input.lanes[0].peak, input.lanes[1].peak
-				m["out_of_order_records"], m["codec_errors"] = input.late, ws.codecErrors
-				m["uncompressed_bytes"] = ws.uncompressed
-				m["aggregate_groups"], m["aggregate_suppressed"] = ws.groups, ws.collapsed
+				m["out_of_order_records"], m["codec_errors"] = input.late, fixed.codecErrors
+				m["uncompressed_bytes"] = fixed.uncompressed
+				m["aggregate_groups"], m["aggregate_suppressed"] = fixed.groups, fixed.collapsed
 			}
 			emit(m)
 		}()
@@ -421,6 +437,12 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		defer opts.Checkpointer.stop()
 		reporter.add(ProbeCapability{Name: "capture_checkpoint", Category: "buffer", Required: true, Status: "attached"})
 	}
+	if managedWorkspace && ws != nil {
+		if err := opts.WorkspaceScopes.bind(ws.enroll); err != nil {
+			return err
+		}
+		defer opts.WorkspaceScopes.unbind()
+	}
 	prepareBoundary := func(ctx context.Context, b *CaptureBoundary, callback func(CaptureBoundary) error) error {
 		if err := states.flush(ctx); err != nil {
 			return err
@@ -461,7 +483,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	for {
 		e, err := input.next()
 		if err == errBatchDue {
-			ws.flushScan(emit)
+			ws.flush(0, emit)
 			continue
 		}
 		if err != nil {
@@ -475,7 +497,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 		if e.Kind == eventCaptureBoundary {
 			if ws != nil {
-				ws.flushScan(emit)
+				ws.flush(0, emit)
 			}
 			opts.Checkpointer.consume(e.Conn, CaptureBoundary{KernelTimeNS: e.KtimeNs, DecodedRecords: decoded}, prepareBoundary)
 			continue
@@ -486,10 +508,10 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		procfs.publish(reporter, false)
 		if e.Kind == eventWorkspaceOpen {
 			if ws != nil {
-				ws.capture(e, resolver, task, emit)
+				pending := ws.receive(e, resolver, task, emit)
 				// Arm once from the first pending read, never delay a
 				// checkpoint or reset the deadline on every arrival.
-				if input.batchDeadline == nil && ws.pendingScans != 0 {
+				if input.batchDeadline == nil && pending {
 					const wait = 5 * time.Millisecond
 					if scanTimer == nil {
 						scanTimer = time.NewTimer(wait)
@@ -534,8 +556,8 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			reportTLSLoss(false)
 		}
 		if e.Kind == eventExit {
-			if ws != nil && ws.pendingScans != 0 && strconv.FormatUint(e.CgroupId, 10) == ws.capability.CgroupID {
-				ws.flushScan(emit)
+			if ws != nil && e.CgroupId != 0 {
+				ws.flush(e.CgroupId, emit)
 			}
 			for _, msg := range reasm.EndProcess(e.Pid, e.ProcessStartNs, false) {
 				emit(tlsMessageMap(msg, e, resolver, task))

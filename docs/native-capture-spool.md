@@ -430,6 +430,23 @@ normally; only newly recorded intervals support scope accounting. Shared
 backlog and unlocalized collector losses remain separate report fields. This
 accounting does not change event attribution or late-binding retention.
 
+### Executor-owned workspace reads
+
+The Linux native executor enrolls the owned cgroup and pinned working
+directory before starting each command. The shared Sensor records read-only
+opens and supported final-component `ENOENT` lookups within that directory.
+Each execution has the standard 16 MiB ordinary-read and 4 MiB failed-lookup
+budgets; the protected ring and spool reservation remain separate. The
+enrollment generation keeps stale records out of a later execution.
+
+After the end checkpoint drains both lanes, the executor retires the scope.
+The signed `capture_report` carries the pinned identity in `start.workspace_reads`
+and `end.workspace_reads` and the final `workspace_read_coverage` counters
+(`agentprov.workspace_execution_coverage/v1`). Outside-directory, privacy and
+budget exclusions have distinct counters. Unavailable probes, missing accounting
+and read losses leave capture incomplete while preserving the actual command
+outcome. Older receipts omit these fields.
+
 ### Kernel and decoder checkpoints
 
 An in-process integration can pass a fresh `sensor.NewCheckpointer()` through

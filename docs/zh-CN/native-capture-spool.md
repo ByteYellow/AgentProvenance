@@ -205,6 +205,12 @@ open 路径在 syscall 入口不可读时，使用有界线程表在 syscall 返
 重放，新采集的区间支持作用域计数。共享积压与无法定位的采集器丢失分别报告；已有事件
 归属及迟到绑定的留存规则保持不变。
 
+### 执行器工作区读取
+
+Linux 原生执行器在命令启动前登记其持有的 cgroup，并固定工作目录。共享 Sensor 记录该目录内的只读打开，以及探针支持的末级路径 `ENOENT` 查找。每次执行沿用普通读 16 MiB、失败查找 4 MiB 的留存预算，关键行为的环形缓冲和 spool 预留独立。登记代次用于隔离上一次执行迟到的记录。
+
+结束检查点排空两路队列后，执行器撤销该作用域。签名 `capture_report` 的 `start.workspace_reads` 和 `end.workspace_reads` 保存固定的目录与作用域身份，`workspace_read_coverage` 保存最终计数（`agentprov.workspace_execution_coverage/v1`）。目录外事件、隐私排除和预算排除分别计数。探针不可用、缺少计数或读取丢失时，报告标记采集不完整，命令结果按实际退出状态保留。旧回执没有这些字段。
+
 ### 内核与解码检查点
 
 进程内集成可以创建 `sensor.NewCheckpointer()`，通过 `Options.Checkpointer` 传给一次

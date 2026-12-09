@@ -17,7 +17,10 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
 
-type fixtureBoundary struct{ sequence uint64 }
+type fixtureBoundary struct {
+	sequence uint64
+	observe  func(sensor.CaptureBoundary)
+}
 
 func (f *fixtureBoundary) Checkpoint(ctx context.Context, callback func(sensor.CaptureBoundary) error) (sensor.CaptureBoundary, error) {
 	if err := ctx.Err(); err != nil {
@@ -26,6 +29,9 @@ func (f *fixtureBoundary) Checkpoint(ctx context.Context, callback func(sensor.C
 	f.sequence++
 	b := sensor.CaptureBoundary{SchemaVersion: "agentprovenance.sensor_boundary/v1", Boundary: "ring_and_decoder",
 		CollectorID: "fixture-collector", Sequence: f.sequence, KernelTimeNS: f.sequence, ObservedAt: time.Now().UTC()}
+	if f.observe != nil {
+		f.observe(b)
+	}
 	return b, callback(b)
 }
 
@@ -224,7 +230,8 @@ func TestExecutorRecoversInterruptedCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := *r.Checkpoint
-	c.Reason, c.Capture = "capture_fixture", &NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Draining, Issues: []string{}}
+	c.Reason, c.Capture = "capture_fixture", &NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Draining, Issues: []string{},
+		Start: &NativeCapturePoint{Scope: *c.Scope, WorkspaceReads: &sensor.WorkspaceReadCapability{RunID: a.LocalRunID}}}
 	if _, err := e.saveCheckpoint(context.Background(), r.Attempt, c); err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +240,9 @@ func TestExecutorRecoversInterruptedCapture(t *testing.T) {
 	if err != nil || r.Attempt.State.Capture != Incomplete || r.Attempt.State.Execution != Succeeded ||
 		r.Checkpoint.Capture.State != Incomplete || r.Checkpoint.Stdout.Ref != c.Stdout.Ref || r.Checkpoint.Result.EndEventID != c.Result.EndEventID {
 		t.Fatalf("capture restart lost execution evidence: %+v %v", r, err)
+	}
+	if !strings.Contains(strings.Join(r.Checkpoint.Capture.Issues, ","), workspaceReadAccountingMissing) {
+		t.Fatalf("restart did not report lost workspace accounting: %+v", r.Checkpoint.Capture)
 	}
 	if rowCount(t, e.Ledger.DB, "tool_calls") != 1 {
 		t.Fatal("capture recovery reexecuted command")
@@ -244,7 +254,15 @@ func TestCaptureCompletionPreservesConcurrentDelivery(t *testing.T) {
 	e := &Executor{Ledger: f.sender.Ledger, Paths: f.sender.Paths}
 	c := *f.report.Checkpoint
 	c.Reason, c.State.Capture = "capture_finished", Sealed
-	c.Capture = &NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Sealed, Issues: []string{}}
+	workspace := &sensor.WorkspaceReadCapability{Mode: "scoped_open_metadata", RunID: f.report.Attempt.LocalRunID,
+		CgroupID: "42", RootInode: "18", MountID: 5, Profile: sensor.WorkspaceBalanced}
+	point := &NativeCapturePoint{Scope: *c.Scope, WorkspaceReads: workspace}
+	coverage, issue := workspaceCoverage(fixtureWorkspaceCoverage(*workspace), *workspace)
+	if issue != "" {
+		t.Fatal(issue)
+	}
+	c.Capture = &NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Sealed, Issues: []string{},
+		Start: point, End: point, WorkspaceReadCoverage: coverage}
 	delivery := f.prepare(t, "while-capture-drains")
 	raw := f.receive(t, delivery)
 	if _, err := f.sender.Acknowledge(context.Background(), f.principal, delivery.Manifest.ID, raw); err != nil {

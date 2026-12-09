@@ -221,6 +221,7 @@ func (e *Executor) execute(ctx context.Context, a Attempt) error {
 	}
 	stdout, stderr := &outputBuffer{retain: policy.ToolResults}, &outputBuffer{retain: policy.ToolResults}
 	var captureStart *NativeCapturePoint
+	defer func() { captureStart.releaseWorkspaceReads() }()
 	completed := false
 	svc := record.Service{DB: e.Ledger.DB, Paths: e.Paths, Options: e.Options, Lifecycle: &record.Lifecycle{
 		ObserveSpawn: e.Capture != nil,
@@ -238,7 +239,7 @@ func (e *Executor) execute(ctx context.Context, a Attempt) error {
 				if err != nil {
 					return fmt.Errorf("prepare execution capture: %w", err)
 				}
-				capture = &NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Collecting, Start: captureStart, Issues: []string{}}
+				capture = &NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Collecting, Start: captureStart, Issues: captureStart.workspaceReadStartIssues()}
 			}
 			updated, err := e.saveCheckpoint(ctx, a, Checkpoint{State: a.State, Reason: "scope_prepared", Scope: &scope, Capture: capture})
 			if err == nil {
@@ -274,7 +275,7 @@ func (e *Executor) execute(ctx context.Context, a Attempt) error {
 		return err
 	}
 	if err != nil {
-		return e.failAttempt(a, r, err)
+		return e.failAttemptWithCapture(a, r, err, captureStart)
 	}
 	return e.completeAttempt(a, r, captureStart, stdout, stderr)
 }
@@ -284,7 +285,7 @@ func (e *Executor) completeAttempt(a Attempt, r record.Result, captureStart *Nat
 	var err error
 	state.Execution, err = observedExecution(r)
 	if err != nil {
-		return e.failAttempt(a, r, err)
+		return e.failAttemptWithCapture(a, r, err, captureStart)
 	}
 	state.Capture = Incomplete
 	if a.State.Capture == Collecting {
@@ -340,6 +341,10 @@ func observedExecution(r record.Result) (ExecutionState, error) {
 }
 
 func (e *Executor) failAttempt(a Attempt, r record.Result, cause error) error {
+	return e.failAttemptWithCapture(a, r, cause, nil)
+}
+
+func (e *Executor) failAttemptWithCapture(a Attempt, r record.Result, cause error, captureStart *NativeCapturePoint) error {
 	state := a.State
 	state.Execution, state.Capture = Failed, Incomplete
 	if r.RootPID > 0 {
@@ -347,8 +352,12 @@ func (e *Executor) failAttempt(a Attempt, r record.Result, cause error) error {
 	} else if errors.Is(cause, context.Canceled) {
 		state.Execution = Cancelled
 	}
-	_, err := e.saveCheckpoint(context.Background(), a, Checkpoint{State: state, Reason: "execution_interrupted",
-		Scope: r.Scope, Result: &r, Error: cause.Error()})
+	c := Checkpoint{State: state, Reason: "execution_interrupted", Scope: r.Scope, Result: &r, Error: cause.Error()}
+	if captureStart != nil && captureStart.workspaceReadsRequested {
+		report := e.Capture.Finish(context.Background(), *captureStart, r)
+		c.Capture = &report
+	}
+	_, err := e.saveCheckpoint(context.Background(), a, c)
 	return err
 }
 
@@ -419,6 +428,9 @@ func (e *Executor) recover(ctx context.Context) (recovered []recoveredExecution,
 					return recovered, fmt.Errorf("invalid saved execution deadline: %w", err)
 				}
 			}
+			if previous != nil {
+				c.Capture = interruptedWorkspaceCapture(previous.Capture, c.Reason)
+			}
 			updated, err := e.saveCheckpoint(ctx, a, c)
 			if err != nil {
 				if live != nil {
@@ -451,7 +463,8 @@ func (e *Executor) recoverPendingCapture(ctx context.Context) error {
 			}
 			c := *previous
 			c.State, c.Reason = a.State, "capture_interrupted_by_restart"
-			c.State.Capture, c.Capture = Incomplete, nil
+			c.State.Capture = Incomplete
+			c.Capture = interruptedWorkspaceCapture(previous.Capture, c.Reason)
 			if _, err := e.saveCheckpoint(ctx, a, c); err != nil {
 				return err
 			}
