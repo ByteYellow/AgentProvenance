@@ -1,8 +1,10 @@
 package handoff
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -38,6 +40,24 @@ func TestProviderStatementPinnedScopeAndReplay(t *testing.T) {
 	}
 	key := f.sender.SignKey
 	raw := makeEnvelope(key, nil)
+	t.Run("status changed after signing", func(t *testing.T) {
+		var env attest.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		body, err := base64.StdEncoding.DecodeString(env.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Payload = base64.StdEncoding.EncodeToString(bytes.Replace(body, []byte(`"status":"completed"`), []byte(`"status":"failed"`), 1))
+		changed, err := json.Marshal(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := save(r.TargetKey, changed); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("changed signed payload: %v", err)
+		}
+	})
 	for _, tc := range []struct {
 		name   string
 		change func(*ProviderStatus)

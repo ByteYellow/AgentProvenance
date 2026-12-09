@@ -1340,6 +1340,7 @@
               <dt>${L('目标代次', 'Generation')}</dt><dd>${esc(id.target?.generation)}</dd>
               <dt>${L('目标 Run', 'Target Run')}</dt><dd>${esc(id.local_run_id)}</dd>
               ${h.attribution ? `<dt>${L('派单关联', 'Dispatch')}</dt><dd>${attributionLine(h.attribution)}</dd>` : ''}
+              ${h.provider ? `<dt>${L('服务商声明', 'Provider statement')}</dt><dd>${esc(h.provider.status)} · ${attributionLine(h.provider.attribution)}</dd>` : ''}
             </dl>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
               ${id.local_run_id && S.runs.some(r => r.run === id.local_run_id) ? `<button type="button" class="wb-btn primary" data-go-run="${esc(id.local_run_id)}">${L('切换到目标 Run', 'Open target Run')}</button>` : ''}
