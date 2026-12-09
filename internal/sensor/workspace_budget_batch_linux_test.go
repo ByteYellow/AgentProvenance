@@ -158,6 +158,39 @@ func (p *budgetProbe) flush() {
 	}
 }
 
+func TestWorkspaceShortBatchEncoding(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		p := newBudgetProbe(t)
+		for i := range 2500 {
+			p.send(budgetEvent(i, missing))
+		}
+		p.flush()
+		next := 2500
+		for _, n := range []int{2, 3, 4, 5} {
+			for range n {
+				p.send(budgetEvent(next, missing))
+				next++
+			}
+			prefix := columnPrefix
+			if !missing && n <= 4 {
+				prefix = batchPrefix
+			}
+			frames := 0
+			p.s.flushScan(func(v any) {
+				frames++
+				if !bytes.HasPrefix(v.(json.RawMessage), []byte(prefix)) {
+					t.Errorf("missing=%t n=%d: expected %s", missing, n, prefix)
+				}
+				p.emit(v)
+			})
+			if frames != 1 || len(p.want) != 0 {
+				t.Fatalf("missing=%t n=%d: frames=%d pending=%d", missing, n, frames, len(p.want))
+			}
+		}
+		p.flush()
+	}
+}
+
 func TestWorkspaceBudgetBatchENOENTCapacity(t *testing.T) {
 	const limit, budget, hotLimit = 16384, 4 << 20, 16384 * 7 / 8
 	p := newBudgetProbe(t)

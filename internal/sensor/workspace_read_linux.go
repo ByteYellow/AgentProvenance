@@ -472,7 +472,13 @@ func (s *workspaceReadCapture) flushScan(emit func(any)) {
 	b.rows, b.fields, b.size = b.rows[:0], b.fields[:0], 0
 	defer clear(fields)
 	if len(rows) > 1 {
-		frame, err := packWorkspaceColumns(fields)
+		var frame []byte
+		var err error
+		if !b.missing && len(rows) <= 4 {
+			frame, err = PackWorkspaceBatch(rows)
+		} else {
+			frame, err = packWorkspaceColumns(fields)
+		}
 		if err != nil {
 			s.codecErrors++
 		} else if len(frame)+1 < original {
