@@ -30,14 +30,14 @@ English | [简体中文](README.zh-CN.md)
 
 ---
 
-> **What's new in v1.1 (draft):** End-to-end tool attribution across shell commands, concurrent worker threads (Node.js, Python, Go), resident runtimes (Jupyter, Chromium), and external MCP servers — plus higher read retention on large repositories and a built-in `get_attribution` query tool for AI/MCP clients.
+> **What's new in v1.1 (draft):** End-to-end tool attribution across shell commands, concurrent worker threads (Node.js, Python, Go), resident runtimes (Jupyter, Chromium), and external MCP servers — backed by measured Linux ARM64 benchmarks *(native `x86_64` retest pending)*.
 >
-> | Area | What you get in v1.1 |
+> | Benchmark / Capability | Measured result (Linux ARM64) |
 > | --- | --- |
-> | Multi-step attribution | Trace an OS file change, process launch, or network request back to the exact tool call across subprocesses, worker pools, resident tools, external MCP servers, and remote executors — with explicit evidence grades (`verified`, `bound`, `inferred`, `unknown`) instead of silent guessing |
-> | Zero-edit runtime helpers | Optional preload helpers for Node.js, Python, and Go so concurrent same-file tool calls stay distinguishable without rewriting handler code |
-> | Large-repository capture | Retains busy workspace file reads without dropping critical process, file-mutation, or network events under the same default capture budget |
-> | AI/MCP & API access | Query attribution chains and diagnostics from CLI (`agentprov doctor --attribution`), OpenAPI, or the built-in MCP server (`get_attribution`) |
+> | **Real coding-agent attribution** (30 graded runs) | **Claude Code:** `94.97%` Run / `92.26%` Call recall, **`0` wrong attributions** · **Codex:** `94.14%` Run / `73.36%` Call recall, **`0` wrong attributions** · **`0 / 10,024`** paired external false positives |
+> | **Large-repository scan retention** (512 packages, same 16 MiB + 4 MiB default budgets) | **`100%`** successful opens retained (`73,728 / 73,728`, up from `89.67%`) · **`100%`** `ENOENT` lookups retained (`24,576 / 24,576`) · **`600 / 600`** critical events preserved under 1 MiB flood (`0.97×` median CPU) |
+> | **Concurrent same-file worker attribution** (Node.js, Python, Go zero-edit helpers) | **`32 / 32`** concurrent same-file Node.js opens attributed with **`0` mismatches** (both read-only and write-intent opens verified on kernel 6.8); unmarked calls stay honestly `unknown` |
+> | **AI/MCP & OpenAPI query surface** | Built-in read-only `get_attribution` MCP tool (10th tool), CLI `agentprov doctor --attribution`, and OpenAPI 3.1 attribution schemas |
 >
 > **Try it in 30 seconds:** `agentprov demo` (browse signed offline replays locally) · [Execution attribution](docs/execution-attribution.md) · [Harness integration](docs/harness-attribution.md) · [Examples](examples/v1.1-attribution/README.md) · [v1.1 draft notes](docs/releases/v1.1.0.md)
 
