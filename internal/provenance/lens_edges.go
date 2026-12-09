@@ -159,6 +159,14 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		return nil, err
 	}
 	edges = slices.DeleteFunc(edges, func(e GraphLensEdge) bool {
+		if e.EdgeType == correlation.ResidentFileEdge {
+			id := strings.TrimPrefix(e.ToID, "runtime_event/")
+			a := correlation.VerifyResidentFile(db, runID, id)
+			return a.Grade != correlation.Bound || a.Hops[0].From != "tool/"+e.FromID || e.ID != "edge-"+id || e.ToID != "runtime_event/"+id
+		}
+		if e.EdgeType == "agent_syscall" && strings.HasPrefix(e.ToID, "runtime_event/"+correlation.ResidentFileWrite+"-") {
+			return true
+		}
 		if e.EdgeType == "agent_syscall" && strings.HasPrefix(e.ID, correlation.ResidentExecutorEdgePrefix) {
 			return strings.HasPrefix(e.ID, correlation.ResidentDispatchPrefix) || correlation.ResidentWindow(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID).Grade != correlation.Inferred
 		}
@@ -166,6 +174,11 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	})
 	for i := range edges {
 		e := &edges[i]
+		if e.EdgeType == correlation.ResidentFileEdge {
+			e.Derived, e.DerivationRule = true, correlation.ResidentFileRule
+			e.Data = map[string]any{"grade": correlation.Bound}
+			e.EvidenceRefs = []string{e.FromID, e.ToID, "runtime_event/" + e.SourceEventID}
+		}
 		if e.EdgeType == correlation.ResidentIPCEdge {
 			budget := int64(2 * 65536)
 			a := correlation.VerifyResidentIPC(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID, &budget)
@@ -367,7 +380,7 @@ func isStructuralEdge(edgeType string) bool {
 		// scoped command match; the old temporal edge supplies no causal anchor.
 		"llm_call", "llm_request", "llm_response", "llm_caused",
 		"attempt_snapshot", "snapshot_parent", "promotion_winner",
-		"agent_spawn", "agent_message", "agent_tool_call", "agent_syscall", correlation.ResidentIPCEdge,
+		"agent_spawn", "agent_message", "agent_tool_call", "agent_syscall", correlation.ResidentIPCEdge, correlation.ResidentFileEdge,
 		"intent_contract", "intent_diff_effect", "endpoint_egress_payload", "sensitive_source_payload", "payload_egress_attempt", "confirmed_sensitive_data_flow", "candidate_sensitive_data_flow", "endpoint_execution_reference":
 		return true
 	default:

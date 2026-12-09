@@ -190,6 +190,11 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 			}
 		}
 		for i, e := range page {
+			if c.IsResidentFile(e.ID, e.EventType) && edgeMechs[e.ID] != nil {
+				summary := edgeMechs[e.ID].AttributionSummary
+				page[i].Attribution = &summary
+				continue
+			}
 			if e.CorrelationMethod == "" && launches[e.ID] == nil && edgeMechs[e.ID] == nil && e.EventType != workspaceCoverageEvent && e.EventType != c.ResidentIPCReply {
 				continue
 			}
@@ -216,6 +221,11 @@ func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.A
 	byID := map[string]EventRecord{}
 	for _, e := range events {
 		if e.RunID == "" || e.ID == "" {
+			continue
+		}
+		if c.IsResidentFile(e.ID, e.EventType) {
+			a := c.VerifyResidentFile(db, e.RunID, e.ID)
+			out[e.ID] = &a
 			continue
 		}
 		byRun[e.RunID] = append(byRun[e.RunID], "runtime_event/"+e.ID)

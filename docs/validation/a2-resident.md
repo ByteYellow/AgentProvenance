@@ -53,20 +53,67 @@ the populated store and does the rest of the acceptance. The notebook runner
 needs `ipykernel==6.29.5` and `jupyter-client==8.6.3`; it uses a new private
 IPC directory and a keyless test kernel. Chrome uses a fresh profile.
 
-- [Upgrade and reversed concurrent IPC replies](../../output/a2-v30-ipc/result.json):
+- Upgrade and reversed concurrent IPC replies (`output/a2-v30-ipc/result.json`):
   two calls, four entries, six existing graph edges and 22 CAS objects unchanged
   across v29 to v30. Both replies bound. Excluding the first call's result
   downgraded only that reply. Wrong pin, swapped reply and background
   notification were rejected. Fresh unapproved import: late reply unknown,
   overlapping reply ambiguous.
-- [Chrome root CDP pipe](../../output/a2-v30-cdp/result.json):
+- Chrome root CDP pipe (`output/a2-v30-cdp/result.json`):
   a real `Browser.getVersion` reply from Chrome 155.0.8059.85. Full ZIP:
   bound, one edge. Omit the request: unknown, zero edges.
-- [Jupyter shell](../../output/a2-v30-jupyter/result.json):
+- Jupyter shell (`output/a2-v30-jupyter/result.json`):
   ipykernel 6.29.5 executed `6 * 7`; the shell reply returned `42`. Full ZIP:
   bound, one edge. Omit the request: unknown, zero edges.
 
-These output links refer to local, untracked evidence. Each directory retains
+Read the fresh run with `cat output/a2-repeat-{ipc,cdp,jupyter}/result.json`
+in a shell with brace expansion. Output is local and untracked. Each directory retains
 the receiver inputs, original frames, CLI output and both ZIPs. The scripts
 decode the actual zipped event pages and graph indexes for their assertions.
 No historical release archive, attestation, or signing key is needed.
+
+## Linux ARM64: IPC to a file write
+
+This fourth route is an OS effect. The receiver launches a controlled resident
+stdio executor under unprivileged `strace -ff -yy -s 4096`. The receiver reads
+the traced parent's boot ID, PID and process start ticks from procfs. The
+parent forks a child and writes the SHA-256 of each original request frame to
+a private packet pipe. The witness retains the kernel pipe creation, fork
+return, parent writes and complete child trace. The child reads from the
+same pipe inode, creates a new file, writes on the installed FD, closes it
+and exits. The receiver reads the file back and checks its contents.
+`observed_at` is the time of observation, not a dispatch join key.
+
+Use the existing receiver approval with `--linux-trace WITNESS`. Its separately
+pinned receipt commits to the exact witness bytes. The checked paths are the
+one- and two-packet forked workers in this capture profile; an unsupported
+syscall sequence or incomplete child lifetime is rejected. Query and replay
+check the current raw frames, pin, native handoff, FD, byte counts, file digest
+and portable effect fields. Three hops for the dedicated job are **bound,
+verified, verified**. For two pending requests consumed by one child before
+one write, the effect is observed but the call is **ambiguous**; there is no
+call-to-effect edge.
+
+From this checkout on Linux ARM64 with Go, Python 3, a C compiler, OpenSSL
+development headers and strace (or copy the cross-built CLI and the three
+Python scripts plus the C fixture into a private lab directory):
+
+```sh
+mkdir -p output
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o output/a2-os-linux-arm64 ./cmd/agentprov
+python3 scripts/capture_resident_file.py output/a2-linux-repeat-capture
+python3 scripts/accept_resident_file.py --binary output/a2-os-linux-arm64 \
+  --capture output/a2-linux-repeat-capture --out output/a2-linux-repeat
+cat output/a2-linux-repeat/result.json
+```
+
+The capture and verification directories must be fresh. Inspect the local
+accepted run with `cat output/a2-linux-os-accepted/result.json` and
+`cat output/a2-linux-os-capture/syscalls.*`. The manifest contains digests
+of the actual traces, marker files, receiver records, CLI and ZIPs. The six
+ZIPs cover full, missing witness, missing dispatch, missing competing result,
+unapproved signed import, and re-approved signed import. The recipient verifies
+the test bundle signature against the test public key, starts with no local
+approvals, and re-admits records read from the recipient database using the
+separate receiver pins. The test-only private key is temporary. All run JSON,
+original frames, signed artifact, traces and replay ZIPs stay in local output.

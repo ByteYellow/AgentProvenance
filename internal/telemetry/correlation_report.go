@@ -139,6 +139,11 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 			return CorrelationReport{}, err
 		}
 		item.NativeLaunch = launches[event.ID]
+		if correlation.IsResidentFile(event.ID, event.EventType) && mechanisms[event.ID] != nil {
+			item.Attribution = *mechanisms[event.ID]
+			items = append(items, item)
+			continue
+		}
 		if chain := mechanisms[event.ID]; chain != nil && item.NativeLaunch == nil {
 			item.Attribution = *chain
 		} else {

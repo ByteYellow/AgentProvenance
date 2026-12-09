@@ -22,23 +22,27 @@ const (
 // Written by the receiver of a private transport, not by the worker. Frame
 // hashes cover exact JSON bytes without the transport's newline delimiter.
 type ResidentExchange struct {
-	Schema     string `json:"schema"`
-	Protocol   string `json:"protocol"`
-	Run        string `json:"run"`
-	Session    string `json:"session"`
-	Call       string `json:"call"`
-	Executor   string `json:"executor"`
-	RequestID  string `json:"request_id"`
-	RequestSHA string `json:"request_sha256"`
-	ReplySHA   string `json:"reply_sha256"`
-	Sent       string `json:"sent_at"`
-	Received   string `json:"received_at"`
+	Schema        string `json:"schema"`
+	Protocol      string `json:"protocol"`
+	Run           string `json:"run"`
+	Session       string `json:"session"`
+	Call          string `json:"call"`
+	Executor      string `json:"executor"`
+	RequestID     string `json:"request_id"`
+	RequestSHA    string `json:"request_sha256"`
+	ReplySHA      string `json:"reply_sha256"`
+	LinuxTraceSHA string `json:"linux_trace_sha256,omitempty"`
+	Sent          string `json:"sent_at"`
+	Received      string `json:"received_at"`
 }
 
 var residentID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$`)
 var residentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (x ResidentExchange) Valid() bool {
+	if x.LinuxTraceSHA != "" && (x.Protocol != "jsonrpc-stdio" || !residentHash.MatchString(x.LinuxTraceSHA)) {
+		return false
+	}
 	switch x.Protocol {
 	case "jsonrpc-stdio", "cdp-pipe", "jupyter-shell":
 	default:

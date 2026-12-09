@@ -39,7 +39,7 @@ def worker():
         print(encode({"jsonrpc": "2.0", "id": req["id"], "result": result}).decode(), flush=True)
 
 
-def inspect_zip(path, ids):
+def inspect_zip(path, ids, edge_type="resident_operation"):
     grades, edges = {}, set()
 
     def visit(item):
@@ -51,7 +51,7 @@ def inspect_zip(path, ids):
             if isinstance(event, str) and event in ids and "attribution" in item:
                 grade = item["attribution"]["grade"]
                 assert grades.setdefault(event, grade) == grade
-            if item.get("edge_type") == "resident_operation":
+            if item.get("edge_type") == edge_type:
                 edges.add(item["to_id"].removeprefix("runtime_event/"))
             for child in item.values():
                 visit(child)
