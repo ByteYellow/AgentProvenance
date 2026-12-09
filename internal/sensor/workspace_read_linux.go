@@ -25,10 +25,13 @@ import (
 var workspaceReadObject []byte
 
 const eventWorkspaceOpen = 19
+const ordinaryScanSlots = 4
 
 type workspaceReadCapture struct {
 	batchReads                                                       bool
-	scan                                                             readScan
+	scans                                                            [ordinaryScanSlots + 1]readScan // last slot is reserved for failed lookups
+	pendingScans                                                     int
+	scanSequence                                                     uint64
 	wireRecords, batches                                             uint64
 	pathLookup                                                       ProbeCapability
 	openReserve, lookupReserve                                       readReserve
@@ -411,24 +414,28 @@ func (s *workspaceReadCapture) capture(e sensorbpfSensorEvent, r *cgroupResolver
 	// the ordinary single-row path. Only coalesce an already busy reader.
 	underPressure := s.batchReads && (used >= uint64(limit)/8 || count >= uint64(s.config.MaxEvents)/8)
 	if underPressure && reserve.kept[owner.process] == readReserveInitial {
-		b := &s.scan
-		// Interleaving siblings may share a frame only after the reserve
-		// already charges them to the same parent's directory allowance.
-		siblings := owner.directory && b.owner.directory && owner.parent == b.owner.parent &&
-			s.openReserve.families[owner.parent].shared && sensorBootID() != ""
-		if b.missing != missing || (b.owner != owner && !siblings) || b.size+len(encoded) > workspaceFrameLimit {
-			s.flushScan(emit)
+		b := s.scanSlot(owner, missing, true, emit)
+		if b.size+len(encoded) > workspaceFrameLimit {
+			s.flushOne(b, emit)
 		}
+		s.scanSequence++
+		if len(b.rows) == 0 {
+			b.first = s.scanSequence
+			s.pendingScans++
+		}
+		b.last = s.scanSequence
 		b.owner, b.missing = owner, missing
 		b.rows = append(b.rows, encoded)
 		b.fields = append(b.fields, m)
 		b.size += len(encoded) + 1
 		if len(b.rows) == WorkspaceBatchLimit {
-			s.flushScan(emit)
+			s.flushOne(b, emit)
 		}
 		return
 	}
-	s.flushScan(emit)
+	if s.pendingScans != 0 {
+		s.scanSlot(owner, missing, false, emit)
+	}
 	if underPressure {
 		encoded = s.packReadSingleton(encoded)
 	}
@@ -445,11 +452,42 @@ type scanOwner struct {
 }
 
 type readScan struct {
-	owner   scanOwner
-	missing bool
-	rows    [][]byte
-	fields  []map[string]any
-	size    int
+	owner       scanOwner
+	missing     bool
+	rows        [][]byte
+	fields      []map[string]any
+	size        int
+	first, last uint64
+}
+
+// Unrelated readers can accumulate independently. A change of pool, object kind
+// or PID generation drains the affected reader before its next operation.
+func (s *workspaceReadCapture) scanSlot(owner scanOwner, missing, batch bool, emit func(any)) *readScan {
+	var hit, victim *readScan
+	for i := range s.scans {
+		b := &s.scans[i]
+		samePool := missing == (i == ordinaryScanSlots)
+		if len(b.rows) != 0 {
+			family := (b.owner.directory || owner.directory) && b.owner.parent == owner.parent &&
+				s.openReserve.families[owner.parent].shared && sensorBootID() != ""
+			if batch && samePool && (b.owner == owner || (family && b.owner.directory && owner.directory)) {
+				hit = b
+				continue
+			}
+			if b.owner.process.pid == owner.process.pid || family {
+				s.flushOne(b, emit)
+			}
+		}
+		// An empty slot has last == 0 and wins over any LRU victim.
+		if samePool && (victim == nil || b.last < victim.last) {
+			victim = b
+		}
+	}
+	if hit != nil || !batch {
+		return hit
+	}
+	s.flushOne(victim, emit)
+	return victim
 }
 
 // Short-lived and interleaved readers often never form a batch. Reuse the
@@ -464,12 +502,28 @@ func (s *workspaceReadCapture) packReadSingleton(row []byte) []byte {
 }
 
 func (s *workspaceReadCapture) flushScan(emit func(any)) {
-	b := &s.scan
+	// Drain in first-arrival order at deadlines, checkpoints and shutdown.
+	for s.pendingScans != 0 {
+		var first *readScan
+		for i := range s.scans {
+			b := &s.scans[i]
+			if len(b.rows) != 0 && (first == nil || b.first < first.first) {
+				first = b
+			}
+		}
+		s.flushOne(first, emit)
+	}
+}
+
+func (s *workspaceReadCapture) flushOne(b *readScan, emit func(any)) {
 	if len(b.rows) == 0 {
 		return
 	}
 	rows, fields, original := b.rows, b.fields, b.size
 	b.rows, b.fields, b.size = b.rows[:0], b.fields[:0], 0
+	b.first, b.last = 0, 0
+	s.pendingScans--
+	defer clear(rows)
 	defer clear(fields)
 	if len(rows) > 1 {
 		var frame []byte

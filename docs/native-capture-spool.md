@@ -63,12 +63,21 @@ disables batching.
 In `balanced`, successful opens and verified `ENOENT` lookups have separate
 budgets (16 MiB and 4 MiB by default). Once a lane reaches one eighth of
 either its byte or count allowance, it compresses single records when smaller.
-After the first 32 admissions for a process lifetime in that lane, adjacent
-operations can share a frame. A lookup batch never spans process lifetimes;
+After the first 32 admissions for a process lifetime in that lane, operations
+can share a frame. Successful opens use four pending slots, so interleaved
+readers need not flush each other. A fifth reader flushes the least recently
+used slot. Missing lookups have a separate single slot. A lookup batch never
+spans process lifetimes;
 only directory scans already sharing a parent allowance can batch sibling
 processes. A missing lookup still costs one operation against its own count
 limit, even when 16 lookups travel together. Neither lane borrows from the
 other or from protected events.
+
+Successful batches of two to four records use the existing v1 newline format.
+Longer batches and batches of missing lookups use v2. Distinct readers may
+write their frames in a different order from their operations: use the original
+operation IDs and monotonic timestamps, not wire line numbers, for a timeline.
+Checkpoints drain all pending frames before the callback.
 
 A v2 frame (`agentprov.workspace_batch/v2`) stores common fields once. Paths
 can share a prefix and decimal nanosecond clocks can use signed deltas. Each
@@ -89,7 +98,7 @@ For a long job with a busy startup, add `--workspace-read-spread-over 2m` to lea
 capacity for later opens. A quarter of the record and byte allowances is available
 at the first eligible open. The rest becomes available evenly over the duration;
 unused capacity carries forward. The two hard limits stay the same. Use the
-default (zero) to keep early records in arrival order. Spreading trades some early
+default (zero) to make the full allowance available from the start. Spreading trades some early
 records for later coverage; it does not buffer skipped records. Its final v2
 coverage receipt adds `spread_budget_excluded` and `budget_spread_ms`. Kernel
 buffer loss and hard-limit exclusions still have their own counters. Readers that

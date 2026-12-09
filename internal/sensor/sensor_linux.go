@@ -489,7 +489,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 				ws.capture(e, resolver, task, emit)
 				// Arm once from the first pending read, never delay a
 				// checkpoint or reset the deadline on every arrival.
-				if len(ws.scan.rows) > 0 && input.batchDeadline == nil {
+				if input.batchDeadline == nil && ws.pendingScans != 0 {
 					const wait = 5 * time.Millisecond
 					if scanTimer == nil {
 						scanTimer = time.NewTimer(wait)
@@ -534,6 +534,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			reportTLSLoss(false)
 		}
 		if e.Kind == eventExit {
+			if ws != nil && ws.pendingScans != 0 && strconv.FormatUint(e.CgroupId, 10) == ws.capability.CgroupID {
+				ws.flushScan(emit)
+			}
 			for _, msg := range reasm.EndProcess(e.Pid, e.ProcessStartNs, false) {
 				emit(tlsMessageMap(msg, e, resolver, task))
 			}
