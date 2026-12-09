@@ -23,7 +23,7 @@
 
 ## 基础查询契约
 
-以下能力已有后台服务接口及 CLI 命令，使用带版本的 JSON 结果。表格是底层查询范围；当前 MCP 和模型工具目录只暴露其中一部分，见后文的九个工具。
+以下能力已有后台服务接口及 CLI 命令，使用带版本的 JSON 结果。表格是底层查询范围；当前 MCP 和模型工具目录只暴露其中一部分，见后文的十个工具。
 
 | 操作 | 后台服务接口 | CLI | 格式版本 |
 |---|---|---|---|
@@ -77,9 +77,9 @@ JSON 沿用历史字段名 `resolved_context.attempt_id`。当事件与同一 Ru
 
 ### MCP 服务
 
-`agentprov ai mcp` 通过标准输入、标准输出传输 JSON-RPC 2.0，默认 MCP 协议版本为 `2025-06-18`。它与模型工具描述和 `ai call` 复用 `internal/aitools.Catalog()`、`Dispatch`，当前提供九个工具：
+`agentprov ai mcp` 通过标准输入、标准输出传输 JSON-RPC 2.0，默认 MCP 协议版本为 `2025-06-18`。它与模型工具描述和 `ai call` 复用 `internal/aitools.Catalog()`、`Dispatch`，当前提供十个工具：
 
-- 六个查询工具：`verify_run`、`get_signals`、`list_risks`、`list_events`、`get_timeline`、`get_audit_associations`。
+- 七个查询工具：`verify_run`、`get_signals`、`list_risks`、`list_events`、`get_audit_associations`、`get_attribution`、`get_timeline`。
 - 策略预检：`evaluate_action`。
 - 应用上下文写入：`bind_scope`、`record_tool_call`。
 

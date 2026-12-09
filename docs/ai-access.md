@@ -107,8 +107,8 @@ executes; the AI tool deliberately does not). Gate (phase 3, shipped):
 
 A stdio MCP server (spec revision `2025-06-18`, JSON-RPC 2.0 over stdin/stdout)
 generated from the same `internal/aitools.Catalog()` / `Dispatch` as the provider
-tool-schemas and `ai call` — so MCP clients see exactly the nine tools (six read,
-the `evaluate_action` gate, and the `bind_scope` / `record_tool_call` context-write
+tool-schemas and `ai call` — so MCP clients see exactly the ten tools (seven read,
+including `get_attribution`, the `evaluate_action` gate, and the `bind_scope` / `record_tool_call` context-write
 tools) with no separate contract to drift. The two write tools carry
 `annotations.readOnlyHint=false`; everything else is hinted read-only. Only
 JSON-RPC is written to stdout; diagnostics stay on stderr. Tool results carry the
