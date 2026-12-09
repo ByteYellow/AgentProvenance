@@ -11,8 +11,8 @@ struct stats {
     __u64 birth, mm, phase, bad, submits, queued, takes, returns, count, reused;
 };
 struct owner { __u64 gen, address; __u32 token, claimed; };
-struct call { __u64 start; __s64 installed; };
-struct row { __u64 start, gen, thread_birth; __u32 tid, token; __s32 fd; __u32 in_worker; };
+struct call { __u64 start; __s64 installed; __u32 flags; __u32 pad; };
+struct row { __u64 start, gen, thread_birth; __u32 tid, token; __s32 fd; __u32 in_worker; __u32 flags; __u32 pad; };
 #define MAP(n,t,k,v,limit) struct { __uint(type,t); __uint(max_entries,limit); \
     __type(key,k); __type(value,v); } n SEC(".maps")
 MAP(state,BPF_MAP_TYPE_ARRAY,__u32,struct stats,1);
@@ -117,9 +117,9 @@ SEC("uprobe.multi") int done(struct pt_regs *r) {
 
 SEC("tp/syscalls/sys_enter_openat") int opening(struct trace_event_raw_sys_enter *x) {
     struct stats *s=member();
-    if (!s || (x->args[2] & (3|0100|01000|010000000))) return 0;
+    if (!s || (x->args[2] & 010000000)) return 0;
     __u32 tid=bpf_get_current_pid_tgid();
-    struct call call={.start=bpf_ktime_get_ns(),.installed=-1};
+    struct call call={.start=bpf_ktime_get_ns(),.installed=-1,.flags=(__u32)x->args[2]};
     if (bpf_map_update_elem(&opens,&tid,&call,BPF_NOEXIST)) s->bad=1;
     return 0;
 }
@@ -148,7 +148,7 @@ SEC("tp/syscalls/sys_exit_openat") int result(struct trace_event_raw_sys_exit *x
     if (!call) return 0;
     if (x->ret>=0 && call->installed==x->ret) {
         struct task_struct *task=(void *)bpf_get_current_task();
-        struct row row={.start=call->start,.tid=tid,.fd=x->ret,.thread_birth=BPF_CORE_READ(task,start_boottime)};
+        struct row row={.start=call->start,.tid=tid,.fd=x->ret,.thread_birth=BPF_CORE_READ(task,start_boottime),.flags=call->flags};
         struct owner *o=bpf_map_lookup_elem(&workers,&tid);
         if (o) { row.in_worker=1; row.token=o->token; row.gen=o->gen; }
         __u32 i=__sync_fetch_and_add(&s->count,1);

@@ -15,6 +15,8 @@ type WorkerObservation struct {
 	Generation  uint64 `json:"request_generation"`
 	FD          int32  `json:"installed_fd"`
 	InWorker    bool   `json:"inside_libuv_worker"`
+	OpenFlags   uint32 `json:"open_flags,omitempty"`
+	WriteIntent bool   `json:"write_intent,omitempty"`
 }
 
 func applyUVReadback(item *CorrelationEvidence, e EventRecord) {
@@ -29,7 +31,12 @@ func applyUVReadback(item *CorrelationEvidence, e EventRecord) {
 	if json.Unmarshal([]byte(e.Payload), &op) != nil || c.UVEventID(c.UVOpen, []byte(e.Payload)) != e.ID {
 		return
 	}
-	item.WorkerObservation = &WorkerObservation{"openat", op.Thread, op.ThreadBirth, op.At, op.Generation, op.FD, op.InWorker}
+	writeIntent := op.Flags&(1|2|0100|01000|02000) != 0
+	opName := "openat"
+	if writeIntent {
+		opName = "openat_write"
+	}
+	item.WorkerObservation = &WorkerObservation{opName, op.Thread, op.ThreadBirth, op.At, op.Generation, op.FD, op.InWorker, op.Flags, writeIntent}
 	switch item.Attribution.Grade {
 	case c.Bound:
 		item.ResolvedContext.ToolCallID = strings.TrimPrefix(h[0].From, "tool/")

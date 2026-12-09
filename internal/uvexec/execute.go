@@ -20,8 +20,16 @@ import (
 //go:embed worker.cjs
 var bootstrap string
 
+//go:embed preload.cjs
+var preloadSource string
+
+// PreloadScript returns the zero-source-edit Node.js preload module usable via
+// NODE_OPTIONS="--require <path>" to bracket libuv fs submissions automatically.
+func PreloadScript() string { return preloadSource }
+
 type Options struct {
 	Run, Session, Node, Marker, Workspace, File, Module string
+	Preload                                             bool
 	Requests                                            []string
 }
 type dispatch struct {
@@ -131,7 +139,7 @@ func persist(ctx context.Context, db *sql.DB, e epoch) (Result, error) {
 		if row.OpenStartNS < e.begin || row.OpenStartNS > e.end || row.ThreadBirthNS == 0 || row.FD < 0 || (row.Generation == 0) != (row.Token == 0) {
 			return Result{}, errors.New("sealed row outside dispatch epoch")
 		}
-		op := c.UVEffect{UVScope: e.scope, Thread: row.ThreadID, ThreadBirth: row.ThreadBirthNS, InWorker: row.InWorker, Generation: row.Generation, At: row.OpenStartNS, Token: row.Token, FD: row.FD}
+		op := c.UVEffect{UVScope: e.scope, Thread: row.ThreadID, ThreadBirth: row.ThreadBirthNS, InWorker: row.InWorker, Generation: row.Generation, At: row.OpenStartNS, Token: row.Token, FD: row.FD, Flags: row.Flags}
 		if row.InWorker {
 			op.Registrations = res.Registrations
 		}

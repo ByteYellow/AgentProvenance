@@ -53,10 +53,17 @@ type Row struct {
 	ThreadID                uint32
 	OpenStartNS, Generation uint64
 	FD                      int32
+	Flags                   uint32 `json:",omitempty"`
 	// Zero means no observed handoff. Nonzero is the cooperative dispatch
 	// token, not an independently verified tool-call ID.
 	Token      uint32
 	ToolCallID string `json:",omitempty"`
+}
+
+// WriteIntent reports whether the observed openat flags request write access,
+// creation, truncation, or append (POSIX O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND).
+func (r Row) WriteIntent() bool {
+	return r.Flags&(1|2|0100|01000|02000) != 0
 }
 
 type Batch struct {

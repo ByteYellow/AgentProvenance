@@ -9,6 +9,11 @@ async function main() {
   console.log('ready');
   const p = JSON.parse((await input.next()).value);
   const mark = require(p.Marker);
+  if (p.Preload && p.PreloadCode) {
+    const m = { exports: {} };
+    new Function('exports', 'require', 'module', p.PreloadCode)(m.exports, require, m);
+    m.exports.install(mark, ctx);
+  }
   const handler = p.Module ? require(p.Module) : async ({file,submit}) => {
     const fd = await submit(() => new Promise((ok,no) => fs.open(file,'r',(e,v)=>e?no(e):ok(v))));
     fs.closeSync(fd);

@@ -111,8 +111,10 @@ func captureOwned(ctx context.Context, o Options, e *epoch) error {
 	}
 	err = json.NewEncoder(in).Encode(struct {
 		Module, Marker, File string
+		Preload              bool
+		PreloadCode          string
 		Calls                []dispatch
-	}{o.Module, o.Marker, filepath.Join(o.Workspace, o.File), e.calls})
+	}{o.Module, o.Marker, filepath.Join(o.Workspace, o.File), o.Preload, preloadSource, e.calls})
 	if err != nil {
 		return err
 	}

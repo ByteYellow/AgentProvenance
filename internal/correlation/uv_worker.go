@@ -57,6 +57,7 @@ type UVEffect struct {
 	At            uint64   `json:"openat_start_monotonic_ns"`
 	Token         uint32   `json:"dispatch_token"`
 	FD            int32    `json:"installed_fd"`
+	Flags         uint32   `json:"open_flags,omitempty"`
 	Registrations []string `json:"registration_refs,omitempty"`
 	Gap           string   `json:"coverage_reason,omitempty"`
 }
@@ -100,7 +101,7 @@ func UVAttribution(db *sql.DB, run, event, kind string) Attribution {
 	if db.QueryRow(`SELECT body FROM local_uv_rows WHERE run_id=? AND event_id=? AND length(body)<=1024`, run, event).Scan(&raw) != nil ||
 		UVDigest([]byte(raw)) != op.RowSHA || json.Unmarshal([]byte(raw), &row) != nil || row.ToolCallID != "" ||
 		row.ThreadID != op.Thread || row.ThreadBirthNS != op.ThreadBirth || row.OpenStartNS != op.At || row.Token != op.Token ||
-		row.InWorker != op.InWorker || row.Generation != op.Generation || row.FD != op.FD {
+		row.InWorker != op.InWorker || row.Generation != op.Generation || row.FD != op.FD || row.Flags != op.Flags {
 		return Compose(h)
 	}
 	node := "thread"

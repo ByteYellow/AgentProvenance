@@ -278,11 +278,12 @@ func (c *capture) Finish() (Batch, error) {
 			TID, Token              uint32
 			FD                      int32
 			InWorker                uint32
+			Flags, Pad              uint32
 		}
 		if err := c.coll.Maps["rows"].Lookup(i, &r); err != nil {
 			return Batch{}, err
 		}
-		b.Rows = append(b.Rows, Row{ThreadID: r.TID, ThreadBirthNS: r.ThreadBirth, InWorker: r.InWorker == 1, OpenStartNS: r.Start, Generation: r.Gen, FD: r.FD, Token: r.Token, ToolCallID: c.dispatch[r.Token]})
+		b.Rows = append(b.Rows, Row{ThreadID: r.TID, ThreadBirthNS: r.ThreadBirth, InWorker: r.InWorker == 1, OpenStartNS: r.Start, Generation: r.Gen, FD: r.FD, Flags: r.Flags, Token: r.Token, ToolCallID: c.dispatch[r.Token]})
 	}
 	return b, nil
 }
