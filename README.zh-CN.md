@@ -29,17 +29,6 @@
 
 ---
 
-> **v1.1 新能力与实测成绩（开发中）：** 面向真实多工具并发场景，把文件改动、进程启动与网络请求准确追回对应工具调用（覆盖命令行子进程、Node.js / Python / Go 工作线程、Jupyter / Chromium 常驻工具与外部 MCP 服务）。以下为 Linux ARM64 实测结果*（原生 `x86_64` 复测待补）*：
->
-> | 维度 / 实测场景 | 实测成绩（Linux ARM64） |
-> | --- | --- |
-> | **真实编程 Agent 归因**（30 场已评分任务） | **Claude Code：** Run `94.97%` / Call `92.26%`，**错绑 `0`** · **Codex：** Run `94.14%` / Call `73.36%`，**错绑 `0`** · 已配对外部误入 **`0 / 10,024`** |
-> | **大仓库密集扫描留存**（512 个包，沿用原 16 MiB + 4 MiB 默认预算） | 成功文件打开留存 **`100%`**（`73,728 / 73,728`，较单槽 `89.67%` 提升）· `ENOENT` 查找留存 **`100%`**（`24,576 / 24,576`）· 1 MiB 洪泛下关键事件 **`600 / 600`** 不丢（中位 CPU `0.97×`） |
-> | **并发同文件工作线程区分**（Node.js / Python / Go 零改码辅助） | Node.js 并发同文件打开 **`32 / 32`** 归因准确、**`0` 错配**（Linux 6.8 实机已验只读与写入意向打开）；未标注操作诚实保持 `unknown` 不猜测 |
-> | **AI / MCP 与 OpenAPI 查询** | 新增只读 MCP 工具 `get_attribution`（第 10 个内置工具）、CLI `agentprov doctor --attribution` 与 OpenAPI 3.1 归因 Schema |
->
-> **30 秒本地体验：** `agentprov demo`（浏览器打开内置签名回放） · [执行归因说明](docs/zh-CN/execution-attribution.md) · [框架接入指南](docs/zh-CN/harness-attribution.md) · [使用示例](examples/v1.1-attribution/README.zh-CN.md) · [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md)
-
 **用类似 Git 的方式追溯 Agent 执行：记录 → 查看行为 → 追溯产物 → 比较执行 → 导出验证。**
 
 AgentProvenance 把任务要求、工具返回结果和操作系统中的实际行为放到一起。
@@ -69,10 +58,23 @@ AgentProvenance 把任务要求、工具返回结果和操作系统中的实际�
 
 可以用它调试 Coding Agent、审查生成的产物、调查异常行为，也可以为评测和审计提供执行依据。
 
-**本页内容：**[快速开始](#快速开始) · [证据模型](#核心模型) ·
+**本页内容：**[实测归因表现](#实测归因与采集表现v11) · [快速开始](#快速开始) · [证据模型](#核心模型) ·
 [Agent 会话](#agent-会话) · [可视化界面](#可视化界面) · [演示](#演示) ·
 [运行时采集](#运行时采集) · [安全分析与外部评估](#安全分析与外部评估) ·
 [架构](#架构) · [文档导航](#功能与文档)
+
+## 实测归因与采集表现（v1.1）
+
+v1.1 将执行归因扩展到命令行子进程、Node.js / Python / Go 进程内工作线程、Jupyter / Chromium 等常驻工具与外部 MCP 服务，按证据等级（`verified` / `bound` / `inferred` / `unknown`）诚实呈现依据、不强行猜测。以下为 Linux ARM64 实测结果*（原生 `x86_64` 复测待补）*：
+
+| 实测场景 | Linux ARM64 实测结果 |
+| --- | --- |
+| 真实编程 Agent 任务（30 场已评分） | **Claude Code：** Run `94.97%` / Call `92.26%`，错绑 `0` · **Codex：** Run `94.14%` / Call `73.36%`，错绑 `0` · 已配对外部误入 `0 / 10,024` |
+| 大仓库文件读取留存（512 个包，沿用 16 MiB + 4 MiB 默认预算） | 成功打开留存 **`100%`**（`73,728 / 73,728`，原单槽 `89.67%`）· `ENOENT` 查找留存 **`100%`**（`24,576 / 24,576`）· 1 MiB 洪泛下关键事件 `600 / 600` 不丢（中位 CPU `0.97×`） |
+| 并发同文件工作线程区分 | Node.js 并发同文件打开 **`32 / 32`** 归因准确、`0` 错配（Linux 6.8 实机已验只读与写入意向打开）；未标注调用保持 `unknown` |
+| 查询与接入能力 | 新增只读 MCP 工具 `get_attribution`（第 10 个内置工具）、`agentprov doctor --attribution`、OpenAPI 3.1 归因 Schema 与零改码 Node.js / Python / Go 辅助工具 |
+
+详见 [执行归因说明](docs/zh-CN/execution-attribution.md)、[框架接入指南](docs/zh-CN/harness-attribution.md)、[v1.1 示例](examples/v1.1-attribution/README.zh-CN.md) 与 [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md)。
 
 ## 快速开始
 

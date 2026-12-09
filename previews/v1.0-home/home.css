@@ -465,7 +465,7 @@ main { max-width: 1236px; margin: 0 auto; padding: 52px 28px 72px; }
 
 /* Lower Bands */
 .band { margin-top: 64px; }
-.topic-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.topic-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .topic-card {
   background: var(--surface); border: 0; border-radius: var(--radius-lg);
   padding: 26px 26px 24px; display: flex; flex-direction: column; gap: 10px;

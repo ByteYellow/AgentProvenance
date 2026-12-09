@@ -30,17 +30,6 @@ English | [简体中文](README.zh-CN.md)
 
 ---
 
-> **What's new in v1.1 (draft):** End-to-end tool attribution across shell commands, concurrent worker threads (Node.js, Python, Go), resident runtimes (Jupyter, Chromium), and external MCP servers — backed by measured Linux ARM64 benchmarks *(native `x86_64` retest pending)*.
->
-> | Benchmark / Capability | Measured result (Linux ARM64) |
-> | --- | --- |
-> | **Real coding-agent attribution** (30 graded runs) | **Claude Code:** `94.97%` Run / `92.26%` Call recall, **`0` wrong attributions** · **Codex:** `94.14%` Run / `73.36%` Call recall, **`0` wrong attributions** · **`0 / 10,024`** paired external false positives |
-> | **Large-repository scan retention** (512 packages, same 16 MiB + 4 MiB default budgets) | **`100%`** successful opens retained (`73,728 / 73,728`, up from `89.67%`) · **`100%`** `ENOENT` lookups retained (`24,576 / 24,576`) · **`600 / 600`** critical events preserved under 1 MiB flood (`0.97×` median CPU) |
-> | **Concurrent same-file worker attribution** (Node.js, Python, Go zero-edit helpers) | **`32 / 32`** concurrent same-file Node.js opens attributed with **`0` mismatches** (both read-only and write-intent opens verified on kernel 6.8); unmarked calls stay honestly `unknown` |
-> | **AI/MCP & OpenAPI query surface** | Built-in read-only `get_attribution` MCP tool (10th tool), CLI `agentprov doctor --attribution`, and OpenAPI 3.1 attribution schemas |
->
-> **Try it in 30 seconds:** `agentprov demo` (browse signed offline replays locally) · [Execution attribution](docs/execution-attribution.md) · [Harness integration](docs/harness-attribution.md) · [Examples](examples/v1.1-attribution/README.md) · [v1.1 draft notes](docs/releases/v1.1.0.md)
-
 **Git-like provenance for agent execution:** record → inspect → trace → compare → verify.
 
 AgentProvenance connects three parts of an execution: what the agent was asked
@@ -72,10 +61,23 @@ investigate a network connection, or feed an external evaluator.
 Use it for debugging coding agents, reviewing generated artifacts, investigating
 unexpected behavior, and building evaluation or audit workflows.
 
-**On this page:** [Quickstart](#quickstart) · [Evidence model](#core-model) ·
+**On this page:** [Measured attribution (v1.1)](#measured-attribution-v11) · [Quickstart](#quickstart) · [Evidence model](#core-model) ·
 [Agent session](#agent-session) · [Dashboard](#web-dashboard) · [Demos](#demos) ·
 [Runtime capture](#runtime-capture) · [Security and evaluation](#security-and-evaluation) ·
 [Architecture](#architecture) · [Documentation](#features-and-docs)
+
+## Measured attribution (v1.1)
+
+v1.1 extends execution attribution across shell commands, concurrent worker threads (Node.js, Python, Go), resident runtimes (Jupyter, Chromium), and external MCP servers, with explicit evidence grades (`verified`, `bound`, `inferred`, `unknown`) instead of silent guessing. Measured on Linux ARM64 *(native `x86_64` retest pending)*:
+
+| Benchmark | Measured result (Linux ARM64) |
+| --- | --- |
+| Real coding-agent runs (30 graded runs) | **Claude Code:** `94.97%` Run / `92.26%` Call recall, `0` wrong · **Codex:** `94.14%` Run / `73.36%` Call recall, `0` wrong · `0 / 10,024` paired external false positives |
+| Large-repository file-read retention (512 packages, 16 MiB + 4 MiB default budgets) | **`100%`** successful opens (`73,728 / 73,728`, up from `89.67%`) · **`100%`** `ENOENT` lookups (`24,576 / 24,576`) · `600 / 600` critical events kept under 1 MiB flood (`0.97×` median CPU) |
+| Concurrent same-file worker attribution | **`32 / 32`** concurrent Node.js opens attributed with `0` mismatches (read-only and write-intent verified on Linux 6.8); unmarked calls stay `unknown` |
+| Query & integration surface | Built-in read-only `get_attribution` MCP tool (10th tool), `agentprov doctor --attribution`, OpenAPI 3.1 schemas, and zero-edit Node.js / Python / Go helpers |
+
+See [Execution attribution](docs/execution-attribution.md), [Harness integration](docs/harness-attribution.md), [v1.1 examples](examples/v1.1-attribution/README.md), and [v1.1 draft notes](docs/releases/v1.1.0.md).
 
 ## Quickstart
 

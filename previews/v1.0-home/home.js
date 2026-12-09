@@ -253,12 +253,12 @@
   function render() {
     try { localStorage.setItem('agentprov_language', lang); } catch {}
     document.documentElement.lang = lang;
-    document.title = `${t('交互示例库', 'Interactive Demos')} · AgentProvenance v1.0`;
-    const copyCmd = './agentprov doctor -- claude\n./agentprov launch --file-diff -- claude\n./agentprov dashboard serve';
+    document.title = `${t('交互示例库', 'Interactive Demos')} · AgentProvenance v1.1`;
+    const copyCmd = './agentprov doctor -- claude\n./agentprov launch --file-diff -- claude\n./agentprov doctor --attribution --run <run> --json';
 
     root.innerHTML = `
       <header class="topbar">
-        <a class="brand" href="?lang=${lang}"><span><b>Agent</b>Provenance</span><span class="version-pill">v1.0</span></a>
+        <a class="brand" href="?lang=${lang}"><span><b>Agent</b>Provenance</span><span class="version-pill">v1.1</span></a>
         <nav class="top-nav" aria-label="${esc(t('主导航', 'Main navigation'))}">
           <a href="#featured" aria-current="page">${t('精选实录', 'Featured')}</a>
           <a href="#archive">${t('案例档案', 'Archive')}</a>
@@ -329,6 +329,16 @@
           </div>
           <div class="topic-grid">
             <article class="topic-card">
+              <span class="topic-kicker"><span class="topic-ic blue">${icon('cpu')}</span>${t('v1.1 执行归因与实测', 'v1.1 Attribution & benchmarks')}</span>
+              <h3>${t('跨子进程、工作线程与 MCP 的工具归因', 'Attribute actions across shells, workers & MCP')}</h3>
+              <p>${t('Linux ARM64 30 场实测：Claude Code Run 94.97% / Call 92.26%、Codex 94.14% / 73.36%，错绑 0；大仓读取留存 100%，并发同文件 32/32 准确。', 'Measured on Linux ARM64 (30 runs): Claude Code 94.97% / 92.26%, Codex 94.14% / 73.36% with 0 wrong attributions; 100% large-repo read retention & 32/32 concurrent same-file accuracy.')}</p>
+              <div class="topic-links">
+                <a href="${esc(guide('execution-attribution'))}">${t('执行归因 →', 'Attribution guide →')}</a>
+                <a href="${esc(guide('harness-attribution'))}">${t('框架接入', 'Harnesses')}</a>
+                <a href="${esc(guide('release-notes'))}">${t('v1.1 发行说明', 'v1.1 notes')}</a>
+              </div>
+            </article>
+            <article class="topic-card">
               <span class="topic-kicker"><span class="topic-ic teal">${icon('shield')}</span>${t('供应链安全', 'Supply chain')}</span>
               <h3>${t('依赖安装中的异常凭据读取', 'Suspicious install-hook exfiltration')}</h3>
               <p>${t('追踪被投毒的依赖包如何在安装阶段读取测试密钥、尝试外联并污染产物。', 'Follow a poisoned package reading planted test credentials and attempting egress.')}</p>
@@ -373,14 +383,16 @@
             <div class="harness-pills">
               <span>Claude Code</span>
               <span>Codex</span>
-              <span>DeepSeek Harness</span>
+              <span>Node / Python / Go</span>
               <span>Browser / Jupyter</span>
+              <span>External MCP</span>
             </div>
             <div class="rec-links" style="margin-top:0">
               <a href="${esc(guide('quickstart'))}">${t('快速开始文档 →', 'Quickstart docs →')}</a>
+              <a href="${esc(guide('execution-attribution'))}">${t('执行归因', 'Attribution')}</a>
+              <a href="${esc(guide('harness-attribution'))}">${t('框架接入', 'Harnesses')}</a>
+              <a href="${esc(guide('ai-tools'))}">${t('AI / MCP 工具', 'AI / MCP tools')}</a>
               <a href="${esc(guide('execution-handoff'))}">${t('远端执行', 'Handoff')}</a>
-              <a href="${esc(guide('browser-context'))}">Browser</a>
-              <a href="${esc(guide('notebook-context'))}">Notebook</a>
             </div>
           </div>
           <div class="terminal">
@@ -388,7 +400,7 @@
             <button type="button" class="copy-btn" id="copy-cmd">${t('复制命令', 'Copy')}</button>
             <div><span class="dim">$ </span><span class="cmd-bin">./agentprov</span> doctor <span class="cmd-flag">--</span> claude</div>
             <div><span class="dim">$ </span><span class="cmd-bin">./agentprov</span> launch <span class="cmd-flag">--file-diff --</span> claude</div>
-            <div><span class="dim">$ </span><span class="cmd-bin">./agentprov</span> dashboard serve</div>
+            <div><span class="dim">$ </span><span class="cmd-bin">./agentprov</span> doctor <span class="cmd-flag">--attribution --run</span> &lt;run&gt; <span class="cmd-flag">--json</span></div>
           </div>
         </section>
 
