@@ -1,10 +1,12 @@
 # A2: local resident request attribution
 
-A checked edge binds one tool invocation to **one observed transport reply**.
+A checked transport edge binds one tool invocation to **one observed transport reply**.
 It does not bind other operations performed by the resident process. The
 independent observer is the controlled caller that owns the pipe or private
 kernel connection. Its generation identifies that transport lifetime, not a PID
 recovered from an imported transcript.
+The Linux file-write route below adds a separate edge for an independently
+observed OS effect.
 
 1. Retain the caller's request and result in context and run `context project`.
 2. At the transport boundary record the run, native session and call, generation,
@@ -107,9 +109,14 @@ python3 scripts/accept_resident_file.py --binary output/a2-os-linux-arm64 \
 cat output/a2-linux-repeat/result.json
 ```
 
-The capture and verification directories must be fresh. Inspect the local
-accepted run with `cat output/a2-linux-os-accepted/result.json` and
-`cat output/a2-linux-os-capture/syscalls.*`. The manifest contains digests
+The capture and verification directories must be fresh. In the Linux ARM64
+acceptance of the CLI built from commit `39f4521`, child PID 4176497 consumed
+one packet from pipe inode 22835354 and wrote 64 bytes to the new file. PID
+4176498 consumed two packets on inode 22833013 and wrote one shared marker.
+The full ZIP had one OS-effect edge; its SHA-256 was
+`25f14fff0f03c72a05d1c6ae0089f68688deee91480e9aaf70357ae15486de11`.
+Inspect the local result with `cat output/a2-39f4521-verified/result.json`
+and `cat output/a2-39f4521-capture/syscalls.*`. The manifest contains digests
 of the actual traces, marker files, receiver records, CLI and ZIPs. The six
 ZIPs cover full, missing witness, missing dispatch, missing competing result,
 unapproved signed import, and re-approved signed import. The recipient verifies
