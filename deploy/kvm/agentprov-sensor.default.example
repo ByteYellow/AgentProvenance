@@ -1,0 +1,11 @@
+# Reference /etc/default/agentprov-sensor for v1.1 Linux hosts/KVM guests.
+#
+# v1.1 uses the balanced workspace-read profile by default (four-slot LRU
+# v2/v1 hybrid batching, 16 MiB ordinary pool + 4 MiB ENOENT missing-lookup
+# pool, 16,384 wire records per capture).
+#
+# Pass --workspace-read-max-events=32768 ONLY for mega-repository scans where
+# workspace_read_coverage reports event_budget_excluded > 0 while byte budgets
+# still have headroom.
+#
+# AGENTPROV_SENSOR_ARGS="--workspace-read-profile=balanced --workspace-read-max-events=32768"
