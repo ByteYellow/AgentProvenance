@@ -260,6 +260,7 @@
       <header class="topbar">
         <a class="brand" href="?lang=${lang}"><span><b>Agent</b>Provenance</span><span class="version-pill">v1.1</span></a>
         <nav class="top-nav" aria-label="${esc(t('主导航', 'Main navigation'))}">
+          <a href="#v11-highlights">${t('v1.1 实测与原理', 'v1.1 Accuracy')}</a>
           <a href="#featured" aria-current="page">${t('精选实录', 'Featured')}</a>
           <a href="#archive">${t('案例档案', 'Archive')}</a>
           <a href="#capture">${t('本地录制', 'Quickstart')}</a>
@@ -314,7 +315,75 @@
       </section>
 
       <main>
-        <section id="featured">
+        <section id="v11-highlights" class="v11-band">
+          <div class="section-head">
+            <span class="v11-eyebrow">${t('v1.1 核心升级 · 执行归因与高准确度机制', 'v1.1 Highlights · Execution attribution & how it stays accurate')}</span>
+            <h2>${t('98.47% 工具调用准确归因、0 错绑，是如何做到的？', 'How v1.1 reaches 98.47% tool-call attribution with 0 wrong bindings')}</h2>
+            <p>${t('不靠“时间邻近”模糊猜测：通过执行器派发身份与 Linux eBPF 内核独立观测双端对账，把并发调用、常驻执行器与大仓扫盘逐条连清。', 'No heuristic timestamp guessing: executor dispatch identities are reconciled hop-by-hop against independent Linux eBPF kernel observations across concurrent calls, resident executors and large-repo scans.')}</p>
+          </div>
+          <div class="v11-kpi-grid">
+            <article class="v11-kpi">
+              <div class="v11-kpi-num">98.47%</div>
+              <div class="v11-kpi-label">${t('端到端工具调用归因', 'End-to-end tool-call attribution')}</div>
+              <p>${t('Linux ARM64 全量 40 场真实任务（38,782 / 39,385）：Codex 98.97% · Claude Code 95.61%。', 'Linux ARM64 across 40 real tasks (38,782 / 39,385): Codex 98.97% · Claude Code 95.61%.')}</p>
+            </article>
+            <article class="v11-kpi">
+              <div class="v11-kpi-num ok">0</div>
+              <div class="v11-kpi-label">${t('已核验错绑与外部误入', 'Wrong attributions & external leaks')}</div>
+              <p>${t('30 席复测外部进程误入 0 / 10,024；缺少凭据时诚实保留 ambiguous / unknown，绝不强行归属。', '0 / 10,024 paired external false positives in 30-seat regression; missing evidence stays ambiguous/unknown.')}</p>
+            </article>
+            <article class="v11-kpi">
+              <div class="v11-kpi-num">100%</div>
+              <div class="v11-kpi-label">${t('大仓并发扫盘留存', 'Large-repo scan retention')}</div>
+              <p>${t('4 进程交错读取 73,728 / 73,728 零裁剪，保持 16 MiB + 4 MiB 原预算不变，CPU 开销 0.97×。', '73,728 / 73,728 interleaved opens retained with zero budget increase (16 MiB + 4 MiB) at 0.97× CPU.')}</p>
+            </article>
+            <article class="v11-kpi">
+              <div class="v11-kpi-num">32 / 32</div>
+              <div class="v11-kpi-label">${t('并发同文件线程级分辨', 'Concurrent same-file resolution')}</div>
+              <p>${t('Node libuv Worker 及 Python / Go 线程时间窗，并发读写同一文件也能逐次分清所属调用。', 'Node libuv worker probes plus Python/Go thread brackets resolve concurrent operations on the same file.')}</p>
+            </article>
+          </div>
+          <div class="v11-mech-grid">
+            <article class="v11-mech">
+              <span class="v11-step">01</span>
+              <div>
+                <h3>${t('双端物理身份对账，不靠时间邻近瞎猜', 'Physical identity reconciliation, never timestamp guessing')}</h3>
+                <p>${t('执行器放行前记录派发身份（子进程句柄、线程窗或常驻会话），内核 eBPF 独立记录进程出生身份（Host + Boot ID + PID + Start Ticks / TID + 单调时钟），两份账本逐跳核验。', 'Executors record dispatch identity before release while eBPF independently records kernel birth identity (host, boot ID, PID, start ticks, TID and monotonic clock), reconciling both ledgers hop by hop.')}</p>
+              </div>
+            </article>
+            <article class="v11-mech">
+              <span class="v11-step">02</span>
+              <div>
+                <h3>${t('证据分层与失败封闭，从根源消除错绑', 'Graded evidence & fail-closed trust boundaries')}</h3>
+                <p>${t('每条链路严格区分“内核独立见证（Verified）”、“执行器确认（Bound）”、“推断（Inferred）”与“歧义/未知”。回执缺失、被篡改或共享 Worker 无标识时自动降级，杜绝错绑。', 'Every hop separates independently witnessed (Verified), executor-attested (Bound), Inferred and Ambiguous/Unknown states. Missing, tampered or shared-worker evidence fails closed instead of misattributing.')}</p>
+              </div>
+            </article>
+            <article class="v11-mech">
+              <span class="v11-step">03</span>
+              <div>
+                <h3>${t('穿透进程内并发、常驻执行器与任意框架', 'Covers in-process threads, resident executors & custom frameworks')}</h3>
+                <p>${t('提供 Python sitecustomize、Node AsyncLocalStorage + libuv 探针、Go 线程锁定等零改码/轻量接入，把线程池、常驻浏览器/Notebook 与外部 MCP 的真实系统调用连回具体工具调用。', 'Zero-edit Python preload, Node AsyncLocalStorage + libuv probes, Go thread pinning and controlled launch receipts connect thread pools, resident browsers/Notebooks and external MCP calls back to exact tool calls.')}</p>
+              </div>
+            </article>
+            <article class="v11-mech">
+              <span class="v11-step">04</span>
+              <div>
+                <h3>${t('四槽合批 + 关键通道隔离，大仓洪泛不丢账', 'Four-slot batching & isolated critical channel under flood')}</h3>
+                <p>${t('普通读按进程分 4 槽有界合批、短批切紧凑编码，把大仓留存从 89.7% 提到 100%；进程启动、外联、敏感读与文件写入走独立关键通道，洪泛压测 600 / 600 零丢失。', 'Four per-process LRU batch slots and compact short-batch encoding lift scan retention from 89.7% to 100%, while process exec, egress, secret reads and writes stay on an isolated channel (600 / 600 under flood).')}</p>
+              </div>
+            </article>
+          </div>
+          <div class="v11-foot">
+            <span class="v11-scope-note">${t('注：以上为 Linux ARM64 实测数据；原生 x86_64 复测按计划排期中。', 'Note: Measured on Linux ARM64; native x86_64 retest is scheduled separately.')}</span>
+            <div class="v11-links">
+              <a href="${esc(guide('execution-attribution'))}">${t('阅读执行归因原理 →', 'Read attribution architecture →')}</a>
+              <a href="${esc(guide('harness-attribution'))}">${t('接入自定义框架', 'Connect a custom framework')}</a>
+              <a href="${esc(guide('release-notes'))}">${t('查看 v1.1 完整实测表', 'Full v1.1 benchmark notes')}</a>
+            </div>
+          </div>
+        </section>
+
+        <section id="featured" class="band">
           <div class="section-head">
             <h2>${t('精选交互实录', 'Featured interactive recordings')}</h2>
             <p>${t('点击卡片直接进入证据工作台，支持图谱钻取、合规评估、正文阅读与前后对比', 'Open directly into the evidence workbench with graph drilldown, compliance & compare')}</p>
