@@ -26,6 +26,14 @@ completion before returning. Passing `--preload` loads the embedded zero-edit
 Node preload wrapper (`internal/uvexec/preload.cjs`), which automatically
 brackets `fs.open`, `fs.readFile`, `fs.writeFile`, `fs.appendFile`, and
 `fs.promises.*` using `AsyncLocalStorage` without requiring handler source edits.
+Because `worker.bpf.c` enforces single-use tokens (`BPF_NOEXIST`) per epoch,
+`preload.cjs` tracks `usedTokens` fail-closed: only the first `fs` call inside a
+request receives the token bracket, while any extra sequential `fs` calls in the
+same handler remain unmarked rather than poisoning the entire epoch.
+When observation degrades (e.g. unsupported image, missing permission, or no
+tagged I/O), `telemetry node-worker` prints a stderr warning with `gap_reason`
+and exits non-zero by default; pass `--allow-degraded` explicitly if a calling
+script wants a zero exit code alongside the recorded coverage event.
 The group has one acknowledgement barrier; its
 requests stay outstanding at the controller until then. A privileged observer
 launches the child with the non-root invoking UID/GID and no inherited secrets.
@@ -70,8 +78,9 @@ embed `uvhandoff.Start(Scope)`. The command accepts one JSON line on stdin:
    block. Use one unique token per dispatch. No instrumentation is injected.
 3. At native submission the sensor allocates a generation; the worker must
    take that submission exactly once. Its active ownership ends on return.
-   A successful read-only openat qualifies only when fd_install sees the
-   enrolled mount, parent and inode and syscall exit confirms the installed FD.
+   A successful read-only or write-intent (`openat_write`) `openat` qualifies
+   only when `fd_install` sees the enrolled mount, parent and inode and syscall
+   exit confirms the installed FD.
    No file bytes, user paths or work addresses are exported.
 4. After all callbacks and workers finish, the main thread calls
    `mark(0xffffffff)` and waits. Send the line `finish` to the observer.

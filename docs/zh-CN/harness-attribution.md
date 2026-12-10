@@ -2,7 +2,7 @@
 
 [English](../harness-attribution.md) | [原生会话格式兼容性](agent-context.md#原生格式兼容性)
 
-**Pydantic AI 1.39.0：** 两个并发调用在 Linux ARM64 上运行同一个工具，独立 Unix socket 接收端观察到两个连接进程。保留执行器交接记录，离线 CLI 正确绑定两次调用（`bound`）；只移除交接记录，每条见证都保留**两个候选、没有 owner**（`ambiguous`）。
+**Pydantic AI 1.39.0**：两个并发调用在 Linux ARM64 上运行同一个工具，独立 Unix socket 接收端观察到两个连接进程。保留执行器交接记录，离线 CLI 正确绑定两次调用（`bound`）；只移除交接记录，每条见证都保留**两个候选、没有 owner**（`ambiguous`）。
 
 ## 支持矩阵
 
@@ -40,9 +40,9 @@
 
 从同一份 ARM64 采集生成有交接、无交接两份 `derived` 选择性导出。在两个临时库中分别追加一条本机导出进程的观测作为排除对照；清单逐 ID 核实各包保留 2 个调用和 2 条 socket 事件、排除 1 条对照。接收端用导出前固定的测试公钥独立验证 ZIP 和解压目录；私钥临时生成并销毁。签名覆盖派生包，浏览器顶部的验签提示与外部 CLI 验签结果分别记录。
 
-在断网 Chrome 中从各包的 `index.html` 打开 **Graph → Raw → 对应的 network_connect**。**Summary** 显示 PID 和进程键，有交接时还显示调用 ID；**Events → 展开事件** 显示归因等级。两条有交接事件分别显示 Bound 和正确 owner；两条无交接事件均显示 Ambiguous、`candidate_count: 2` 和两个候选绑定 ID，owner 为空。**页面缺口：**事件详情没有把候选绑定 ID 展开成调用 ID。[四条页面 JSON 摘要](../../internal/hooksbridge/testdata/a5/file-reader-summary.json)将实际页面字段与 CLI 解析的绑定到调用映射分列。两页均为 `file:`，HTTP(S) 请求数为 0。
+在断网 Chrome 中从各包的 `index.html` 打开 **Graph → Raw → 对应的 network_connect**。**Summary** 显示 PID 和进程键，有交接时还显示调用 ID；**Events → 展开事件** 显示归因等级。两条有交接事件分别显示 Bound 和正确 owner；两条无交接事件均显示 Ambiguous、`candidate_count: 2` 和两个候选绑定 ID，owner 为空。**页面缺口**：事件详情没有把候选绑定 ID 展开成调用 ID。[四条页面 JSON 摘要](../../internal/hooksbridge/testdata/a5/file-reader-summary.json)将实际页面字段与 CLI 解析的绑定到调用映射分列。两页均为 `file:`，HTTP(S) 请求数为 0。
 
-**两层真值：**接收端用 `SO_PEERCRED` 与存活进程的 `/proc` 记录，独立确认哪个进程连接了 socket。进程对应哪个工具调用，来自受控执行器放行子进程前记录的派发标签。进程键最后一段 `115269546` 是 `/proc/PID/stat` 第 22 字段的启动 **ticks**；页面显示原始 `process_id`，未标注为 ns。
+**两层真值**：接收端用 `SO_PEERCRED` 与存活进程的 `/proc` 记录，独立确认哪个进程连接了 socket。进程对应哪个工具调用，来自受控执行器放行子进程前记录的派发标签。进程键最后一段 `115269546` 是 `/proc/PID/stat` 第 22 字段的启动 **ticks**；页面显示原始 `process_id`，未标注为 ns。
 
 绑定候选二进制时直接复用它，无需重新构建。另需 Python 3、Node.js、可通过 `require('playwright')` 加载的 Playwright 和本机 Chrome；目标目录必须尚不存在：
 

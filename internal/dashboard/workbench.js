@@ -2531,6 +2531,8 @@
     riskBadge.textContent = String(sigCount + acTotalAll);
     riskBadge.className = 'wb-count' + (sigCount ? ' risk' : '');
     $('#cnt-tl').textContent = String(S.timeline.total || 0);
+    if (S.mode === 'risk') renderRiskView();
+    if (S.mode === 'timeline') renderTimelineView();
 
     // Session scope dropdown
     const sessions = [];
@@ -2550,8 +2552,9 @@
       $('#wb-scopesel').value = S.scope ? JSON.stringify(S.scope) : '';
     }
 
-    // Load graph & compliance in parallel!
-    await Promise.all([loadGraph(), loadComplianceForRun(runId)]);
+    // Load graph & compliance in parallel (settled so a single failure never blocks active view refresh).
+    await Promise.allSettled([loadGraph(), loadComplianceForRun(runId)]);
+    if (S.run !== runId) return;
 
     // Load session entries, capture manifest & execution links in parallel
     const [entRes, capRes, outLinks, inLinks] = await Promise.allSettled([
@@ -2611,7 +2614,9 @@
     $('[data-mode="handoff"]').hidden = S.handoffs.length === 0;
     if (S.handoffs.length) $('#cnt-handoff').textContent = String(S.handoffs.length);
 
-    if (S.mode !== 'graph') setMode(S.mode);
+    const activeTab = $(`.wb-tab[data-mode="${S.mode}"]`);
+    if (activeTab && activeTab.hidden) setMode('graph');
+    else if (S.mode !== 'graph') setMode(S.mode);
   }
 
   async function boot() {

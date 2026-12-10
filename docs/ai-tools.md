@@ -63,7 +63,9 @@ for analysis limits and attribution semantics.
 Inspect v1.1 execution attribution chains (`agentprov.execution_attribution/v1`),
 summarizing `event_grades` (`verified|bound|inferred|ambiguous|unknown|conflict`),
 `event_mechanisms`, `event_reasons` (8 diagnostic codes), and per-event hops and
-`worker_observation` records. Read-only; never mutates bindings or evidence.
+`worker_observation` records. Pagination returns `total_items`, `returned_items`,
+`truncated`, and `next_cursor`; pass `next_cursor` back as `cursor` with the same
+filters to read subsequent pages. Read-only; never mutates bindings or evidence.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -71,6 +73,7 @@ summarizing `event_grades` (`verified|bound|inferred|ambiguous|unknown|conflict`
 | `event` | `string` | no | optional specific event ID |
 | `grade` | `string` | no | optional grade filter (`verified`, `bound`, `inferred`, `ambiguous`, `unknown`, `conflict`) |
 | `limit` | `integer` | no | 1-500 items returned (default 100; summary counts cover all matched items) |
+| `cursor` | `string` | no | previous page's `next_cursor` for the same run and filters |
 
 ## `get_timeline`: Query the timeline
 

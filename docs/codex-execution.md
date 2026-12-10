@@ -28,10 +28,18 @@ Add `--event EVENT_ID` to investigate a single file, network or process event. A
 When the executor and task share an account, keep the receipt files on the host. The operator starts the native app-server idle, records its host PID, procfs birth ticks and cgroup v2 inode, then starts the receiver **before** sending the first application request. Use an operator-controlled socket directory mounted read-only into the task, an immutable observer and Codex executable, and a private output directory that is not mounted. The receiver needs permission to inspect both executables and their PID namespaces; collect on the Linux host.
 
 ```sh
+# Single-connection capture
 agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "$HOST_RECEIPTS" \
   --client-pid "$CLIENT_PID" --client-start-ticks "$CLIENT_TICKS" --cgroup-id "$CGROUP" \
   --client-sha256 "$CODEX_SHA256" --observer-sha256 "$OBSERVER_SHA256" --peer-uid "$TASK_UID" --once
+
+# Long-running daemon mode (omits --once and sets --timeout=0; see systemd unit template)
+agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "$HOST_RECEIPTS" \
+  --client-pid "$CLIENT_PID" --client-start-ticks "$CLIENT_TICKS" --cgroup-id "$CGROUP" \
+  --client-sha256 "$CODEX_SHA256" --observer-sha256 "$OBSERVER_SHA256" --peer-uid "$TASK_UID" --timeout=0
 ```
+
+For production Linux/KVM hosts, see the reference systemd unit [deploy/kvm/agentprov-codex-observer.service](../deploy/kvm/agentprov-codex-observer.service). Before binding the socket, the receiver validates the socket parent directory's ownership and mode (rejecting group/world-writable or symlinked directories), cleans up stale `ModeSocket` files safely, applies `AT_SYMLINK_NOFOLLOW` ownership checks, and enforces a 30-second per-connection deadline.
 
 In the TOML above, replace the two receipt-directory arguments with `"--receipt-socket", "/bridge/executor.sock"`. The host checks the socket peer and packet sender, live process generations, pinned images and direct parent, then saves `host.json` and `receipts.jsonl` together after the connection closes. A missing receiver leaves native commands running; it produces no confirmed host receipt.
 
@@ -61,7 +69,7 @@ An imported exec event may display the executable path as its command when the s
 
 When a captured shell argument ends at the sensor's byte limit, even the last space belongs to the evidence. The reader compares the stored text with the actual argument slots without trimming them. A supported launch can identify the shell and its call while the command body remains truncated; consult `argv_truncated` before quoting the command.
 
-By default, up to four starts can run concurrently on dedicated workers. A slot becomes available after the matching start reply, exit and output closure. Late reads still reach the original worker, which stays alive until disconnection. For each worker the observer reserves space for the launch and a possible invalidation within the 64 KiB receipt packet and the reader's 128-record limit. Once this space runs out, further starts use the shared server. Excess concurrent starts, resumed sessions and non-execution requests also use that server.
+By default, up to four starts can run concurrently on dedicated workers. A slot becomes available after the matching start reply, exit and output closure. Late reads still reach the original worker while it stays within the retained finished-worker pool; once finished dedicated workers exceed `2 * limit`, the oldest finished workers are reaped automatically with an atomic guard to bound file descriptors and memory on long-lived sessions. For each worker the observer reserves space for the launch and a possible invalidation within the 64 KiB receipt packet and the reader's 128-record limit. Once this space runs out, further starts use the shared server. Excess concurrent starts, resumed sessions and non-execution requests also use that server.
 
 Missing captures, conflicting dispatch, terminal reuse, input during execution or an unsealed receipt log leave ownership unresolved. Read-only checks and cleanup after exit preserve the launch. If termination races with exit, only a matching reply with `running: false` confirms that cleanup did not stop a running process. Keep the closed receipt file with the evidence: its checksum detects incomplete transfers, and the recipient configures trust separately. This lookup is local; recording without the adapter is unchanged.
 

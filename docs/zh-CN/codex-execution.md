@@ -47,7 +47,7 @@ agentprov telemetry codex-execution accept --run "$RUN" --registration-ref "$EXP
 
 如果命令参数截在采集上限，末尾的空格也属于原始记录。读取时按原字节核对命令文本和参数。即使已经查到 shell 及所属调用，命令正文仍可能只有前缀；引用正文前请查看 `argv_truncated`。
 
-每条连接默认允许四次启动同时使用独立执行器。确认启动成功、进程退出和输出关闭后，名额就能用于下一次启动。为保留迟到的读取，原执行器会一直保留到断开连接。采集器为每次启动和可能的归属撤销预留空间，单包最多 64 KiB，读取端最多接受 128 条记录。空间不足时，后续启动改走共享入口。超出并发限额的启动、恢复的会话和非执行请求也走共享入口。
+每条连接默认允许四次启动同时使用独立执行器。确认启动成功、进程退出和输出关闭后，名额就能用于下一次启动。为保留迟到的读取，已结束的独立执行器会先保留在有界池中；当已结束的独立执行器数量超过 `2 * limit` 时，观测器会通过原子防重入机制自动回收最旧的已完成 worker，避免长会话累积文件描述符和内存占用。采集器为每次启动和可能的归属撤销预留空间，单包最多 64 KiB，读取端最多接受 128 条记录。空间不足时，后续启动改走共享入口。超出并发限额的启动、恢复的会话和非执行请求也走共享入口。
 
 缺少内核记录、派发冲突、句柄复用、运行中收到额外输入或回执封存不完整时，相关归属保留未决。只读轮询和确认退出后的清理保留原归属。终止请求与退出通知交错时，只有对应回复明确返回 `running: false`，才按无实际影响的清理处理。交付时请一并保存已封存的回执文件；摘要用于检查文件完整性，来源信任由接收方独立配置。本查询在本地运行，未开启适配器的记录方式保持原样。
 ### 让宿主机接收回执
@@ -55,10 +55,18 @@ agentprov telemetry codex-execution accept --run "$RUN" --registration-ref "$EXP
 执行器和任务共用账号时，将回执保存在宿主机。先启动空闲的原生 Codex app-server，由操作者登记它在宿主机的 PID、进程出生时钟刻度和 cgroup v2 编号。在发送首个任务请求前，启动以下接收器。套接字目录由操作者创建并只读挂入任务；回执目录仅对操作者开放，不挂入任务。Codex 和观测器程序均使用只读路径。接收器需要在 Linux 宿主机有权核验两个进程的程序和 PID 命名空间。
 
 ```sh
+# 单次连接接收
 agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "$HOST_RECEIPTS" \
   --client-pid "$CLIENT_PID" --client-start-ticks "$CLIENT_TICKS" --cgroup-id "$CGROUP" \
   --client-sha256 "$CODEX_SHA256" --observer-sha256 "$OBSERVER_SHA256" --peer-uid "$TASK_UID" --once
+
+# 常驻守护模式（去掉 --once 并设置 --timeout=0；参考 systemd 模板）
+agentprov-codex-observer receive --socket "$BRIDGE/executor.sock" --output-dir "$HOST_RECEIPTS" \
+  --client-pid "$CLIENT_PID" --client-start-ticks "$CLIENT_TICKS" --cgroup-id "$CGROUP" \
+  --client-sha256 "$CODEX_SHA256" --observer-sha256 "$OBSERVER_SHA256" --peer-uid "$TASK_UID" --timeout=0
 ```
+
+在生产 Linux/KVM 宿主机上部署时，可直接参考 [deploy/kvm/agentprov-codex-observer.service](../../deploy/kvm/agentprov-codex-observer.service)。接收器在绑定套接字前会校验父目录属主与权限（拒绝组/全局可写目录和符号链接），安全清理残留的 `ModeSocket` 文件，以 `AT_SYMLINK_NOFOLLOW` 校验归属，并对单条连接施加 30 秒超时保护。
 
 在 TOML 中用 `"--receipt-socket", "/bridge/executor.sock"` 替换目录参数。宿主机核验连接和数据包的发送进程、进程出生身份、程序摘要及父子关系；连接关闭后，一起保存 `host.json` 和 `receipts.jsonl`。接收器不可用时，原生命令继续执行，本次没有宿主机确认的回执。
 

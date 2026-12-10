@@ -607,3 +607,23 @@ v4 规则也将已保存的 journal 接收时间用于进程生命周期候选�
 接收之后才启动的进程被排除，PID 重用产生多个候选时仍显示歧义。
 原审计时间窗口保留，使用接收时间的进程关联标记为
 `host_boot_lifetime_to_journal_receipt`。
+
+## v1.1 执行归因记录与信任边界
+
+### 进程内 T2 交接回执（`agentprov.runtime_t2_handoff/v1`）
+
+Python（`agentprov.t2_handoff` / `agentprov.preload`）与 Go（`pkg/runtimehandoff`）输出 `agentprov.runtime_t2_handoff/v1` JSONL 回执，记录线程级执行时间窗（`run_id`、`tool_call_id`、可选 `attempt_id`、`runtime`、`pid`、`tid`、`monotonic_start_ns`、`monotonic_end_ns`、`operation` 及可选 `path`/`result`）。
+
+- 使用 `agentprov telemetry import-runtime-handoff --local-pin` 导入时，会将回执 SHA-256 写入不导出的本地表 `local_runtime_t2_pins`：第 1 跳可断言 `bound / executor_attested`，第 2 跳须匹配独立 eBPF 事件（`source` 为 `agentprov_ebpf` 或 `ebpf`）方可断言 `verified / independently_witnessed`。
+- 未锚定的外部导入最高降级为 `inferred / harness_reported`（诊断码 `missing_dispatch_receipt`）。
+- 回执被篡改、缺失或选择性裁剪时，在查询、图谱透镜和选择性回放导出中均失败封闭降级为 `unknown`。
+
+### Node Worker 观测字段（`worker_observation`）
+
+查询接口及 `get_attribution` 在受限 libuv worker 探针（`internal/sensor/uvhandoff`）观测到的事件上返回 `worker_observation`，包含 `tid`、`thread_start_ticks`、`syscall_monotonic_ns`、`fd`、`open_flags`、`write_intent`、`operation`（`openat` 或 `openat_write`）、`generation` 与 `in_worker`。
+
+### 跨仓绑定隔离与图谱透镜边
+
+- **跨仓导入隔离（`local_imported_runs`）**：取证包导入时会将导入的 `run_id` 登记在不导出的本地表 `local_imported_runs` 中。未指定 `run_id` 的绑定查询（`RawIdentity.RunID == ""`）会自动排除已导入运行，防止外部取证包串入本机实时归因窗口。
+- **远端交付信任隔离**：`DeliveryReceiver.Receive` 在接收远端目标包时会直接拒收夹带的 `execution_source_admission` 或 `execution_provider_statement` 行。
+- **文件图谱透镜边**：`file-artifact` 溯源透镜除常规文件边外，还会透出 `UVEdge`（libuv worker 文件打开）与 `ResidentFileEdge`（常驻执行器文件写入/下载）。

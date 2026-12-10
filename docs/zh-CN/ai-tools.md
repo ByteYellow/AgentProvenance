@@ -59,7 +59,7 @@
 
 ## `get_attribution`：查询执行归因
 
-查询 v1.1 执行归因链（`agentprov.execution_attribution/v1`），返回 `event_grades`（`verified|bound|inferred|ambiguous|unknown|conflict`）、`event_mechanisms`、`event_reasons`（8 类诊断码）以及逐条事件的跳点与 `worker_observation`。只读，不修改绑定或证据。
+查询 v1.1 执行归因链（`agentprov.execution_attribution/v1`），返回 `event_grades`（`verified|bound|inferred|ambiguous|unknown|conflict`）、`event_mechanisms`、`event_reasons`（8 类诊断码）以及逐条事件的跳点与 `worker_observation`。分页字段包含 `total_items`、`returned_items`、`truncated` 与 `next_cursor`；存在下一页时，保持相同筛选条件传入 `cursor` 继续翻页。只读，不修改绑定或证据。
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -67,6 +67,7 @@
 | `event` | `string` | 否 | 可选的单个事件 ID |
 | `grade` | `string` | 否 | 可选归因等级筛选（`verified`、`bound`、`inferred`、`ambiguous`、`unknown`、`conflict`） |
 | `limit` | `integer` | 否 | 最多返回 1–500 条明细（默认 100；汇总计数覆盖全部匹配事件） |
+| `cursor` | `string` | 否 | 相同 Run 和筛选条件下，上一页返回的 `next_cursor` |
 
 ## `get_timeline`：查询时间线
 

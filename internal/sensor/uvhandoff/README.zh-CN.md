@@ -15,7 +15,7 @@ agentprov --data-dir "$STORE" telemetry node-worker --run "$RUN" --session "$SES
 agentprov --data-dir "$STORE" telemetry correlations --run "$RUN" --event "$EVENT" --json
 ```
 
-首条命令会实际派发打开操作，返回登记 ID 和事件 ID。也可用绝对路径 `--module` 指定受信任的 CommonJS 处理器：它接收 `{request,call,file,submit}`，在发起原生异步操作的同步代码外调用一次 `submit(fn)`，并等待工作完成。附加 `--preload` 时，产品会自动加载内嵌的零改码预加载包装器（`internal/uvexec/preload.cjs`），通过 `AsyncLocalStorage` 自动包裹 `fs.open`、`fs.readFile`、`fs.writeFile`、`fs.appendFile` 和 `fs.promises.*`，无需修改业务 handler 源码。同组请求在产品收到整组完成确认前都处于未完成状态。观察器直接调用本地探针取得封存结果，命令没有导入“内核记录 JSON”的入口。
+首条命令会实际派发打开操作，返回登记 ID 和事件 ID。也可用绝对路径 `--module` 指定受信任的 CommonJS 处理器：它接收 `{request,call,file,submit}`，在发起原生异步操作的同步代码外调用一次 `submit(fn)`，并等待工作完成。附加 `--preload` 时，产品会自动加载内嵌的零改码预加载包装器（`internal/uvexec/preload.cjs`），通过 `AsyncLocalStorage` 自动包裹 `fs.open`、`fs.readFile`、`fs.writeFile`、`fs.appendFile` 和 `fs.promises.*`，无需修改业务 handler 源码。由于 `worker.bpf.c` 在同一 epoch 内通过 `BPF_NOEXIST` 强制单次令牌语义，`preload.cjs` 通过 `usedTokens` 采用 fail-closed 保护：同一次请求内的首个 `fs` 调用持有令牌括号，后续额外的顺序 `fs` 调用保持未标注而不会毒化整个 epoch。当观测降级（如未支持镜像、权限不足或无受支持 I/O）时，`telemetry node-worker` 会在 stderr 输出带 `gap_reason` 的告警并**默认返回非 0 退出码**；若自动化脚本希望保留降级覆盖事件并返回 0，需显式传入 `--allow-degraded`。同组请求在产品收到整组完成确认前都处于未完成状态。观察器直接调用本地探针取得封存结果，命令没有导入“内核记录 JSON”的入口。
 
 - **派发是 bound。** 产品登记 token 和调用，探针跟踪提交、worker 取件与返回。读回按 `agentprov.resident_executor/v1` 把调用绑定到本轮提交代次，来源是 `executor_attested`。
 - **操作是 verified。** 本地内核见证实际线程代次、登记文件的挂载点和 inode、`fd_install` 与成功的 `openat` 返回值及打开标志位（`open_flags`、`write_intent` 以及区分只读的 `openat` 与写入意向的 `openat_write`）。查询中的 `worker_observation` 给出 TID、线程出生时刻、系统调用起始单调时间、FD、打开标志、请求代次，以及当时是否处于 libuv worker 调用内。工作项地址仅留在内核临时映射中。

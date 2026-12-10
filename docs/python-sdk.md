@@ -198,6 +198,49 @@ Shared fields include `run_id`, `attempt_id`, `tool_call_id` and `evidence`. Use
 
 - `evaluate()` returns signal dictionaries; `evaluate_context()` returns one report.
 - `evaluate_batch()` accepts context objects, dictionaries or JSONL lines and returns reports.
+
+## In-process T2 worker handoff (`v1.1`)
+
+When a Python agent executes multiple concurrent tool calls inside a shared process via `ThreadPoolExecutor` or `asyncio.to_thread()`, process-level identity alone cannot distinguish which tool call triggered a thread's file or network syscall. `agentprov.t2_handoff` records `agentprov.runtime_t2_handoff/v1` thread-bracket receipts (`tid`, `monotonic_ns` start/end window, `tool_call_id`, and optional `attempt_id`) to a JSONL sink (`AGENTPROV_T2_HANDOFF_PATH`, opened with `O_NOFOLLOW | O_CLOEXEC`, mode `0600`, fail-open on sink I/O errors so agent code never crashes).
+
+### Zero-edit preload (`agentprov.preload`)
+
+Add the bundled `sitecustomize.py` directory to `PYTHONPATH` so `ThreadPoolExecutor` and `asyncio.to_thread()` / `loop.run_in_executor()` are wrapped automatically without modifying application code (`ProcessPoolExecutor` is skipped to avoid pickle failures, and nested `to_thread` / `run_in_executor` calls are guarded against double-wrapping):
+
+```sh
+PRELOAD_DIR="$(python3 -m agentprov.preload --print-path)"
+PYTHONPATH="${PRELOAD_DIR}${PYTHONPATH:+:${PYTHONPATH}}" \
+AGENTPROV_T2_HANDOFF_PATH="/tmp/t2-handoff.jsonl" \
+python3 your_agent.py
+```
+
+`sitecustomize.py` chains to any downstream `sitecustomize.py` on `sys.path`.
+
+### Explicit helper API
+
+Use `agentprov.t2_handoff` directly when you want explicit tool-call scoping or inline effect brackets:
+
+```python
+from agentprov import t2_handoff
+
+t2_handoff.install()  # idempotent hook for ThreadPoolExecutor & asyncio.to_thread
+with t2_handoff.tool_call_scope(run_id="run-1", tool_call_id="tc-1"):
+    ...
+```
+
+### Importing receipts and trust boundary
+
+Import the JSONL receipts into the run store with `agentprov telemetry import-runtime-handoff`:
+
+```sh
+# Locally produced, operator-trusted receipts (writes SHA-256 pin into local_runtime_t2_pins -> bound / executor_attested)
+agentprov telemetry import-runtime-handoff --run run-1 --in /tmp/t2-handoff.jsonl --local-pin
+
+# Unpinned external import (caps at inferred / harness_reported with missing_dispatch_receipt)
+agentprov telemetry import-runtime-handoff --run run-1 --in /tmp/t2-handoff.jsonl
+```
+
+Tampered or stripped receipts fail closed to `unknown` across query, provenance lens, and selective replay exports. See [examples/v1.1-attribution](../examples/v1.1-attribution/README.md) for runnable Python, Go, and Node examples.
 - `reports_jsonl()` returns a JSONL string; `emit_jsonl()` writes to a stream, defaulting to stdout.
 - Global `rule()` and `register()` use `default_registry`; separate registries keep independent evaluators isolated.
 - `main(registry)` reads one context from stdin and writes signal JSON to stdout for CLI evaluator integration.

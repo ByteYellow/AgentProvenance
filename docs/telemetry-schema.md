@@ -987,3 +987,45 @@ The source realtime/monotonic pair must agree with the native observations;
 processes born after receipt are excluded and PID reuse remains ambiguous.
 The nominal audit time window is preserved; process basis is
 `host_boot_lifetime_to_journal_receipt` when the receipt is used.
+
+## v1.1 execution attribution records and trust boundaries
+
+### In-process T2 handoff receipts (`agentprov.runtime_t2_handoff/v1`)
+
+Python (`agentprov.t2_handoff` / `agentprov.preload`) and Go (`pkg/runtimehandoff`)
+emit `agentprov.runtime_t2_handoff/v1` JSONL receipts recording thread-level
+execution windows (`run_id`, `tool_call_id`, optional `attempt_id`, `runtime`,
+`pid`, `tid`, `monotonic_start_ns`, `monotonic_end_ns`, `operation`, optional
+`path` / `result`).
+
+- Importing with `agentprov telemetry import-runtime-handoff --local-pin` stores
+  the receipt SHA-256 in the non-exported local table `local_runtime_t2_pins`,
+  allowing Hop 1 to assert `bound / executor_attested` while Hop 2 requires an
+  independent eBPF event (`source` in `agentprov_ebpf`, `ebpf`) for
+  `verified / independently_witnessed`.
+- External or unpinned imports cap at `inferred / harness_reported` with
+  diagnostic code `missing_dispatch_receipt`.
+- Tampered, missing, or selectively stripped receipts fail closed to `unknown`
+  across query, provenance lens, and selective replay exports.
+
+### Node worker observation (`worker_observation`)
+
+Queries and `get_attribution` expose `worker_observation` on events observed by
+the scoped libuv worker probe (`internal/sensor/uvhandoff`), reporting `tid`,
+`thread_start_ticks`, `syscall_monotonic_ns`, `fd`, `open_flags`,
+`write_intent`, `operation` (`openat` or `openat_write`), `generation`, and
+`in_worker`.
+
+### Cross-run binding isolation and provenance lens edges
+
+- **Imported run isolation (`local_imported_runs`)**: Forensics bundle imports
+  record each imported `run_id` in the non-exported local table
+  `local_imported_runs`. Untargeted binding lookups (`RawIdentity.RunID == ""`)
+  exclude imported runs so external forensic bundles never bleed into live local
+  attribution windows.
+- **Remote delivery trust isolation**: `DeliveryReceiver.Receive` rejects remote
+  target bundles that attempt to smuggle `execution_source_admission` or
+  `execution_provider_statement` rows into the local run store.
+- **File-artifact lens edges**: The `file-artifact` provenance lens surfaces
+  both `UVEdge` (libuv worker file opens) and `ResidentFileEdge` (resident
+  executor file writes/downloads) alongside standard filesystem edges.
