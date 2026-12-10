@@ -647,12 +647,8 @@
     installEl.innerHTML = out.join('\n');
   }
   function updateInstallScrub() {
-    if (reducedMotion) {
-      renderTerminalAtChars(TOTAL_INSTALL_CHARS, false);
-      return;
-    }
-    const p = viewProgress(installEl, 0.92, 0.56);
-    renderTerminalAtChars(Math.round(TOTAL_INSTALL_CHARS * p), p > 0.02);
+    // Always render all 3 full CLI commands cleanly so the bottom-of-page terminal never stalls mid-word
+    renderTerminalAtChars(TOTAL_INSTALL_CHARS, false);
   }
 
   /* ---------- Unified Scroll Handler via rAF ---------- */
