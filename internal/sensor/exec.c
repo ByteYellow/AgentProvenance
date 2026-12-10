@@ -193,6 +193,14 @@ struct {
 	__type(value, struct syscall_ctx);
 } syscall_calls SEC(".maps");
 
+// Per-CPU scratch for open/openat/openat2 to keep struct syscall_ctx off the 512-byte BPF stack.
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct syscall_ctx);
+} open_scratch SEC(".maps");
+
 struct process_exit_key {
 	__u64 start_ns;
 	__u32 pid;
@@ -686,7 +694,9 @@ static __always_inline int noise_file_prefix(const char *p) {
 }
 
 static __always_inline int tls_library_at(const char *p, __u32 i) {
-	return i < 248 && p[i] == 'l' && (!i || p[i-1] == '/') &&
+	asm volatile("" : "+r"(i));
+	if (i >= 246) return 0;
+	return p[i] == 'l' && (!i || p[i-1] == '/') &&
 		p[i+1] == 'i' && p[i+2] == 'b' && p[i+3] == 's' &&
 		p[i+4] == 's' && p[i+5] == 'l' &&
 		(p[i+6] == '-' || (p[i+6] == '.' && p[i+7] == 's' && p[i+8] == 'o'));
@@ -718,14 +728,21 @@ static __always_inline int protected_read(const unsigned char *p) {
 
 // Bound verifier work on newer kernels. A match always wins over a hint.
 static __always_inline int check_path(__u32 i, struct syscall_ctx *c) {
-	if (i >= sizeof(c->path)-2 || !c->path[i]) return 1;
+	asm volatile("" : "+r"(i));
+	if (i >= sizeof(c->path)-4) return 1;
+	if (!c->path[i]) return 1;
 	if (!protected_read((const unsigned char *)&c->path[i])) return 0;
 	c->reserved = 0;
 	return 1;
 }
 
+struct check_path_ctx {
+	struct syscall_ctx *c;
+};
+
 static long check_path_cb(__u32 i, void *data) {
-	struct syscall_ctx *c = data;
+	struct check_path_ctx *ctx = data;
+	struct syscall_ctx *c = ctx->c;
 	if (check_path(i, c)) return 1;
 	if (split_reads >= 3 && tls_auto_discovery && tls_library_at(c->path, i))
 		c->reserved = 2; // TLS hint, unless a later component needs protection.
@@ -735,7 +752,8 @@ static long check_path_cb(__u32 i, void *data) {
 static __always_inline void classify_open(struct syscall_ctx *c) {
 	c->reserved = 1;
 	if (loop_helpers & 1) {
-		if (bpf_loop(sizeof(c->path)-2, check_path_cb, c, 0) < 0)
+		struct check_path_ctx ctx = { .c = c };
+		if (bpf_loop(sizeof(c->path)-2, check_path_cb, &ctx, 0) < 0)
 			c->reserved = 0;
 		return;
 	}
@@ -788,7 +806,12 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	__u64 id = bpf_get_current_pid_tgid();
 	bpf_map_delete_elem(&syscall_calls, &id);
 	int is_write = (flags & OPEN_WRITE_MASK) != 0;
-	struct syscall_ctx call = {};
+	__u32 zero = 0;
+	struct syscall_ctx *call = bpf_map_lookup_elem(&open_scratch, &zero);
+	if (!call) {
+		count_drop();
+		return 0;
+	}
 	// Filter noise reads BEFORE reserving: a discarded ringbuf record still
 	// occupies space until drained, so the prefix check must precede reserve.
 	if (!is_write && split_reads < 3) {
@@ -797,7 +820,7 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 		if (noise_read_prefix(pfx)) {
 			// Library reads remain absent from file evidence. A narrow internal
 			// hint lets userspace inspect mappings after a delayed dlopen.
-			if (tls_auto_discovery && bpf_probe_read_user_str(call.path, sizeof(call.path), path) > 0 && tls_library_path(call.path)) {
+			if (tls_auto_discovery && bpf_probe_read_user_str(call->path, sizeof(call->path), path) > 0 && tls_library_path(call->path)) {
 				struct task_struct *task = (struct task_struct *)bpf_get_current_task();
 				struct process_exit_key key = {.start_ns = BPF_CORE_READ(task, group_leader, start_time), .pid = id >> 32};
 				__u64 now = bpf_ktime_get_ns();
@@ -814,32 +837,33 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 			return 0;
 		}
 	}
+	__builtin_memset(call, 0, sizeof(*call));
 	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
-	call.task_start_ns = BPF_CORE_READ(task, start_time);
-	call.start_ns = bpf_ktime_get_ns();
-	call.nr = nr;
-	call.kind = EVENT_OPEN;
-	call.path_ptr = (__u64)path;
-	call.flags = flags;
-	call.dirfd = dirfd;
-	call.resolve = resolve;
-	call.path_retry = bpf_probe_read_user_str(call.path, sizeof(call.path), path) <= 0;
-	if (split_reads && !is_write && !call.path_retry) {
-		classify_open(&call);
-		if (split_reads >= 3 && call.reserved)
-			return open_hint(&call, id);
+	call->task_start_ns = BPF_CORE_READ(task, start_time);
+	call->start_ns = bpf_ktime_get_ns();
+	call->nr = nr;
+	call->kind = EVENT_OPEN;
+	call->path_ptr = (__u64)path;
+	call->flags = flags;
+	call->dirfd = dirfd;
+	call->resolve = resolve;
+	call->path_retry = bpf_probe_read_user_str(call->path, sizeof(call->path), path) <= 0;
+	if (split_reads && !is_write && !call->path_retry) {
+		classify_open(call);
+		if (split_reads >= 3 && call->reserved)
+			return open_hint(call, id);
 		// No discovery or state consumer in mode 2. The scoped open
 		// program independently observes both object identity and return.
-		if (split_reads == 2 && call.reserved)
+		if (split_reads == 2 && call->reserved)
 			return 0;
 	}
-	if (bpf_map_update_elem(&syscall_calls, &id, &call, BPF_ANY))
+	if (bpf_map_update_elem(&syscall_calls, &id, call, BPF_ANY))
 		count_drop();
 	// The kernel may fault the pathname in before return. Keep that later
 	// observation separate from paths already read at entry.
-	if (call.path_retry)
+	if (call->path_retry)
 		return 0;
-	struct sensor_event *e = reserve_open(call.reserved);
+	struct sensor_event *e = reserve_open(call->reserved);
 	if (!e) {
 		count_drop();
 		return 0;
@@ -848,9 +872,9 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	e->daddr = 0;
 	e->dport = 0;
 	fill_common(e);
-	fill_syscall(e, &call);
+	fill_syscall(e, call);
 	e->args[0] = 0;
-	__builtin_memcpy(e->path, call.path, sizeof(e->path));
+	__builtin_memcpy(e->path, call->path, sizeof(e->path));
 	e->exit_code = is_write ? 0 : 1; // 0 = write, 1 = read
 	bpf_ringbuf_submit(e, 0);
 	return 0;
