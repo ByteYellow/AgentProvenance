@@ -210,7 +210,7 @@
     lcReplayBtn: '↻ Replay', lcExecTitle: 'Executor ledger', lcKernTitle: 'Kernel ledger',
     lcK1: 'tool_call', lcK2: 'attempt', lcK4: 'process', lcK5: 'write', lcK6: 'time',
     lcResult: '✓ Bound to tool-e3841cd4edab · method provided_context · confidence 1',
-    liveTitleA: 'Don’t trust screenshots,', liveTitleB: 'click through it.',
+    liveTitleA: 'Don\'t trust screenshots,', liveTitleB: 'click through it.',
     liveSub: 'This is the real replay bundle — the same Workbench you run locally.',
     wt1: 'Cross-Pod Graph', wt2: 'Before & After Diff', wt3: 'Workspace Revisions', wt4: 'Browser Replay',
     winOpen: 'Open in new tab ↗',
@@ -717,7 +717,7 @@
       if (!doc.getElementById('ap-embed')) {
         const st = doc.createElement('style');
         st.id = 'ap-embed';
-        st.textContent = '.offline-replay-bar,.wb-topbar .wb-back,.wb-topbar .wb-brand,.wb-topbar .wb-div,.wb-topbar .wb-lang,.wb-lens-more,#page-tour-start,#page-tour-invite{display:none!important}';
+        st.textContent = '.offline-replay-bar,.wb-topbar .wb-back,.wb-topbar .wb-brand,.wb-topbar .wb-div,.wb-topbar .wb-lang,.wb-lens-more,#page-tour-start,#page-tour-invite{display:none!important}.wb-lens-strip{padding:6px 12px!important;gap:4px!important}.wb-lens-pill{padding:3.5px 9px!important;font-size:11.5px!important}';
         doc.head.appendChild(st);
       }
       const dismiss = () => { try { doc.querySelector('#page-tour-invite button')?.click(); } catch {} };

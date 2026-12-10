@@ -548,3 +548,43 @@ body {
 @media (max-width: 720px) {
   .demo-crumb { display: none; }
 }
+
+/* Archify-style Demo Library Category Filter Bar */
+.lib-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -10px 0 28px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.lib-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(20, 20, 30, 0.11);
+  background: var(--panel);
+  color: var(--mut);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.15s var(--ease), color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.lib-filter-pill:hover {
+  color: var(--tx);
+  border-color: rgba(20, 20, 30, 0.24);
+}
+.lib-filter-pill.on {
+  background: var(--tx);
+  border-color: var(--tx);
+  color: #ffffff;
+}
+.lib-filter-pill .cnt {
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.72;
+}

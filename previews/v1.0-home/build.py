@@ -346,13 +346,35 @@ def build_home_pages(target, archive_root):
         s2_title = "Linux x86 &amp; Kata / QEMU Recordings" if is_en else "Linux x86 与 Kata / QEMU 实录合集"
         s2_sub = "7 standalone Linux x86_64 native sensor and Kata VM runs with offline ZIP downloads." if is_en else "7 份 Linux x86_64 原生内核 Sensor 与 Kata 虚拟机独立实录，均附离线只读 ZIP。"
 
+        f_all = "All" if is_en else "全部"
+        f_bnw = "Browser &amp; Notebook" if is_en else "Browser 与工作区"
+        f_x86 = "Linux x86 &amp; Kata" if is_en else "Linux x86 与 Kata"
+        f_core = "Core runs" if is_en else "核心执行记录"
+        f_eval = "Evaluators" if is_en else "外部评估器"
+        filter_bar = (
+            '<div class="lib-filter-bar" role="tablist" aria-label="Filter demos">'
+            f'<button type="button" class="lib-filter-pill on" data-lib-filter="all" aria-selected="true">{f_all} <span class="cnt">28</span></button>'
+            f'<button type="button" class="lib-filter-pill" data-lib-filter="native" aria-selected="false">{f_bnw} <span class="cnt">7</span></button>'
+            f'<button type="button" class="lib-filter-pill" data-lib-filter="x86" aria-selected="false">{f_x86} <span class="cnt">7</span></button>'
+            f'<button type="button" class="lib-filter-pill" data-lib-filter="core" aria-selected="false">{f_core} <span class="cnt">12</span></button>'
+            f'<button type="button" class="lib-filter-pill" data-lib-filter="eval" aria-selected="false">{f_eval} <span class="cnt">2</span></button>'
+            '</div>'
+            '<script>(function(){var b=document.querySelectorAll("[data-lib-filter]");if(!b.length)return;'
+            'b.forEach(function(btn){btn.addEventListener("click",function(){var k=btn.dataset.libFilter;'
+            'var map={native:document.getElementById("archive"),x86:document.getElementById("x86-archive"),'
+            'core:document.querySelector("section[aria-labelledby=replays-heading]"),'
+            'eval:document.querySelector("section.evaluators")};'
+            'b.forEach(function(x){var on=x===btn;x.classList.toggle("on",on);x.setAttribute("aria-selected",String(on));});'
+            'Object.keys(map).forEach(function(m){if(map[m])map[m].hidden=(k!=="all"&&k!==m);});});});})();</script>'
+        )
         return (
-            f'<section id="archive" aria-labelledby="native-archive-heading" style="margin-bottom:36px">'
-            f'<div class="section-heading"><h2 id="native-archive-heading">{s1_title} <span class="count">{len(native_cards)}</span></h2><span>{s1_sub}</span></div>'
-            f'<div class="demo-grid">{render_cards(native_cards)}</div></section>'
-            f'<section id="x86-archive" aria-labelledby="x86-archive-heading" style="margin-bottom:36px">'
-            f'<div class="section-heading"><h2 id="x86-archive-heading">{s2_title} <span class="count">{len(x86_cards)}</span></h2><span>{s2_sub}</span></div>'
-            f'<div class="demo-grid">{render_cards(x86_cards)}</div></section>'
+            filter_bar
+            + f'<section id="archive" aria-labelledby="native-archive-heading" style="margin-bottom:36px">'
+            + f'<div class="section-heading"><h2 id="native-archive-heading">{s1_title} <span class="count">{len(native_cards)}</span></h2><span>{s1_sub}</span></div>'
+            + f'<div class="demo-grid">{render_cards(native_cards)}</div></section>'
+            + f'<section id="x86-archive" aria-labelledby="x86-archive-heading" style="margin-bottom:36px">'
+            + f'<div class="section-heading"><h2 id="x86-archive-heading">{s2_title} <span class="count">{len(x86_cards)}</span></h2><span>{s2_sub}</span></div>'
+            + f'<div class="demo-grid">{render_cards(x86_cards)}</div></section>'
         )
 
     def polish_subpage(path, language):

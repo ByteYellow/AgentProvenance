@@ -43,7 +43,7 @@
     add('.wb-graph-tools .wb-seg','选择图谱详细程度','Choose graph detail','摘要用于看全貌；展开或原始视图便于追踪节点和时间。','Start with the summary. Expanded and raw views help trace nodes and time.');
     add('#wb-inspector','点节点读证据','Inspect a graph node','选中节点后，在这里核对关联来源、事件和保存的内容。','Select a node to inspect its sources, events and retained content here.');
     add('#ws-list .wb-row-btn.on','选择一次工作区操作','Select a workspace operation','每一行是一条工具结果。冲突、成功回执和文件变更分别展示。','Each row is a tool result. Rejected operations, successful receipts and file changes are shown separately.');
-    add('#ws-detail h3','核对版本与实际产物','Check revisions and file changes','这里显示所选调用的回执；比较输入输出版本、文件哈希和原始结果。','Inspect this call’s receipt, its input and output revisions, file hashes and the saved result.');
+    add('#ws-detail h3','核对版本与实际产物','Check revisions and file changes','这里显示所选调用的回执；比较输入输出版本、文件哈希和原始结果。','Inspect this call\'s receipt, its input and output revisions, file hashes and the saved result.');
     add('#nat-list .wb-row-btn.on','选择原生记录','Choose a native record','从操作、导航或 Notebook 消息进入详情。附件数量是已保存的数量。','Select an operation, navigation or notebook message. The attachment count describes what was saved.');
     add('#nat-detail h3','读取正文和附件','Read content and attachments','读取附件时会核对 SHA-256；当前记录保留的正文也在这里。','SHA-256 is checked when an attachment is read. Retained content for the selected record appears here.');
     add('#handoff-body > :first-child','追踪跨环境交接','Trace a handoff','分别核对来源调用、执行实例和证据交付状态。','Inspect the source call, execution instance and evidence delivery separately.');
