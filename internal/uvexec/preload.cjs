@@ -19,24 +19,31 @@ function install(mark, store) {
   if (globalThis.__agentprovUVPreloadInstalled) {
     return globalThis.__agentprovUVPreloadState;
   }
-  const state = { mark, store, wrapped: [], activeToken: 0 };
+  const state = { mark, store, wrapped: [], activeToken: 0, usedTokens: new Set(), warnedReuse: false };
   const bracket = (fn, thisArg, args) => {
     const token = store.getStore();
     if (!Number.isInteger(token) || token <= 0 || token >= 0xffffffff) {
       return fn.apply(thisArg, args);
     }
     const prev = state.activeToken;
-    if (prev !== token) {
-      mark(token);
-      state.activeToken = token;
+    if (prev === token) {
+      return fn.apply(thisArg, args);
     }
+    if (state.usedTokens.has(token)) {
+      if (!state.warnedReuse) {
+        state.warnedReuse = true;
+        process.stderr.write('agentprov preload: single-use token already consumed; leaving extra fs call unmarked\n');
+      }
+      return fn.apply(thisArg, args);
+    }
+    state.usedTokens.add(token);
+    mark(token);
+    state.activeToken = token;
     try {
       return fn.apply(thisArg, args);
     } finally {
-      if (prev !== token) {
-        mark(prev);
-        state.activeToken = prev;
-      }
+      mark(prev);
+      state.activeToken = prev;
     }
   };
   for (const name of CALLBACK_METHODS) {

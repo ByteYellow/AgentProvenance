@@ -144,3 +144,67 @@ main().catch(e => { console.error(e); process.exit(1); });
 		t.Fatalf("expected tokens 11 and 22, got %v", marks)
 	}
 }
+
+func TestPreloadLeavesSequentialSameTokenExtraFSCallsUnmarked(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	dir := t.TempDir()
+	preloadPath := filepath.Join(dir, "preload.cjs")
+	markerPath := filepath.Join(dir, "mock_marker.cjs")
+	targetPath := filepath.Join(dir, "target.txt")
+	scriptPath := filepath.Join(dir, "app.cjs")
+
+	if err := os.WriteFile(preloadPath, []byte(PreloadScript()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mockMarker := `'use strict';
+const log = [];
+globalThis.__markLog = log;
+module.exports = function mark(tok) { log.push(tok); };
+`
+	if err := os.WriteFile(markerPath, []byte(mockMarker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(targetPath, []byte("seed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appCode := `'use strict';
+const fs = require('node:fs');
+const target = process.env.TARGET_FILE;
+const ctx = globalThis.__agentprovUVContext;
+async function main() {
+  await ctx.run(33, async () => {
+    await fs.promises.readFile(target, 'utf8');
+    // Second sequential fs call under the same single-use token must NOT re-mark(33).
+    await fs.promises.writeFile(target, 'from-33');
+  });
+  // Separate dispatch token remains markable.
+  await ctx.run(44, () => fs.promises.readFile(target, 'utf8'));
+  console.log(JSON.stringify(globalThis.__markLog));
+}
+main().catch(e => { console.error(e); process.exit(1); });
+`
+	if err := os.WriteFile(scriptPath, []byte(appCode), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, scriptPath)
+	cmd.Env = append(os.Environ(),
+		"NODE_OPTIONS=--require "+preloadPath,
+		"AGENTPROV_UV_MARKER="+markerPath,
+		"TARGET_FILE="+targetPath,
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("node preload run failed: %v", err)
+	}
+	var marks []int
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &marks); err != nil {
+		t.Fatalf("parse marks %q: %v", string(out), err)
+	}
+	// Expect exactly [33, 0, 44, 0] — no second mark(33) that would poison BPF epoch.
+	if len(marks) != 4 || marks[0] != 33 || marks[1] != 0 || marks[2] != 44 || marks[3] != 0 {
+		t.Fatalf("expected [33 0 44 0], got %v", marks)
+	}
+}

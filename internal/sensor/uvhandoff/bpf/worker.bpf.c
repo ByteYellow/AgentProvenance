@@ -54,13 +54,8 @@ SEC("uprobe.multi") int mark(struct pt_regs *r) {
     if (!member()) return 0;
     if (token==0xffffffff) { s->phase=2; return 0; }
     if (!token) { bpf_map_delete_elem(&marks,&tid); return 0; }
-    __u32 *owner_tid=bpf_map_lookup_elem(&tokens,&token);
-    if (!owner_tid) {
-        if (bpf_map_update_elem(&tokens,&token,&tid,BPF_NOEXIST)) { s->bad=1; return 0; }
-    } else if (*owner_tid!=tid) {
-        s->bad=1; return 0;
-    }
-    if (bpf_map_update_elem(&marks,&tid,&token,BPF_NOEXIST)) s->bad=1;
+    if (bpf_map_update_elem(&tokens,&token,&tid,BPF_NOEXIST) ||
+        bpf_map_update_elem(&marks,&tid,&token,BPF_NOEXIST)) s->bad=1;
     return 0;
 }
 
