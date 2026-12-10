@@ -221,7 +221,7 @@
     intMore: 'Jupyter · Chromium · Kubernetes in the integration guide →',
     recTitleA: 'Ask one question,', recTitleB: 'get a verifiable recording.',
     recSub: 'Open signed offline replays to inspect workspace revisions, browser attachments and multi-agent traces.',
-    recAll: 'Browse all 14 demos →',
+    recAll: 'Browse all 28 demos →',
     rm1: 'EN · investigation', rt1: 'Tests passed. Why did diagnostics hit restricted access?',
     rm2: 'EN · workspace', rt2: 'Two writes collided — which one was rejected?',
     rm3: 'EN · browser', rt3: 'Do screenshots and network requests match the OS process?',
