@@ -215,7 +215,7 @@ html[lang="en"] .serif-grad { font-style: italic; font-weight: 400; }
 }
 
 /* Hero Copy Band */
-.hero-stage { position: relative; overflow: hidden; padding-top: 46px; padding-bottom: 52px; }
+.hero-stage { position: relative; overflow: hidden; padding-top: 28px; padding-bottom: 16px; }
 .hero-grid-bg {
   position: absolute;
   inset: 0;
@@ -355,7 +355,7 @@ html[lang="en"] .serif-grad { font-style: italic; font-weight: 400; }
 .stage {
   position: relative;
   height: 420vh;
-  margin-top: -2rem;
+  margin-top: -110px;
   --enter: 0;
   overflow-x: clip;
 }
@@ -367,7 +367,7 @@ html[lang="en"] .serif-grad { font-style: italic; font-weight: 400; }
   display: flex;
   align-items: center;
   justify-content: center;
-  perspective: 2200px;
+  perspective: 1200px;
 }
 .stage-shell {
   position: relative;
@@ -385,17 +385,30 @@ html[lang="en"] .serif-grad { font-style: italic; font-weight: 400; }
   position: relative;
   z-index: 2;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid rgba(20, 20, 30, calc(0.10 + 0.04 * (1 - var(--enter))));
   border-radius: 14px;
-  box-shadow: var(--shadow-card);
+  box-shadow:
+    0 calc(34px - 20px * var(--enter)) calc(72px - 40px * var(--enter)) calc(-14px + 6px * var(--enter)) rgba(15, 23, 42, calc(0.20 - 0.10 * var(--enter))),
+    0 calc(10px - 6px * var(--enter)) calc(24px - 14px * var(--enter)) rgba(15, 23, 42, calc(0.08 - 0.03 * var(--enter))),
+    inset 0 1px 0 rgba(255, 255, 255, calc(0.92 - 0.42 * var(--enter)));
   overflow: hidden;
-  transform-origin: 50% 0;
-  transform: rotateX(calc((1 - var(--enter)) * 24deg)) scale(calc(.86 + .14 * var(--enter))) translateY(calc((1 - var(--enter)) * 2rem));
-  will-change: transform;
-  animation: windowRise 1.5s var(--ease-out) .6s both;
+  transform-origin: 50% 72%;
+  transform: rotateX(calc((1 - var(--enter)) * 30deg)) scale(calc(0.90 + 0.10 * var(--enter))) translateY(calc((1 - var(--enter)) * -12px));
+  will-change: transform, box-shadow;
+  animation: windowRise 0.75s var(--ease-out) 0.12s both;
+}
+.stage-window::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 6%, rgba(255, 255, 255, 0.95) 35%, rgba(147, 197, 253, 0.65) 50%, rgba(255, 255, 255, 0.95) 65%, transparent 94%);
+  opacity: calc(1 - var(--enter));
+  pointer-events: none;
+  z-index: 6;
 }
 @keyframes windowRise {
-  from { translate: 0 110px; opacity: 0; }
+  from { translate: 0 28px; opacity: 0; }
   to { translate: 0 0; opacity: 1; }
 }
 

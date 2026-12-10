@@ -349,7 +349,7 @@
 
     const r = stageEl.getBoundingClientRect();
     const vh = window.innerHeight;
-    const enter = clamp(1 - r.top / (vh * 0.9), 0, 1);
+    const enter = clamp(1 - r.top / Math.max(220, vh * 0.48), 0, 1);
     const totalPin = Math.max(1, r.height - vh);
     const pinned = clamp(-r.top / totalPin, 0, 1);
     stageEl.style.setProperty('--enter', enter.toFixed(4));
@@ -371,12 +371,11 @@
       tick.style.setProperty('--fill', f.toFixed(3));
     });
 
-    if (enter < 0.8) {
+    if (enter < 0.92) {
       applyHeroData('before', true);
       camEl.style.transform = 'translate(0px, 0px) scale(1)';
-      setNodeOp('1', '0.42');
-      ['2', '3', 'chip', '4', '5'].forEach(k => setNodeOp(k, '0.14'));
-      ['1', '2', '3', '4'].forEach(k => setEdgeDash(k, '100'));
+      ['1', '2', '3', 'chip', '4', '5'].forEach(k => setNodeOp(k, '0.94'));
+      ['1', '2', '3', '4'].forEach(k => setEdgeDash(k, '0'));
       return;
     }
 
