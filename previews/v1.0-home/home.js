@@ -124,10 +124,10 @@
 
   const LIVE_TABS = {
     '01': {
-      run: 'run-3bfc6838a9c6',
-      url: l => `current/investigation/${l}/index.html?live=0&detail=expanded&run=run-3bfc6838a9c6&selected=runtime_event%2Fevt-87650cfefaf7`,
-      zh: '一次修复任务的完整证据图',
-      en: 'Full evidence graph of a repair run'
+      run: 'a2a-demo · default/alice → default/bob',
+      url: l => `${catalogBase}${l}/replay.html?run=a2a-demo&lens=substrate&live=0`,
+      zh: '跨 Pod A2A 协作与内核外联证据图',
+      en: 'Cross-Pod A2A & kernel exfiltration graph'
     },
     '02': {
       run: 'run-860466af8a9a ↔ run-3bfc6838a9c6',
@@ -212,7 +212,7 @@
     lcResult: '✓ Bound to tool-e3841cd4edab · method provided_context · confidence 1',
     liveTitleA: 'Don’t trust screenshots,', liveTitleB: 'click through it.',
     liveSub: 'This is the real replay bundle — the same Workbench you run locally.',
-    wt1: 'Evidence Graph', wt2: 'Before & After Diff', wt3: 'Workspace Revisions', wt4: 'Browser Replay',
+    wt1: 'Cross-Pod Graph', wt2: 'Before & After Diff', wt3: 'Workspace Revisions', wt4: 'Browser Replay',
     winOpen: 'Open in new tab ↗',
     lfMeta: 'Real replay copy · not a screenshot',
     lfBody: 'Scroll or click nodes to inspect where each record came from.',
@@ -713,7 +713,7 @@
       if (!doc.getElementById('ap-embed')) {
         const st = doc.createElement('style');
         st.id = 'ap-embed';
-        st.textContent = '.offline-replay-bar,.wb-topbar .wb-back,.wb-topbar .wb-brand,.wb-topbar .wb-div,.wb-topbar .wb-lang,#page-tour-start,#page-tour-invite{display:none!important}';
+        st.textContent = '.offline-replay-bar,.wb-topbar .wb-back,.wb-topbar .wb-brand,.wb-topbar .wb-div,.wb-topbar .wb-lang,.wb-lens-more,#page-tour-start,#page-tour-invite{display:none!important}';
         doc.head.appendChild(st);
       }
       const dismiss = () => { try { doc.querySelector('#page-tour-invite button')?.click(); } catch {} };
@@ -874,9 +874,6 @@
       const cards = JSON.parse(document.getElementById('featured-card-data')?.textContent || '{}');
       const isEn = lang === 'en';
       if (cards.investigation?.before && cards.investigation?.after) {
-        HERO_RUNS.before.run = cards.investigation.before.run;
-        HERO_RUNS.after.run = cards.investigation.after.run;
-        LIVE_TABS['01'].run = cards.investigation.after.run;
         LIVE_TABS['02'].run = `${cards.investigation.before.run} ↔ ${cards.investigation.after.run}`;
         const invEl = document.getElementById('recCardInv');
         if (invEl) {

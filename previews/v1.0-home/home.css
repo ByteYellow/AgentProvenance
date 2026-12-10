@@ -371,12 +371,12 @@ html[lang="zh-CN"] .navy-left h2 {
   color: var(--ink);
 }
 
-/* 3D Pinned Scroll Stage — laid flat (54deg) to upright (0deg) hinge rise */
+/* 3D Pinned Scroll Stage — true perspective foreshortening (near-big, far-small) rising upright */
 .stage {
   position: relative;
   z-index: 1;
   height: 420vh;
-  margin-top: -130px;
+  margin-top: -135px;
   --enter: 0;
   overflow-x: clip;
 }
@@ -388,8 +388,6 @@ html[lang="zh-CN"] .navy-left h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  perspective: 920px;
-  perspective-origin: 50% 28%;
 }
 .stage-shell {
   position: relative;
@@ -398,6 +396,8 @@ html[lang="zh-CN"] .navy-left h2 {
   display: flex;
   align-items: center;
   justify-content: center;
+  perspective: 960px;
+  perspective-origin: 50% 24%;
 }
 .stage-window {
   width: 100%;
@@ -408,14 +408,16 @@ html[lang="zh-CN"] .navy-left h2 {
   z-index: 2;
   background: var(--surface);
   border: 1px solid rgba(20, 20, 30, calc(0.10 + 0.08 * (1 - var(--enter))));
+  border-bottom-width: calc(1px + 2px * (1 - var(--enter)));
+  border-bottom-color: rgba(15, 23, 42, calc(0.10 + 0.10 * (1 - var(--enter))));
   border-radius: 16px;
   box-shadow:
-    0 calc(46px - 32px * var(--enter)) calc(90px - 58px * var(--enter)) calc(-16px + 8px * var(--enter)) rgba(15, 23, 42, calc(0.28 - 0.18 * var(--enter))),
-    0 calc(16px - 12px * var(--enter)) calc(32px - 22px * var(--enter)) rgba(15, 23, 42, calc(0.12 - 0.07 * var(--enter))),
+    0 calc(48px - 34px * var(--enter)) calc(96px - 64px * var(--enter)) calc(-14px + 6px * var(--enter)) rgba(15, 23, 42, calc(0.30 - 0.20 * var(--enter))),
+    0 calc(16px - 12px * var(--enter)) calc(34px - 24px * var(--enter)) rgba(15, 23, 42, calc(0.14 - 0.09 * var(--enter))),
     inset 0 1px 0 rgba(255, 255, 255, calc(0.96 - 0.46 * var(--enter)));
   overflow: hidden;
-  transform-origin: 50% 58%;
-  transform: translateY(calc((1 - var(--enter)) * -18vh)) rotateX(calc((1 - var(--enter)) * 54deg)) scale(calc(0.90 + 0.10 * var(--enter)));
+  transform-origin: 50% 72%;
+  transform: translateY(calc((1 - var(--enter)) * -21.5vh)) rotateX(calc((1 - var(--enter)) * 48deg)) scale(calc(0.85 + 0.15 * var(--enter)));
   will-change: transform, box-shadow;
   animation: windowRise 0.75s var(--ease-out) 0.12s both;
 }
@@ -1011,7 +1013,7 @@ html[lang="en"] .navy-left .serif-dark { font-style: italic; font-weight: 400; }
   .stage-window, .live-win-card, .ledger-card { animation: none !important; }
   .stage { height: auto !important; margin-top: 0 !important; --enter: 1 !important; }
   .stage-pin { position: static !important; height: auto !important; padding: 0 24px !important; perspective: none !important; }
-  .stage-shell { height: auto !important; }
+  .stage-shell { height: auto !important; perspective: none !important; }
   .stage-window { height: auto !important; transform: none !important; }
   #cam { transform: none !important; transition: none !important; }
   .c-edge { opacity: 0.82 !important; stroke-dashoffset: 0 !important; stroke-dasharray: none !important; }
@@ -1034,7 +1036,7 @@ html[lang="en"] .navy-left .serif-dark { font-style: italic; font-weight: 400; }
   .hero-copy h1 { font-size: 40px; line-height: 1.08; }
   .stage { height: auto; margin-top: 0; }
   .stage-pin { position: static; height: auto; padding: 0 16px; perspective: none; }
-  .stage-shell { height: auto; }
+  .stage-shell { height: auto; perspective: none; }
   .stage-window { height: auto; transform: none !important; animation: none !important; }
   .hero-chain-body { display: block; padding: 14px 14px 18px; }
   .chain-svg-desk { display: none; }
