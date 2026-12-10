@@ -72,7 +72,7 @@ unexpected behavior, and building evaluation or audit workflows.
 
 ### Measured attribution accuracy (v1.1)
 
-When an agent runs multiple tools at once, AgentProvenance independently records what happened in the OS (processes, files, network) and matches it against tool-call records. Every match gets an explicit confidence grade (`verified`, `bound`, `inferred`, `ambiguous`, or `unknown`) — if the evidence isn't there, it says so instead of guessing by timestamp. Measured on Linux ARM64 *(native `x86_64` retest pending)*:
+When an agent runs multiple tools at once, AgentProvenance independently records what happened in the OS (processes, files, network) and matches it against tool-call records. Every match gets an explicit confidence grade (`verified`, `bound`, `inferred`, `ambiguous`, or `unknown`) — if the evidence isn't there, it says so instead of guessing by timestamp. Full 40-run coding-agent benchmarks were measured on Linux ARM64; Linux `x86_64` engineering acceptance (4-slot 100% read retention, 600/600 1 MiB flood, KVM live eBPF/TLS/audit, A2–A5 chains, and 2-run Claude Code + Codex CLI spot-checks) is archived in [v1.1.0 x86_64 acceptance](docs/benchmarks/v1.1-x86-acceptance/README.md):
 
 | What was tested | Measured result (Linux ARM64) |
 | --- | --- |
@@ -83,6 +83,7 @@ When an agent runs multiple tools at once, AgentProvenance independently records
 | **Concurrent reads/writes to the same file** (Node.js) | **`32 / 32`** attributed with **`0`** mismatches (both reads and writes verified on Linux 6.8); unmarked calls stay `unknown` |
 | **Concurrent calls to the same tool** (Pydantic AI) | **`2 / 2`** accurately bound with process handoff · **`2 / 2`** honestly marked `ambiguous` when handoff is removed |
 | **Heavy repo scanning** (512 packages, default 16 MiB + 4 MiB budget) | **`100%`** file reads kept (`73,728 / 73,728`, up from `89.67%`) · **`100%`** missing-file lookups kept (`24,576 / 24,576`) · **`600 / 600`** critical process/network/write events kept under 1 MiB flood (`0.97×` CPU) |
+| **Linux `x86_64` acceptance & client spot-checks** (KVM 6.8 + WSL2) | **`100%`** 4-slot read retention (`36,864 / 36,864`, `157.15 B/open`) · **`600 / 600`** 1 MiB flood · **`2 / 2`** live client spot-checks `CLEAN` (Claude Code `15/15`, Codex `10/10`, `0` mismatches; [report](docs/benchmarks/v1.1-x86-acceptance/README.md)) |
 
 You can inspect grades and failure reasons anytime via `agentprov doctor --attribution`, the OpenAPI HTTP endpoints, or the built-in read-only MCP tool `get_attribution`.
 

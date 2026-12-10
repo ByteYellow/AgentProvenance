@@ -163,7 +163,7 @@
     rk1: 'Tool-call attribution', rk2: 'Wrong bindings', rs2: '0 / 10,024 paired external false positives',
     rk3: 'Large-repo scan retention', rs3: '73,728 / 73,728 · 0.97× CPU',
     rk4: 'Concurrent same-file calls', rs4: 'Thread & generation resolved per call',
-    resFoot: '40-task attribution benchmark measured on Linux ARM64; Linux x86_64 verified live for Sensor, 4-slot retention & TLS',
+    resFoot: '40-task attribution benchmark measured on Linux ARM64; Linux x86_64 verified for 100% 4-slot retention, 600/600 flood, TLS/audit & 2-run client spot-checks',
     hTitleA: 'Both ledgers,', hTitleB: 'must agree.',
     hSub: 'Executors and the OS kernel keep separate ledgers and verify every hop.',
     s1t: 'Record dispatch identity', s1b: 'The executor records dispatch identity before releasing the tool.',
