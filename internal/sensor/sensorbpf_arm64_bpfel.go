@@ -154,6 +154,7 @@ const (
 	sensorbpfMapDrops                 = "drops"
 	sensorbpfMapEvents                = "events"
 	sensorbpfMapExitedGroups          = "exited_groups"
+	sensorbpfMapOpenScratch           = "open_scratch"
 	sensorbpfMapOrdinaryEvents        = "ordinary_events"
 	sensorbpfMapSslEpochs             = "ssl_epochs"
 	sensorbpfMapSslReadBufs           = "ssl_read_bufs"
@@ -285,6 +286,7 @@ type sensorbpfMapSpecs struct {
 	Drops             *ebpf.MapSpec `ebpf:"drops"`
 	Events            *ebpf.MapSpec `ebpf:"events"`
 	ExitedGroups      *ebpf.MapSpec `ebpf:"exited_groups"`
+	OpenScratch       *ebpf.MapSpec `ebpf:"open_scratch"`
 	OrdinaryEvents    *ebpf.MapSpec `ebpf:"ordinary_events"`
 	SslEpochs         *ebpf.MapSpec `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.MapSpec `ebpf:"ssl_read_bufs"`
@@ -333,6 +335,7 @@ type sensorbpfMaps struct {
 	Drops             *ebpf.Map `ebpf:"drops"`
 	Events            *ebpf.Map `ebpf:"events"`
 	ExitedGroups      *ebpf.Map `ebpf:"exited_groups"`
+	OpenScratch       *ebpf.Map `ebpf:"open_scratch"`
 	OrdinaryEvents    *ebpf.Map `ebpf:"ordinary_events"`
 	SslEpochs         *ebpf.Map `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.Map `ebpf:"ssl_read_bufs"`
@@ -353,6 +356,7 @@ func (m *sensorbpfMaps) Close() error {
 		m.Drops,
 		m.Events,
 		m.ExitedGroups,
+		m.OpenScratch,
 		m.OrdinaryEvents,
 		m.SslEpochs,
 		m.SslReadBufs,
