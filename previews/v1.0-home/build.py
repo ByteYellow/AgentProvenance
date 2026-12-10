@@ -88,16 +88,19 @@ def build_home_pages(target, archive_root):
     }
     media_dir = target / "refined-media"
     media_dir.mkdir(exist_ok=True)
-    for lang in ("zh-CN", "en"):
-        shutil.copy2(BASE / "media" / f"team-{lang}.png", media_dir / f"team-{lang}.png")
+    for asset in sorted((BASE / "media").glob("*.png")):
+        shutil.copy2(asset, media_dir / asset.name)
     (target / browser["png"]["asset"]).write_bytes(png)
 
     shutil.copy2(BASE / "home.css", target / "home.css")
     shutil.copy2(BASE / "home.js", target / "home.js")
     brand_dir = target / "brand"
     brand_dir.mkdir(exist_ok=True)
-    for name in ("favicon.svg", "favicon-32.png", "apple-touch-icon-180.png"):
-        shutil.copy2(REPO / "docs/assets/brand" / name, brand_dir / name)
+    for asset in sorted((REPO / "docs/assets/brand").iterdir()):
+        if asset.is_file():
+            shutil.copy2(asset, brand_dir / asset.name)
+    for name in ("index.html", "original-ref.jpg"):
+        shutil.copy2(BASE / "brand" / name, brand_dir / name)
     data = json.dumps(cards, separators=(",", ":")).replace("<", "\\u003c")
     catalog_dir = archive_root.relative_to(target)
     catalog_base = catalog_dir.as_posix() + "/" if catalog_dir.parts else ""

@@ -26,13 +26,14 @@
       }
     }
     if (kind() === 'library') {
-      add('.hero-actions a', '先看一次修复前后对比', 'Start with a before/after comparison', '这里直接打开两次执行的文件差异，先看发生了什么变化。', 'This opens both runs on their file differences. Start with what changed.');
-      add('[data-case="investigation"] .actions-row', '从故事进入证据', 'From a case to its evidence', '主按钮进入实录；“案例经过”介绍任务背景、调查顺序和相关记录。', 'The main button opens the recording. Case details gives you the task, investigation path and related records.');
-      add('[data-case="remote"] .sub-links', '查看相关实录和指南', 'Find related recordings and guides', '每张卡片下方都有与该案例相关的文档或实录。这里可以打开 Claude 或 Kata 的工作区记录。', 'Each card links to relevant guides and runs. Here you can open the Claude or Kata workspace recording.');
-      add('#topics .section-head', '按问题找专题', 'Explore by topic', '从这里找安全调查、关联方法和 AI 研判的实录与接入说明。', 'Find recordings and guides for security investigations, evidence relationships and AI evaluation.');
-      add('#archive .chapter-btn', '查找其他案例', 'Browse the archive', '按分类查看 Linux x86、历史调查和采集档位，打开具体记录或下载可用的离线包。', 'Browse Linux x86, historical cases and capture presets. Open a recording or download an available offline copy.');
-      add('#capture h2', '录一次自己的任务', 'Record your own task', '快速开始给出本地命令。录制完成后可以用相同的工作台查看自己的证据。', 'The quick start shows the local commands. Then use the workbench to explore your own evidence.');
-      add(matchMedia('(max-width:600px)').matches ? '#capture a[href*="/guides/quickstart."]' : '.top-nav a[href*="/guides/start."]', '从这里看文档', 'Find the documentation', '从快速开始、部署到接入指南，文档按任务组织。随时可以从页首重新打开导览。', 'Find setup, deployment and integration guides by task. Reopen the tour from the header anytime.');
+      add('#heroOpenBtn', '进入真实证据工作台', 'Open the Evidence Workbench', '点击即可在新窗口或本页回放中追踪真实修复前后的完整证据图。', 'Open the interactive provenance graph for the real repair recording.');
+      add('#stageWindow', '3D 滚动链路拆解', 'Scroll-driven provenance walkthrough', '向下滚动逐跳展开：工具调用、受控容器、内核进程到文件写入与修复对比。', 'Scroll through dispatch, isolated container, kernel process, file write and after-repair comparison.');
+      add('#results .res-grid', '实测覆盖与零错绑', 'Verified attribution coverage', '40 场 Linux ARM64 任务实现 98.47% 调用归因、大仓 100% 留存且外部误入为 0。', '40 Linux ARM64 tasks: 98.47% attribution, 100% repo-scan retention, zero wrong bindings.');
+      add('#ledgerCard', '双账本逐跳核对', 'Dual-ledger reconciliation', '执行器登记与内核独立记录逐行比对，缺证据自动降级绝不虚标。', 'Executor receipts and kernel witnesses reconcile hop by hop; thin evidence degrades explicitly.');
+      add('#live', '嵌入实时回放副本', 'Interactive replay window', '可直接在本页切换证据图、修复前后对比、工作区版本与 Browser 实录。', 'Switch live workbench tabs right on the page without installing anything.');
+      add('#harness', '免改码框架与运行时接入', 'Integrations without rewrites', '涵盖 Claude Code、Codex、Python、Node.js、Go 与 MCP 协议。', 'Covers Claude Code, Codex, Python, Node.js, Go and MCP with verifiable receipts.');
+      add('#install', '三行命令本地录制', 'Start recording locally', '在本地运行 doctor、launch 与归因诊断即可导出可离线核验的回放包。', 'Run doctor, launch and attribution diagnostics to capture offline-verifiable bundles.');
+      add(matchMedia('(max-width:980px)').matches ? '#install a[href*="guides/start.html"]' : '.capsule-nav a[href*="guides/start.html"]', '从这里看文档', 'Find the documentation', '从快速开始、部署到接入指南，文档按任务组织。随时可以从页首重新打开导览。', 'Find setup, deployment and integration guides by task. Reopen the tour from the header anytime.');
       return out;
     }
     add('#wb-runsel','先确认执行记录','Choose the run','切换这里会换掉整份证据。先核对任务和运行，再看具体事件。','This selects the whole evidence set. Check the run before investigating individual events.');
