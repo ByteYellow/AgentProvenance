@@ -394,6 +394,8 @@ func resolveWindow(db Queryer, raw RawIdentity, method, source, matchExpr string
 	if runID != "" {
 		sb.WriteString("run_id = ? AND ")
 		args = append(args, runID)
+	} else {
+		sb.WriteString("NOT EXISTS (SELECT 1 FROM local_imported_runs r WHERE r.run_id = execution_context_bindings.run_id) AND ")
 	}
 	sb.WriteString(matchExpr)
 	args = append(args, matchArgs...)
@@ -406,6 +408,9 @@ func resolveWindow(db Queryer, raw RawIdentity, method, source, matchExpr string
 		return Match{}, false, fmt.Errorf("invalid event timestamp: %w", err)
 	}
 	rows, err := db.Query(sb.String(), args...)
+	if err != nil && runID == "" && strings.Contains(err.Error(), "no such table: local_imported_runs") {
+		rows, err = db.Query("SELECT "+bindingColumns+" FROM execution_context_bindings WHERE "+matchExpr, args...)
+	}
 	if err != nil {
 		return Match{}, false, err
 	}

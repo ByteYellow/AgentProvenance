@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 type CorrelationReportOptions struct {
 	RunID               string
 	EventID             string
+	SkipIntegrity       bool
 	RegisteredExecutors func([]EventRecord, map[string]*NativeLaunchEvidence) ([]ExecutorRegistrationStatus, error) `json:"-"`
 }
 
@@ -134,8 +136,12 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 	for i := range registrations {
 		registrations[i].Reasons = registrationReasons(registrations[i].Issues)
 	}
+	preBindings, preAttemptEdges, err := preloadCorrelationLookups(db, events)
+	if err != nil {
+		return CorrelationReport{}, err
+	}
 	for _, event := range events {
-		item, err := buildCorrelationEvidence(db, event)
+		item, err := buildCorrelationEvidenceCached(db, event, preBindings, preAttemptEdges)
 		if err != nil {
 			return CorrelationReport{}, err
 		}
@@ -173,12 +179,113 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 		Items:                 items,
 		ExecutorRegistrations: registrations,
 	}
-	resultSetID, pageHash, err := correlationReportIntegrity(report)
-	if err == nil {
-		report.ResultSetID = resultSetID
-		report.PageHash = pageHash
+	if !opts.SkipIntegrity {
+		resultSetID, pageHash, err := correlationReportIntegrity(report)
+		if err == nil {
+			report.ResultSetID = resultSetID
+			report.PageHash = pageHash
+		}
 	}
 	return report, nil
+}
+
+type attemptEdgeRow struct {
+	fromID        string
+	sourceEventID string
+}
+
+type attemptEdgeKey struct {
+	runID string
+	toID  string
+}
+
+func preloadCorrelationLookups(db *sql.DB, events []EventRecord) (map[string]correlation.Binding, map[attemptEdgeKey][]attemptEdgeRow, error) {
+	if db == nil || len(events) == 0 {
+		return nil, nil, nil
+	}
+	bindingIDs := make([]string, 0)
+	seenBinding := make(map[string]struct{})
+	attemptTargetsByRun := make(map[string][]string)
+	seenAttempt := make(map[attemptEdgeKey]struct{})
+	for _, event := range events {
+		if recorded, hasRecorded := recordedCorrelation(event.Payload); hasRecorded && recorded.BindingID != "" {
+			if _, ok := seenBinding[recorded.BindingID]; !ok {
+				seenBinding[recorded.BindingID] = struct{}{}
+				bindingIDs = append(bindingIDs, recorded.BindingID)
+			}
+		}
+		if event.RunID != "" && strings.Contains(event.Payload, `"attempt_id"`) {
+			k := attemptEdgeKey{runID: event.RunID, toID: "runtime_event/" + event.ID}
+			if _, ok := seenAttempt[k]; !ok {
+				seenAttempt[k] = struct{}{}
+				attemptTargetsByRun[event.RunID] = append(attemptTargetsByRun[event.RunID], k.toID)
+			}
+		}
+	}
+
+	bindings := make(map[string]correlation.Binding, len(bindingIDs))
+	for chunk := range slices.Chunk(bindingIDs, 512) {
+		raw, err := json.Marshal(chunk)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, err := db.Query(`SELECT id, run_id, session_id, attempt_id, tool_call_id, process_id, container_id, cgroup_id, root_pid, pid, started_at, ended_at, binding_source, confidence
+			FROM execution_context_bindings WHERE id IN (SELECT value FROM json_each(?))`, string(raw))
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var b correlation.Binding
+			if err := rows.Scan(&b.ID, &b.RunID, &b.SessionID, &b.AttemptID, &b.ToolCallID, &b.ProcessID, &b.ContainerID, &b.CgroupID, &b.RootPID, &b.PID, &b.StartedAt, &b.EndedAt, &b.BindingSource, &b.Confidence); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			b.ConfidenceSet = true
+			bindings[b.ID] = b
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	attemptEdges := make(map[attemptEdgeKey][]attemptEdgeRow, len(seenAttempt))
+	for runID, toIDs := range attemptTargetsByRun {
+		for chunk := range slices.Chunk(toIDs, 512) {
+			raw, err := json.Marshal(chunk)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, toID := range chunk {
+				// Record queried keys as present (empty slice means 0 edges in DB).
+				k := attemptEdgeKey{runID: runID, toID: toID}
+				if _, ok := attemptEdges[k]; !ok {
+					attemptEdges[k] = nil
+				}
+			}
+			rows, err := db.Query(`SELECT to_id, from_id, COALESCE(source_event_id,'') FROM graph_edges
+				WHERE run_id=? AND edge_type='runtime_attempt_event' AND to_id IN (SELECT value FROM json_each(?))`, runID, string(raw))
+			if err != nil {
+				return nil, nil, err
+			}
+			for rows.Next() {
+				var toID, fromID, sourceEventID string
+				if err := rows.Scan(&toID, &fromID, &sourceEventID); err != nil {
+					rows.Close()
+					return nil, nil, err
+				}
+				k := attemptEdgeKey{runID: runID, toID: toID}
+				attemptEdges[k] = append(attemptEdges[k], attemptEdgeRow{fromID: fromID, sourceEventID: sourceEventID})
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	return bindings, attemptEdges, nil
 }
 
 func correlationReportEvents(db *sql.DB, opts CorrelationReportOptions) ([]EventRecord, error) {
@@ -207,6 +314,10 @@ func correlationReportEvents(db *sql.DB, opts CorrelationReportOptions) ([]Event
 }
 
 func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidence, error) {
+	return buildCorrelationEvidenceCached(db, event, nil, nil)
+}
+
+func buildCorrelationEvidenceCached(db *sql.DB, event EventRecord, preBindings map[string]correlation.Binding, preAttemptEdges map[attemptEdgeKey][]attemptEdgeRow) (CorrelationEvidence, error) {
 	recorded, hasRecorded := recordedCorrelation(event.Payload)
 	bindingID := recorded.BindingID
 	if !hasRecorded && correlationStatus(event) == "resolved" {
@@ -229,9 +340,17 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 	}
 	var binding *CorrelationBinding
 	if bindingID != "" {
-		found, ok, err := correlation.GetBinding(db, bindingID)
-		if err != nil {
-			return CorrelationEvidence{}, err
+		var found correlation.Binding
+		var ok bool
+		if preBindings != nil {
+			found, ok = preBindings[bindingID]
+		}
+		if !ok {
+			var err error
+			found, ok, err = correlation.GetBinding(db, bindingID)
+			if err != nil {
+				return CorrelationEvidence{}, err
+			}
 		}
 		// Keep the recorded ID, but never follow a stale or imported pointer
 		// across the boundary of the event's Run.
@@ -256,7 +375,7 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 	attemptID := ""
 	if match.Status == "resolved" || match.Status == "provided" {
 		var err error
-		attemptID, err = recordedEventAttempt(db, event)
+		attemptID, err = recordedEventAttemptCached(db, event, preAttemptEdges)
 		if err != nil {
 			return CorrelationEvidence{}, err
 		}
@@ -284,6 +403,10 @@ func buildCorrelationEvidence(db *sql.DB, event EventRecord) (CorrelationEvidenc
 // Report the decision persisted for this event, not the current attempt of a
 // mutable tool call or binding. A partial import may retain only one half.
 func recordedEventAttempt(db *sql.DB, event EventRecord) (string, error) {
+	return recordedEventAttemptCached(db, event, nil)
+}
+
+func recordedEventAttemptCached(db *sql.DB, event EventRecord, preAttemptEdges map[attemptEdgeKey][]attemptEdgeRow) (string, error) {
 	if event.RunID == "" || !strings.Contains(event.Payload, `"attempt_id"`) {
 		return "", nil
 	}
@@ -294,6 +417,19 @@ func recordedEventAttempt(db *sql.DB, event EventRecord) (string, error) {
 	}
 	if json.Unmarshal([]byte(event.Payload), &envelope) != nil || envelope.AttemptID == "" || envelope.RolloutID == nil || len(envelope.Payload) == 0 {
 		return "", nil
+	}
+	if preAttemptEdges != nil {
+		if rows, ok := preAttemptEdges[attemptEdgeKey{runID: event.RunID, toID: "runtime_event/" + event.ID}]; ok {
+			if len(rows) == 0 {
+				return "", nil
+			}
+			for _, r := range rows {
+				if r.fromID != envelope.AttemptID || r.sourceEventID != event.ID {
+					return "", nil
+				}
+			}
+			return envelope.AttemptID, nil
+		}
 	}
 	var backed bool
 	err := db.QueryRow(`SELECT COALESCE(min(from_id = ? AND source_event_id = ?),0) FROM graph_edges

@@ -1,6 +1,8 @@
 package hooksbridge
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -233,4 +235,103 @@ func TestRuntimeT2MatchesWrappedNativeEBPFFileWriteAndStringMonotonicNS(t *testi
 		}
 	}
 	t.Fatal("missing ev-real-write in correlation report")
+}
+
+func TestRuntimeT2RealIngestJSONLEndToEndParity(t *testing.T) {
+	root := t.TempDir()
+	paths, err := store.Init(filepath.Join(root, ".agentprov"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const runID = "run-t2-pipeline"
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(
+		`INSERT INTO tool_calls(id,run_id,session_id,command,status,created_at,started_at,ended_at) VALUES(?,?,?,?,?,?,?,?)`,
+		"call-pipe-1", runID, "sess-pipe", "python_worker", "completed", now, now, now,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate real Linux eBPF sensor wire JSONL (wrapped on ingest into {"raw":...},
+	// write open -> event_type="file_write", string monotonic_ns).
+	wirePath := filepath.Join(root, "sensor.jsonl")
+	wireLine := `{"event_type":"file_open","source":"agentprov_ebpf","pid":9600,"tgid":9600,"tid":9601,"process_id":"boot:9600:1","cgroup_id":"cg-pipe","path":"/ws/report.md","mode":"write","comm":"python3","monotonic_ns":"444555666777","timestamp":"` + now + `"}` + "\n"
+	if err := os.WriteFile(wirePath, []byte(wireLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := telemetry.IngestJSONL(db, telemetry.JSONLIngestOptions{
+		Format: "native",
+		Path:   wirePath,
+		RunID:  runID,
+	})
+	if err != nil || res.Ingested != 1 {
+		t.Fatalf("IngestJSONL: %+v err=%v", res, err)
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IngestRuntimeHandoffReceiptsWithPin(tx, []correlation.RuntimeHandoffReceipt{
+		{
+			Schema: correlation.RuntimeHandoffSchema, Runtime: "python", Mode: "thread_pool_executor",
+			RunID: runID, SessionID: "sess-pipe", CallID: "call-pipe-1", Generation: 11,
+			ProcessID: "boot:9600:1", PID: 9600, WorkerTID: 9601,
+			Operation: "open_write", Target: "/ws/report.md",
+			SubmitNS: 444555666000, WorkerEnterNS: 444555666100, WorkerExitNS: 444555666999,
+		},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := CorrelateSyscallsWithReport(db, runID)
+	if err != nil || rep.RuntimeT2Edges != 1 {
+		t.Fatalf("CorrelateSyscallsWithReport: %+v err=%v", rep, err)
+	}
+
+	crTel, err := telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crHB, err := BuildEventCorrelationReport(t.Context(), db, telemetry.CorrelationReportOptions{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := telemetry.ListEventsPage(db, telemetry.ListOptions{Filter: telemetry.Filter{RunID: runID, Type: "file_write"}, Limit: 10})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("ListEventsPage: %+v err=%v", page, err)
+	}
+	if err := telemetry.AttachAttribution(db, page.Events); err != nil {
+		t.Fatal(err)
+	}
+
+	var telItem, hbItem *telemetry.CorrelationEvidence
+	for i := range crTel.Items {
+		if crTel.Items[i].Event.Type == "file_write" {
+			telItem = &crTel.Items[i]
+		}
+	}
+	for i := range crHB.Items {
+		if crHB.Items[i].Event.Type == "file_write" {
+			hbItem = &crHB.Items[i]
+		}
+	}
+	if telItem == nil || hbItem == nil || page.Events[0].Attribution == nil {
+		t.Fatalf("missing file_write across readback layers: tel=%v hb=%v attach=%v", telItem, hbItem, page.Events[0].Attribution)
+	}
+	if telItem.Attribution.Grade != correlation.Bound || telItem.Attribution.Mechanism != correlation.MechanismInProcess || telItem.Match.Status != "resolved" || telItem.ResolvedContext.ToolCallID != "call-pipe-1" {
+		t.Fatalf("telemetry readback mismatch: grade=%s mech=%s match=%+v ctx=%+v", telItem.Attribution.Grade, telItem.Attribution.Mechanism, telItem.Match, telItem.ResolvedContext)
+	}
+	if hbItem.Attribution.Grade != telItem.Attribution.Grade || hbItem.Match.Status != telItem.Match.Status || page.Events[0].Attribution.Grade != telItem.Attribution.Grade || page.Events[0].Attribution.Mechanism != telItem.Attribution.Mechanism {
+		t.Fatalf("cross-layer parity mismatch: tel=%+v hb=%+v attach=%+v", telItem.Attribution, hbItem.Attribution, page.Events[0].Attribution)
+	}
 }

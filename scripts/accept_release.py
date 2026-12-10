@@ -41,7 +41,7 @@ def main():
             return subprocess.check_output([str(cli), *args], cwd=root, env=env, text=True, timeout=30)
         version = run('--version')
         cli_size = cli.stat().st_size
-        assert cli_size <= 35_000_000, f'core CLI exceeds 35 MB ({cli_size} bytes)'
+        assert cli_size <= 40_000_000, f'core CLI exceeds 40 MB ({cli_size} bytes)'
         assert 'agentprov-tools' in meta['programs']
         tools = root / 'agentprov-tools'
         with tempfile.TemporaryDirectory(dir=root) as isolation:

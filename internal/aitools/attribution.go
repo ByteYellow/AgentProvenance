@@ -83,8 +83,9 @@ func attributionTool() Tool {
 				offset = n
 			}
 			report, err := hooksbridge.BuildEventCorrelationReport(context.Background(), db, telemetry.CorrelationReportOptions{
-				RunID:   runID,
-				EventID: eventID,
+				RunID:         runID,
+				EventID:       eventID,
+				SkipIntegrity: true,
 			})
 			if err != nil {
 				return nil, err

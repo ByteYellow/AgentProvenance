@@ -350,3 +350,24 @@ func TestExecutionLinksRejectValidButUnpinnedSignatures(t *testing.T) {
 		t.Fatalf("self-supplied verifier replaced the configured key: %v", err)
 	}
 }
+
+func TestDeliveryReceiverRejectsSmuggledSourceAdmissionInBundle(t *testing.T) {
+	f := testDelivery(t)
+	anchorDelivery(t, f)
+	if _, err := (provenance.ObjectStore{DB: f.sender.Ledger.DB, Paths: f.sender.Paths}).PutExternalObject(provenance.ExternalObjectInput{
+		Type: sourceAdmissionType, RunID: f.report.Attempt.LocalRunID, SourceID: "smuggled-key",
+		Payload: map[string]any{"schema_version": SourceAdmissionSchema},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := f.prepare(t, "smuggled-admission")
+	file, err := os.Open(d.BundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.receiver.Receive(context.Background(), IdentityOf(f.report.Attempt), d.Envelope, file)
+	file.Close()
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected DeliveryReceiver to reject smuggled execution_source_admission, got %v", err)
+	}
+}

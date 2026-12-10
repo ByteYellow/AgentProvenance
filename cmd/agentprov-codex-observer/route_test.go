@@ -87,3 +87,28 @@ func TestObserverDoesNotCreateOwnersForUnusableHandles(t *testing.T) {
 		t.Fatal("changed stock routing")
 	}
 }
+
+func TestExcessFinishedWorkersAreEvictedAndMarkedReaped(t *testing.T) {
+	r := routes{workers: map[string]*worker{}, limit: 1, ready: true}
+	spawn := func(h string, _ json.RawMessage) (*worker, error) {
+		return &worker{receipt: observation{Handle: h}}, nil
+	}
+	var made []*worker
+	for _, h := range []string{"10", "11", "12", "13"} {
+		w, ok, _ := r.pick("process/start", h, json.RawMessage("1"), spawn)
+		if !ok || w == nil {
+			t.Fatalf("failed to allocate worker for %s", h)
+		}
+		w.finished.Store(true)
+		made = append(made, w)
+	}
+	if !made[0].reaped.Load() {
+		t.Fatal("expected oldest finished worker beyond 2*limit to be evicted and marked reaped")
+	}
+	if r.workers["10"] != nil {
+		t.Fatal("expected evicted handle 10 to be removed from active worker map")
+	}
+	if len(r.workers) > 3 {
+		t.Fatalf("expected bounded retained finished workers, got %d", len(r.workers))
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/byteyellow/agentprovenance/internal/store"
@@ -110,6 +111,12 @@ func (s Service) ImportBundleStrictWithCommit(ctx context.Context, path, expecte
 			if err := copyStrictRows(ctx, tx, source, table, archive); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS local_imported_runs (run_id TEXT PRIMARY KEY, imported_at TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO local_imported_runs(run_id, imported_at) VALUES(?, ?)`, expectedRun, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
 		}
 		if commit != nil {
 			return commit(tx, filepath.Join(archive, "bundle.json"))

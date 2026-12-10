@@ -1,11 +1,15 @@
 package aitools
 
 import (
+	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/hooksbridge"
 	"github.com/byteyellow/agentprovenance/internal/store"
 	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
@@ -229,8 +233,16 @@ func TestGetAttributionTool(t *testing.T) {
 	if !ok {
 		t.Fatalf("unexpected type %T", raw)
 	}
-	if rep.TotalItems != 2 || rep.ReturnedItems != 1 || !rep.Truncated {
+	if rep.TotalItems != 2 || rep.ReturnedItems != 1 || !rep.Truncated || rep.NextCursor != "1" {
 		t.Fatalf("unexpected pagination summary: %+v", rep)
+	}
+	rawP2, err := Dispatch(db, "get_attribution", map[string]any{"run": "run-attr", "limit": float64(1), "cursor": rep.NextCursor})
+	if err != nil {
+		t.Fatalf("get_attribution page 2: %v", err)
+	}
+	repP2 := rawP2.(AttributionToolReport)
+	if repP2.ReturnedItems != 1 || repP2.Truncated || repP2.NextCursor != "" {
+		t.Fatalf("unexpected page 2 summary: %+v", repP2)
 	}
 	if rep.EventGrades["bound"] != 1 || rep.EventGrades["unknown"] != 1 {
 		t.Fatalf("unexpected grade counts: %+v", rep.EventGrades)
@@ -251,4 +263,78 @@ func TestGetAttributionTool(t *testing.T) {
 	if _, err := Dispatch(db, "get_attribution", map[string]any{"run": "run-attr", "grade": "bogus"}); err == nil {
 		t.Fatal("expected error for invalid grade filter")
 	}
+}
+
+func TestAttributionToolRealIngestJSONLT2Parity(t *testing.T) {
+	root := t.TempDir()
+	paths, err := store.Init(filepath.Join(root, ".agentprov"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const runID = "run-mcp-t2"
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(
+		`INSERT INTO tool_calls(id,run_id,session_id,command,status,created_at,started_at,ended_at) VALUES(?,?,?,?,?,?,?,?)`,
+		"call-mcp-1", runID, "sess-mcp", "python_worker", "completed", now, now, now,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	wirePath := filepath.Join(root, "sensor.jsonl")
+	wireLine := `{"event_type":"file_open","source":"agentprov_ebpf","pid":9700,"tgid":9700,"tid":9701,"process_id":"boot:9700:1","cgroup_id":"cg-mcp","path":"/ws/mcp.txt","mode":"write","comm":"python3","monotonic_ns":"555666777888","timestamp":"` + now + `"}` + "\n"
+	if err := os.WriteFile(wirePath, []byte(wireLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := telemetry.IngestJSONL(db, telemetry.JSONLIngestOptions{Format: "native", Path: wirePath, RunID: runID}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hooksbridge.IngestRuntimeHandoffReceiptsWithPin(tx, []correlation.RuntimeHandoffReceipt{
+		{
+			Schema: correlation.RuntimeHandoffSchema, Runtime: "python", Mode: "thread_pool_executor",
+			RunID: runID, SessionID: "sess-mcp", CallID: "call-mcp-1", Generation: 3,
+			ProcessID: "boot:9700:1", PID: 9700, WorkerTID: 9701,
+			Operation: "open_write", Target: "/ws/mcp.txt",
+			SubmitNS: 555666777000, WorkerEnterNS: 555666777100, WorkerExitNS: 555666777999,
+		},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hooksbridge.CorrelateSyscallsWithReport(db, runID); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := Dispatch(db, "get_attribution", map[string]any{"run": runID})
+	if err != nil {
+		t.Fatalf("get_attribution: %v", err)
+	}
+	rep := raw.(AttributionToolReport)
+	if rep.EventGrades["bound"] != 1 || rep.EventMechanisms["in_process"] != 1 {
+		t.Fatalf("unexpected MCP attribution summary: %+v", rep)
+	}
+	var found bool
+	for _, item := range rep.Items {
+		if item.Event.Type == "file_write" {
+			found = true
+			if item.Attribution.Grade != correlation.Bound || item.Match.Status != "resolved" || item.ResolvedContext.ToolCallID != "call-mcp-1" {
+				t.Fatalf("unexpected MCP T2 item: %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing file_write item in get_attribution output")
+	}
+	_ = context.Background()
 }

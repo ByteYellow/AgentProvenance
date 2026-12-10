@@ -58,10 +58,49 @@ func frame(r *bufio.Reader) ([]byte, error) {
 
 type routes struct {
 	workers    map[string]*worker
+	order      []string
 	shared     map[string]bool
 	limit      int
 	ready      bool
 	sharedOnly bool
+}
+
+func (r *routes) retireExcessFinished() {
+	if r.limit <= 0 {
+		return
+	}
+	finished := 0
+	for _, h := range r.order {
+		if w := r.workers[h]; w != nil && !w.reused && w.finished.Load() {
+			finished++
+		}
+	}
+	capLimit := 2 * r.limit
+	if finished <= capLimit {
+		return
+	}
+	kept := r.order[:0]
+	for _, h := range r.order {
+		w := r.workers[h]
+		if w == nil {
+			continue
+		}
+		if finished > capLimit && !w.reused && w.finished.Load() {
+			delete(r.workers, h)
+			finished--
+			if !w.reaped.Swap(true) {
+				if w.in != nil {
+					_ = w.in.Close()
+				}
+				if w.cmd != nil {
+					go func(old *worker) { _ = old.cmd.Wait() }(w)
+				}
+			}
+			continue
+		}
+		kept = append(kept, h)
+	}
+	r.order = kept
 }
 
 // nil means forward unchanged to the original server. Never retry a start that has been sent.
@@ -109,6 +148,8 @@ func (r *routes) pick(method, handle string, id json.RawMessage, spawn func(stri
 		return nil, false, false
 	}
 	r.workers[handle] = w
+	r.order = append(r.order, handle)
+	r.retireExcessFinished()
 	return w, true, false
 }
 
@@ -124,6 +165,7 @@ type worker struct {
 	invalidated bool
 	exited      atomic.Bool
 	finished    atomic.Bool
+	reaped      atomic.Bool
 }
 
 func invalidation(method string, duplicate, exited bool) string {
@@ -275,7 +317,9 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 	defer func() {
 		close(closing)
 		for _, w := range all {
-			w.in.Close()
+			if w.in != nil && !w.reaped.Load() {
+				_ = w.in.Close()
+			}
 		}
 		timer := time.AfterFunc(2*time.Second, cancel)
 		pumps.Wait()
@@ -292,7 +336,9 @@ func serve(ctx context.Context, binary string, n int, base observation, receipts
 		timer.Stop()
 		cancel()
 		for _, w := range all {
-			_ = w.cmd.Wait()
+			if w.cmd != nil && !w.reaped.Swap(true) {
+				_ = w.cmd.Wait()
+			}
 		}
 	}()
 	record := func(o observation, state string) {

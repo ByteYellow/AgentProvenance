@@ -800,6 +800,12 @@ func ensureSchemaTx(db *sql.Tx) error {
 			run_id TEXT NOT NULL, epoch TEXT NOT NULL, sha256 TEXT NOT NULL, body TEXT NOT NULL,
 			PRIMARY KEY(run_id, epoch)
 		);`,
+		// Imported runs stay available for query and replay, but their context
+		// bindings must never hijack live local host sensor correlation.
+		`CREATE TABLE IF NOT EXISTS local_imported_runs (
+			run_id TEXT PRIMARY KEY,
+			imported_at TEXT NOT NULL
+		);`,
 		`CREATE INDEX IF NOT EXISTS idx_codex_executor_registration_run ON provenance_objects(run_id,hash)
 			WHERE object_type='codex_executor_registration';`,
 		// Unified graph-attached signal model (the infra contract).

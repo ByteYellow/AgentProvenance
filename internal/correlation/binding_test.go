@@ -440,3 +440,60 @@ func TestBindingRejectsInvalidIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedRunBindingsExcludedFromLiveHostResolution(t *testing.T) {
+	paths, err := store.Init(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Record a local active binding and a perpetual open binding from an imported run
+	// on the exact same cgroup_id / container_id / pid.
+	if _, err := RecordBinding(db, Binding{
+		ID: "local-b", RunID: "run-local", SessionID: "sess-local", ToolCallID: "call-local",
+		CgroupID: "cg-shared", ContainerID: "ctr-shared", PID: 7777,
+		StartedAt: "2026-09-19T00:00:00Z", BindingSource: "local_hook",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordBinding(db, Binding{
+		ID: "remote-b", RunID: "run-remote-imported", SessionID: "sess-remote", ToolCallID: "call-remote",
+		CgroupID: "cg-shared", ContainerID: "ctr-shared", PID: 7777,
+		StartedAt: "2026-09-19T00:00:00Z", BindingSource: "remote_import",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO local_imported_runs(run_id, imported_at) VALUES('run-remote-imported', '2026-09-19T00:00:01Z')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Untargeted live host sensor lookup (RunID == "") must ignore imported run bindings
+	// and cleanly resolve to the local binding without hijacking or Ambiguous veto.
+	m, ok, err := Resolve(db, RawIdentity{
+		RunID:       "",
+		CgroupID:    "cg-shared",
+		ContainerID: "ctr-shared",
+		PID:         7777,
+		Timestamp:   "2026-09-19T00:00:10Z",
+	})
+	if err != nil || !ok || m.ID != "local-b" || m.Ambiguous {
+		t.Fatalf("live resolution polluted by imported run binding: ok=%v err=%v match=%+v", ok, err, m)
+	}
+
+	// Targeted query/replay with explicit RunID == "run-remote-imported" still resolves it.
+	mr, ok, err := Resolve(db, RawIdentity{
+		RunID:       "run-remote-imported",
+		CgroupID:    "cg-shared",
+		ContainerID: "ctr-shared",
+		PID:         7777,
+		Timestamp:   "2026-09-19T00:00:10Z",
+	})
+	if err != nil || !ok || mr.ID != "remote-b" {
+		t.Fatalf("explicit imported run query should resolve: ok=%v err=%v match=%+v", ok, err, mr)
+	}
+}
