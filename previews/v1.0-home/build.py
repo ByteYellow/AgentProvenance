@@ -197,7 +197,7 @@ def build_home_pages(target, archive_root):
                 '<div class="demo-brand-group">'
                 f'<a class="brand" aria-label="{brand_aria}" href="{home_href}">'
                 f'{ap_mark_svg}<h1><b>Agent</b>Provenance</h1></a>'
-                f'<span class="demo-crumb">/ {crumb_txt}</span>'
+                f'<span class="demo-crumb">{crumb_txt}</span>'
                 '</div>'
                 f'<nav class="demo-capsule" aria-label="{nav_aria}">'
                 f'{nav_item("demos", "library.html")}'
