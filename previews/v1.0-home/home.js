@@ -331,7 +331,7 @@
             <article class="topic-card">
               <span class="topic-kicker"><span class="topic-ic blue">${icon('cpu')}</span>${t('v1.1 归因实测与扩展', 'v1.1 Accuracy & frameworks')}</span>
               <h3>${t('并发调用怎么分清谁改了文件？', 'Which concurrent tool call changed that file?')}</h3>
-              <p>${t('Linux ARM64 30 场真实任务实测：Claude Code 任务 94.97% / 调用 92.26%、Codex 94.14% / 73.36%，错绑 0；大仓扫盘 100% 留存，并发同文件 32/32 准确，并支持任意自研框架轻量接入。', 'Measured on Linux ARM64 (30 real tasks): Claude Code 94.97% / 92.26%, Codex 94.14% / 73.36% with 0 wrong attributions; 100% large-repo read retention, 32/32 concurrent same-file accuracy, and lightweight hooks for custom frameworks.')}</p>
+              <p>${t('Linux ARM64 全量 40 场真实任务实测：总工具调用归因 98.47%（Codex 98.97%、Claude Code 95.61%），错绑 0；大仓扫盘 100% 留存，并发同文件 32/32 准确，并支持任意自研框架轻量接入。', 'Measured on Linux ARM64 (40 real tasks): 98.47% per-tool-call attribution (Codex 98.97%, Claude Code 95.61%) with 0 wrong attributions; 100% large-repo read retention, 32/32 concurrent same-file accuracy, and lightweight hooks for custom frameworks.')}</p>
               <div class="topic-links">
                 <a href="${esc(guide('execution-attribution'))}">${t('执行归因 →', 'Attribution guide →')}</a>
                 <a href="${esc(guide('harness-attribution'))}">${t('接入自定义框架', 'Connect a framework')}</a>

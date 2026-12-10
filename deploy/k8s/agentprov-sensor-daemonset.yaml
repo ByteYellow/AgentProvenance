@@ -53,9 +53,7 @@ spec:
           # v1.1 balanced workspace-read capture is enabled automatically when
           # scoped flags (--workspace-read-run/--workspace-read-cgroup/
           # --workspace-read-root) are passed (16 MiB ordinary + 4 MiB ENOENT,
-          # 16,384 wire records). For mega-repository scans hitting
-          # event_budget_excluded with byte headroom, opt in to
-          # --workspace-read-max-events=32768.
+          # 32,768 operations per stream).
           args: ["--placement", "host_kernel"]
           securityContext:
             privileged: true    # CAP_BPF/CAP_PERFMON + attach uprobes/tracepoints

@@ -74,12 +74,13 @@ When an agent runs multiple tools at once, AgentProvenance independently records
 
 | What was tested | Measured result (Linux ARM64) |
 | --- | --- |
-| **Claude Code** (15 real coding tasks) | **`94.97%`** task-level attribution · **`92.26%`** per-tool-call attribution · **`0`** wrong attributions |
-| **Codex** (15 real coding tasks) | **`94.14%`** task-level attribution · **`73.36%`** per-tool-call attribution · **`0`** wrong attributions |
-| **Unrelated host noise** (across all 30 tasks) | **`0 / 10,024`** external operations falsely blamed on the agent |
+| **All 40 real coding-agent runs** (32 public tasks, Linux ARM64) | **`98.47%`** per-tool-call attribution (`38,782 / 39,385`) · **`0`** wrong attributions |
+| **Codex** (40-run regression) | **`98.97%`** per-tool-call attribution (`33,141 / 33,485`; `98.46%` per-run average) · **`0`** wrong |
+| **Claude Code** (40-run regression) | **`95.61%`** per-tool-call attribution (`5,641 / 5,900`) · **`0`** wrong |
+| **Captured-event precision & host noise** (30-run follow-up) | **`96.97%`** Claude Code · **`96.59%`** Codex on captured events · **`0 / 10,024`** external host operations misattributed |
 | **Concurrent reads/writes to the same file** (Node.js) | **`32 / 32`** attributed with **`0`** mismatches (both reads and writes verified on Linux 6.8); unmarked calls stay `unknown` |
 | **Concurrent calls to the same tool** (Pydantic AI) | **`2 / 2`** accurately bound with process handoff · **`2 / 2`** honestly marked `ambiguous` when handoff is removed |
-| **Heavy repo scanning** (512 packages, same 16 MiB + 4 MiB default budget) | **`100%`** file reads kept (`73,728 / 73,728`, up from `89.67%`) · **`100%`** missing-file lookups kept (`24,576 / 24,576`) · **`600 / 600`** critical process/network/write events kept under 1 MiB flood (`0.97×` CPU) |
+| **Heavy repo scanning** (512 packages, default 16 MiB + 4 MiB budget) | **`100%`** file reads kept (`73,728 / 73,728`, up from `89.67%`) · **`100%`** missing-file lookups kept (`24,576 / 24,576`) · **`600 / 600`** critical process/network/write events kept under 1 MiB flood (`0.97×` CPU) |
 
 You can inspect grades and failure reasons anytime via `agentprov doctor --attribution`, the OpenAPI HTTP endpoints, or the built-in read-only MCP tool `get_attribution`.
 

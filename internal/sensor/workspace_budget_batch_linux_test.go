@@ -192,7 +192,7 @@ func TestWorkspaceShortBatchEncoding(t *testing.T) {
 }
 
 func TestWorkspaceBudgetBatchENOENTCapacity(t *testing.T) {
-	const limit, budget, hotLimit = 16384, 4 << 20, 16384 * 7 / 8
+	const limit, budget, hotLimit = 32768, 4 << 20, 32768 * 7 / 8
 	p := newBudgetProbe(t)
 	if p.s.config.MaxEvents != limit || p.s.config.MissingMaxBytes != budget {
 		t.Fatal("expected the implicit balanced lookup budget")
@@ -209,19 +209,19 @@ func TestWorkspaceBudgetBatchENOENTCapacity(t *testing.T) {
 		p.send(budgetEvent(i, true))
 	}
 	logPhase("one lifetime / 14000", 14000, 0)
-	for i := 14000; i < 16000; i++ {
+	for i := 14000; i < 30000; i++ {
 		p.send(budgetEvent(i, true))
 	}
-	logPhase("one lifetime / 16000", hotLimit, 16000-hotLimit)
-	// Reuse the same PID in 52 later lifetimes, each entitled to its first 32.
-	for i := range 16000 - hotLimit {
-		e, rel := budgetEvent(16000+i, true)
+	logPhase("one lifetime / 30000", hotLimit, 30000-hotLimit)
+	// Reuse the same PID in later lifetimes, each entitled to its first 32.
+	for i := range 30000 - hotLimit {
+		e, rel := budgetEvent(30000+i, true)
 		e.ProcessStartNs += uint64(i/32 + 1)
 		e.ThreadStartNs += uint64(i/32 + 1)
 		p.send(e, rel)
 	}
-	logPhase("late lifetimes / 16000 retained", 16000, 16000-hotLimit)
-	p.send(budgetEvent(18000, false))
+	logPhase("late lifetimes / 30000 retained", 30000, 30000-hotLimit)
+	p.send(budgetEvent(36000, false))
 	p.flush()
 	if p.open.ops != 1 {
 		t.Fatal("lookup pressure consumed the ordinary pool")

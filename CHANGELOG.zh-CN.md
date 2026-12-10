@@ -13,9 +13,9 @@
 - 为已登记的 Linux ARM64 Node 构建增加可选 Worker 观测（现已支持只读与写入意向 `openat_write` 打开及零改码 `telemetry node-worker --preload`，并在 ARM64 Linux 6.8 + Node 26.8.1 实机验通），发布轻量 Harness 接入约定，补充 Kimi 映射、Grok 历史包兼容和 Pydantic AI 实跑案例。
 - 新增 Python（`agentprov.t2_handoff` 与零改码 `python/agentprov/preload/sitecustomize.py`）和 Go（`internal/runtimehandoff` 配合 `runtime.LockOSThread`）进程内 T2 交接回执（`agentprov.runtime_t2_handoff/v1`），提供 `telemetry import-runtime-handoff` 导入命令，并在查询、图谱 Lens 和选择性回放导出全链路执行 `local_runtime_t2_pins` SHA-256 信任边界校验。
 - 新增第 10 个只读内置 AI/MCP 工具 `get_attribution`、OpenAPI 3.1 执行归因 Schema、Linux 发行包内置 `agentprov-codex-observer`、v1.1 `deploy/` 参考模板以及 `examples/v1.1-attribution/` 可运行示例。
-- 将流式关联事件输入上限提升至 256 MiB（`maxCorrelationEventBytes`），修复 5.1 万条展开后 `v2` 大仓采集（`P37`）触发 64 MiB 上限崩溃的问题。
+- 在保持 16 MiB 普通读 + 4 MiB `ENOENT` 字节预算不变的前提下，将默认每通道工作区记录上限由 `16,384` 提升至 `32,768`，并将流式关联事件输入上限提升至 256 MiB（`maxCorrelationEventBytes`），覆盖超大仓采集（`P32`、`P37`）。
 - 多个进程交错读取工作区时，成功打开的记录可分别在四个有界槽中积累。含 2 至 4 条成功打开记录的短批使用已有 v1 编码；路径不存在（`ENOENT`）的查找继续使用独立槽和预算。
-- 在固定 Linux ARM64 扫描中，每版各跑两轮：成功打开留存数从 66,111/73,728（原单槽）升至 68,982/73,728（短批），再升至 73,728/73,728（四槽）。三个版本各自留存 24,576/24,576 次路径不存在的查找。开封后 30 席 ARM64 原生回归（`19a483e`）中，Claude Code 达到 Run 94.97% / Call 92.26%、Codex 达到 Run 94.14% / Call 73.36%，错绑均为 0（`x86_64` 复测延后）。[发行草案和待验项](docs/zh-CN/releases/v1.1.0.md)。
+- 在固定 Linux ARM64 扫描中，每版各跑两轮：成功打开留存数从 66,111/73,728（原单槽）升至 68,982/73,728（短批），再升至 73,728/73,728（四槽）。三个版本各自留存 24,576/24,576 次路径不存在的查找。全量 40 场 ARM64 开封后回归（`d0e76598`）工具调用归因达 98.47%（Codex 98.97%、Claude Code 95.61%，错绑 0）；30 席复测（`19a483e`）已采集事件归因精度达 Claude Code 96.97% / Codex 96.59%，错绑 0、外部误入 0/10,024（`x86_64` 复测延后）。[发行草案和待验项](docs/zh-CN/releases/v1.1.0.md)。
 
 ## v1.0.0
 

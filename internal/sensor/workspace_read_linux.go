@@ -115,7 +115,7 @@ func pathLookupABI(fn *btf.Func) bool {
 func newWorkspaceReadCapture(w WorkspaceReadOptions) *workspaceReadCapture {
 	batchReads := w.Profile == WorkspaceBalanced && w.MaxEvents == 0 && w.SpreadOver == 0
 	if w.MaxEvents == 0 {
-		w.MaxEvents = 16384
+		w.MaxEvents = 32768
 	}
 	if w.MaxBytes == 0 {
 		w.MaxBytes = 16 << 20
