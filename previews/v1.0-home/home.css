@@ -284,6 +284,7 @@ html[lang="zh-CN"] .navy-left h2 {
   color: var(--ink);
 }
 .hero-l2 { font-weight: 660; }
+html[lang="en"] .hero-copy h1 { font-size: clamp(40px, 4.35vw, 62px); max-width: 1040px; letter-spacing: -0.032em; }
 .hero-sub {
   margin: 0 auto 24px;
   max-width: 600px;

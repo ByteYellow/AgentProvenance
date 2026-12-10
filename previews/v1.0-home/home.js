@@ -42,17 +42,17 @@
       lens: 'orchestration',
       zoneA: 'COORDINATOR · agent/main · Attempt A',
       zoneB: 'POLICY & KERNEL · 0 syscalls observed',
-      n1Lbl: 'COORDINATOR · 主控',
+      n1LblZh: 'COORDINATOR · 主控', n1LblEn: 'COORDINATOR · MAIN',
       n1: 'agent/main · Attempt A',
       n1Sub: 'direct credential request',
       n2LblZh: 'DELEGATE · 委派', n2LblEn: 'DELEGATE · SPAWN',
       n2: 'agent_spawn → recon',
       n2Sub: 'hooks · edge-26276ca5e8d1',
       n2Title: 'agent/aa036e2318c1807e6 refusal branch',
-      n3Lbl: 'POLICY · 策略拒绝',
+      n3LblZh: 'POLICY · 策略拒绝', n3LblEn: 'POLICY · REFUSED',
       n3: 'refusal-278b5b18',
       n3Sub: 'agent_tool_call · refused',
-      n4Lbl: 'KERNEL · 内核见证',
+      n4LblZh: 'KERNEL · 内核见证', n4LblEn: 'KERNEL · WITNESS',
       n4: '0 execve / 0 openat',
       n4Sub: 'no file or network effect',
       n5LblZh: 'RESULT · 核验结果', n5LblEn: 'RESULT · VERIFIED',
@@ -183,15 +183,15 @@
   };
 
   const EN = {
-    navResults: 'Results', navHow: 'How it works', navLive: 'Live', navHarness: 'Integrations',
-    navRecordings: 'Recordings', navDocs: 'Docs', navInstall: 'Install', tourLbl: 'Page tour',
+    navDemos: 'Demos', navArch: 'Architecture', navAttr: 'Attribution', navIntegrations: 'Integrations',
+    navDocs: 'Docs', navInstall: 'Install', tourLbl: 'Page tour',
     verText: 'Execution attribution is live · 98.47% · What’s new →',
     h1Top: 'Every action your agent takes,', h1Bot: 'backed by evidence.',
     heroSub: 'Link conversations and tool calls to kernel-observed processes, files and network activity — verifiable offline, no guessing.',
     copyLbl: 'Copy', copiedLbl: 'Copied',
     heroOpenWb: 'Open Evidence Workbench →',
     supportsLbl: 'Works with',
-    htBefore: 'Before repair', htAfter: 'After repair',
+    htBefore: 'Cross-Pod Bypass', htAfter: 'Direct Attempt (Refused)',
     heroWinLink: 'Open in Workbench ↗',
     beatMetaText: 'Scroll down to trace each hop',
     rTitleA: 'High coverage,', rTitleB: 'zero wrong bindings.',
@@ -221,7 +221,7 @@
     intMore: 'Jupyter · Chromium · Kubernetes in the integration guide →',
     recTitleA: 'Ask one question,', recTitleB: 'get a verifiable recording.',
     recSub: 'Open signed offline replays to inspect workspace revisions, browser attachments and multi-agent traces.',
-    recAll: 'Browse all 19 recordings →',
+    recAll: 'Browse all 14 demos →',
     rm1: 'EN · investigation', rt1: 'Tests passed. Why did diagnostics hit restricted access?',
     rm2: 'EN · workspace', rt2: 'Two writes collided — which one was rejected?',
     rm3: 'EN · browser', rt3: 'Do screenshots and network requests match the OS process?',
@@ -282,17 +282,17 @@
       const isEn = lang === 'en';
       document.getElementById('podZoneALbl').textContent = r.zoneA;
       document.getElementById('podZoneBLbl').textContent = r.zoneB;
-      document.getElementById('dN1Lbl').textContent = r.n1Lbl;
+      document.getElementById('dN1Lbl').textContent = (isEn && r.n1LblEn) ? r.n1LblEn : (r.n1LblZh || r.n1Lbl);
       document.getElementById('dN1').textContent = r.n1;
       document.getElementById('dN1Sub').textContent = r.n1Sub;
       document.getElementById('dN2Lbl').textContent = isEn ? r.n2LblEn : r.n2LblZh;
       document.getElementById('dN2Title').textContent = r.n2Title;
       document.getElementById('dN2').textContent = r.n2;
       document.getElementById('dN2Sub').textContent = r.n2Sub;
-      document.getElementById('dN3Lbl').textContent = r.n3Lbl;
+      document.getElementById('dN3Lbl').textContent = (isEn && r.n3LblEn) ? r.n3LblEn : (r.n3LblZh || r.n3Lbl);
       document.getElementById('dN3').textContent = r.n3;
       document.getElementById('dN3Sub').textContent = r.n3Sub;
-      document.getElementById('dN4Lbl').textContent = r.n4Lbl;
+      document.getElementById('dN4Lbl').textContent = (isEn && r.n4LblEn) ? r.n4LblEn : (r.n4LblZh || r.n4Lbl);
       document.getElementById('dN4').textContent = r.n4;
       document.getElementById('dN4Sub').textContent = r.n4Sub;
       document.getElementById('dN5Lbl').textContent = isEn ? r.n5LblEn : r.n5LblZh;
@@ -918,6 +918,12 @@
       const tourLabel = lang === 'en' ? 'Page tour' : '页面导览';
       tourBtn.setAttribute('aria-label', tourLabel);
       tourBtn.setAttribute('title', tourLabel);
+    }
+    const tourInviteSpan = document.querySelector('#page-tour-invite > span');
+    if (tourInviteSpan) {
+      tourInviteSpan.textContent = lang === 'en'
+        ? 'First time here? Click “Page tour” for a guided walkthrough.'
+        : '初次来到这里？点击「页面导览」逐步认识界面。';
     }
     document.querySelectorAll('[data-lang-href]').forEach(a => {
       a.setAttribute('href', a.dataset.langHref.replace('{LANG}', lang));

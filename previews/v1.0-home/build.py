@@ -4,6 +4,8 @@ import base64
 import gzip
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 import re
 import shutil
@@ -108,6 +110,113 @@ def build_home_pages(target, archive_root):
                 .replace("__CATALOG_BASE__", catalog_base)
                 .replace("__FEATURED_CARD_JSON__", data))
     (target / "index.html").write_text(template)
+    # Sync unified subpage stylesheet and inject transparent favicon + AP mark into hosted subpages
+    demo_css_src = REPO / "internal/cli/demo_ui/demo.css"
+    for css_dest in (target / "demos/demo.css", archive_root / "demos/demo.css"):
+        if css_dest.parent.exists():
+            shutil.copy2(demo_css_src, css_dest)
+
+    ap_mark_svg = (
+        '<svg class="ap-mark" viewBox="287 276 450 348" height="22" role="img" aria-label="AgentProvenance mark">'
+        '<path fill="#3e84f3" d="M 453.9 284 L 472.9 284 L 545.8 434.4 A 46.2 46.2 0 0 0 496.2 478.2 L 463.5 408 L 422.5 496.5 L 467 496.5 L 496 558.5 L 393.7 558.5 L 366.8 616 L 292.7 616 Z"/>'
+        '<path fill="#1a1a1c" d="M 497.8 284 L 616 284 A 113.8 113.75 0 0 1 616 511.5 L 576.6 511.5 A 46.2 46.2 0 0 0 576.6 449.5 L 611 449.5 A 53.2 52 0 0 0 611 345.5 L 527.8 345.5 Z M 512 515.4 A 46.2 46.2 0 0 0 576.6 511.5 L 578 511.5 L 578 616 L 512 616 Z"/>'
+        '<circle cx="542.3" cy="480.5" r="31.2" fill="#3e84f3"/></svg>'
+    )
+
+    def subpage_section(rel_from_lang):
+        if rel_from_lang == "library.html" or rel_from_lang.startswith("demos/"):
+            return "demos"
+        if rel_from_lang == "guides/capabilities.html":
+            return "arch"
+        if rel_from_lang in (
+            "guides/execution-attribution.html",
+            "guides/harness-attribution.html",
+            "guides/graph.html",
+            "guides/derived-evidence.html",
+        ):
+            return "attr"
+        if rel_from_lang in (
+            "guides/runtime-adapters.html",
+            "guides/python.html",
+            "guides/ai-tools.html",
+            "guides/workspace.html",
+            "guides/browser-context.html",
+            "guides/notebook-context.html",
+            "guides/falco.html",
+            "guides/gvisor-seccheck.html",
+            "guides/deployment.html",
+        ):
+            return "integrations"
+        return "docs"
+
+    def polish_subpage(path, language):
+        rel_brand = os.path.relpath(target / "brand", path.parent).replace(os.sep, "/")
+        lang_root = target / language
+        rel_lang_root = os.path.relpath(lang_root, path.parent).replace(os.sep, "/")
+        prefix = "" if rel_lang_root == "." else rel_lang_root + "/"
+        rel_from_lang = path.relative_to(lang_root).as_posix()
+        other_lang = "zh-CN" if language == "en" else "en"
+        other_path = target / other_lang / rel_from_lang
+        if other_path.exists():
+            alt_href = os.path.relpath(other_path, path.parent).replace(os.sep, "/")
+        else:
+            alt_href = os.path.relpath(target / other_lang / "index.html", path.parent).replace(os.sep, "/")
+
+        txt = path.read_text(encoding="utf-8")
+        if 'rel="icon"' not in txt and "</head>" in txt:
+            icons = (
+                f'<link rel="icon" href="{rel_brand}/favicon.svg" type="image/svg+xml">'
+                f'<link rel="icon" href="{rel_brand}/favicon-32.png" sizes="32x32" type="image/png">'
+            )
+            txt = txt.replace("</head>", icons + "</head>", 1)
+
+        if '<header class="demo-header">' in txt:
+            sec = subpage_section(rel_from_lang)
+            is_en = language == "en"
+            labels = {
+                "demos": ("Demos", "示例库"),
+                "arch": ("Architecture", "架构与能力"),
+                "attr": ("Attribution", "执行归因"),
+                "integrations": ("Integrations", "接入指南"),
+                "docs": ("Docs", "文档"),
+            }
+            crumb_txt = labels[sec][0 if is_en else 1]
+            def nav_item(key, href):
+                lbl = labels[key][0 if is_en else 1]
+                cls = ' class="active" aria-current="page"' if key == sec else ""
+                return f'<a href="{prefix}{href}"{cls}>{lbl}</a>'
+
+            home_href = f"{prefix}index.html"
+            install_lbl = "Install" if is_en else "安装"
+            alt_lbl = "中文" if is_en else "EN"
+            nav_aria = "Primary navigation" if is_en else "主导航"
+            brand_aria = "AgentProvenance Home" if is_en else "AgentProvenance 首页"
+
+            unified_header = (
+                '<header class="demo-header">'
+                '<div class="demo-brand-group">'
+                f'<a class="brand" aria-label="{brand_aria}" href="{home_href}">'
+                f'{ap_mark_svg}<h1><b>Agent</b>Provenance</h1></a>'
+                f'<span class="demo-crumb">/ {crumb_txt}</span>'
+                '</div>'
+                f'<nav class="demo-capsule" aria-label="{nav_aria}">'
+                f'{nav_item("demos", "library.html")}'
+                f'{nav_item("arch", "guides/capabilities.html")}'
+                f'{nav_item("attr", "guides/execution-attribution.html")}'
+                f'{nav_item("integrations", "guides/runtime-adapters.html")}'
+                f'{nav_item("docs", "guides/start.html")}'
+                '<a href="https://github.com/ByteYellow/AgentProvenance" target="_blank" rel="noopener noreferrer">GitHub</a>'
+                '</nav>'
+                '<div class="demo-header-right">'
+                f'<a class="demo-lang-pill" href="{alt_href}" hreflang="{other_lang}" lang="{other_lang}">{alt_lbl}</a>'
+                f'<a class="demo-install-btn" href="{home_href}#install">{install_lbl}</a>'
+                '</div>'
+                '</header>'
+            )
+            txt = re.sub(r'<header class="demo-header">.*?</header>', unified_header, txt, count=1, flags=re.S)
+
+        path.write_text(txt, encoding="utf-8")
+
     for language in ("en", "zh-CN"):
         lang_dir = target / language
         lang_dir.mkdir(exist_ok=True)
@@ -115,9 +224,17 @@ def build_home_pages(target, archive_root):
         if home.exists():
             shutil.copy2(home, lang_dir / "library.html")
         home.write_text(
-            template.replace('<html lang="zh-CN">', f'<html lang="{language}">')
+            template.replace('<html lang="en">', f'<html lang="{language}">')
                     .replace("<head>", '<head><base href="../">')
         )
+        for sub in (
+            list(lang_dir.glob("*.html"))
+            + list((lang_dir / "demos").glob("*.html"))
+            + list((lang_dir / "docs").glob("*.html"))
+            + list((lang_dir / "guides").glob("*.html"))
+        ):
+            if sub.name != "index.html" and sub.is_file():
+                polish_subpage(sub, language)
 
 
 def build_reading_downloads(target, sources):

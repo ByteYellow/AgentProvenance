@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,12 +27,11 @@
       </a>
 
       <nav class="capsule-nav" aria-label="主导航">
-        <a href="#results" data-spy="results" data-i18n="navResults">结果</a>
-        <a href="#how" data-spy="how" data-i18n="navHow">原理</a>
-        <a href="#live" data-spy="live" data-i18n="navLive">试用</a>
-        <a href="#harness" data-spy="harness" data-i18n="navHarness">接入</a>
-        <a href="#recordings" data-spy="recordings" data-i18n="navRecordings">实录</a>
-        <a data-catalog-href="{LANG}/guides/start.html" href="zh-CN/guides/start.html" data-i18n="navDocs">文档</a>
+        <a data-catalog-href="{LANG}/library.html" href="en/library.html" data-i18n="navDemos">示例库</a>
+        <a data-catalog-href="{LANG}/guides/capabilities.html" href="en/guides/capabilities.html" data-i18n="navArch">架构与能力</a>
+        <a data-catalog-href="{LANG}/guides/execution-attribution.html" href="en/guides/execution-attribution.html" data-i18n="navAttr">执行归因</a>
+        <a data-catalog-href="{LANG}/guides/runtime-adapters.html" href="en/guides/runtime-adapters.html" data-i18n="navIntegrations">接入指南</a>
+        <a data-catalog-href="{LANG}/guides/start.html" href="en/guides/start.html" data-i18n="navDocs">文档</a>
         <a href="https://github.com/ByteYellow/AgentProvenance" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
 
@@ -436,7 +435,7 @@
                 <span class="lf-meta" data-i18n="lfMeta">真实回放副本 · 不是截图</span>
                 <button type="button" class="lf-close" id="liveFloatClose" aria-label="收起说明">×</button>
               </div>
-              <h3 id="lfTitle">一次修复任务的完整证据图</h3>
+              <h3 id="lfTitle">Cross-Pod A2A &amp; kernel exfiltration graph</h3>
               <p data-i18n="lfBody">滚动、点击节点，查看每条记录的来源。</p>
               <div class="lf-stat" id="lfStat" hidden></div>
             </div>
@@ -444,7 +443,7 @@
             <div class="mobile-hero-fallback">
               <img id="mobHeroImg" src="refined-media/hero-zh.png" alt="AgentProvenance Workbench">
               <div class="mobile-hero-cta">
-                <a class="btn-blk" data-lang-href="current/investigation/{LANG}/index.html?live=0&detail=expanded&run=run-3bfc6838a9c6&selected=runtime_event%2Fevt-87650cfefaf7" href="current/investigation/zh-CN/index.html?live=0&detail=expanded&run=run-3bfc6838a9c6&selected=runtime_event%2Fevt-87650cfefaf7" data-i18n="heroOpenWb">打开证据工作台 →</a>
+                <a class="btn-blk" data-catalog-href="{LANG}/replay.html?run=a2a-demo&lens=substrate&live=0" href="__CATALOG_BASE__en/replay.html?run=a2a-demo&lens=substrate&live=0" data-i18n="heroOpenWb">打开证据工作台 →</a>
               </div>
             </div>
           </div>
@@ -498,7 +497,7 @@
         </h2>
         <div class="rec-head-meta">
           <p data-i18n="recSub">直接打开签名离线回放副本，逐条查看文件、页面与多 Agent 协作证据。</p>
-          <a class="rec-all-link" id="recAllLink" href="zh-CN/library.html#archive" data-i18n="recAll">查看全部 19 份实录 →</a>
+          <a class="rec-all-link" id="recAllLink" href="zh-CN/library.html#archive" data-i18n="recAll">查看全部 14 份示例 →</a>
         </div>
       </div>
 
@@ -618,7 +617,6 @@
       </div>
       <nav class="footer-links" aria-label="页脚链接">
         <a href="https://github.com/ByteYellow/AgentProvenance" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="brand/index.html" data-i18n="fBrand">品牌规范</a>
         <a data-catalog-href="{LANG}/guides/start.html" href="zh-CN/guides/start.html" data-i18n="fDocs">文档</a>
         <a data-catalog-href="{LANG}/guides/release-notes.html" href="zh-CN/guides/release-notes.html" data-i18n="fRel">v1.1 发行说明</a>
         <a href="https://github.com/ByteYellow/AgentProvenance/releases" target="_blank" rel="noopener noreferrer" data-i18n="fDl">下载</a>

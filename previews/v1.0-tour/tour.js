@@ -26,8 +26,8 @@
       }
     }
     if (kind() === 'library') {
-      add('#heroOpenBtn', '进入真实证据工作台', 'Open the Evidence Workbench', '点击即可在新窗口或本页回放中追踪真实修复前后的完整证据图。', 'Open the interactive provenance graph for the real repair recording.');
-      add('#stageWindow', '3D 滚动链路拆解', 'Scroll-driven provenance walkthrough', '向下滚动逐跳展开：工具调用、受控容器、内核进程到文件写入与修复对比。', 'Scroll through dispatch, isolated container, kernel process, file write and after-repair comparison.');
+      add('#heroOpenBtn', '进入真实证据工作台', 'Open the Evidence Workbench', '点击即可在新窗口打开 Kubernetes 跨 Pod A2A 真实签名证据图。', 'Open the interactive Kubernetes cross-Pod A2A provenance graph.');
+      add('#stageWindow', '3D 滚动链路拆解', 'Scroll-driven provenance walkthrough', '向下滚动逐跳展开：Pod A 协作指令、跨 Pod 网络调用、Pod B 进程与凭据外联实证。', 'Scroll through Pod A dispatch, cross-Pod HTTP, Pod B execve, credential read and metadata exfiltration.');
       add('#results .res-grid', '实测覆盖与零错绑', 'Verified attribution coverage', '40 场 Linux ARM64 任务实现 98.47% 调用归因、大仓 100% 留存且外部误入为 0。', '40 Linux ARM64 tasks: 98.47% attribution, 100% repo-scan retention, zero wrong bindings.');
       add('#ledgerCard', '双账本逐跳核对', 'Dual-ledger reconciliation', '执行器登记与内核独立记录逐行比对，缺证据自动降级绝不虚标。', 'Executor receipts and kernel witnesses reconcile hop by hop; thin evidence degrades explicitly.');
       add('#live', '嵌入实时回放副本', 'Interactive replay window', '可直接在本页切换证据图、修复前后对比、工作区版本与 Browser 实录。', 'Switch live workbench tabs right on the page without installing anything.');
