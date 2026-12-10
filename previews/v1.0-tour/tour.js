@@ -68,7 +68,7 @@
     tip.style.marginLeft='0px';
     const slot=tip.parentElement.getBoundingClientRect(), btn=trigger.getBoundingClientRect();
     const center=(btn.left+btn.right)/2-slot.left, width=tip.offsetWidth;
-    const left=Math.max(8,Math.min(slot.width-width-8,center-width+28));
+    const left=Math.max(8,Math.min(slot.width-width-8,center-44));
     tip.style.marginLeft=left+'px';
     tip.style.setProperty('--tour-arrow', Math.max(12, Math.min(width-16,center-left))+'px');
   }

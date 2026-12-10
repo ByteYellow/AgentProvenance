@@ -220,20 +220,11 @@ html[lang="zh-CN"] .navy-left h2 {
   z-index: 55;
 }
 @media (min-width: 981px) {
-  .site-topbar + [data-tour-slot] { height: 0; padding: 0; }
+  .site-topbar + [data-tour-slot] { height: 0; padding: 0; overflow: visible; }
   .site-topbar + [data-tour-slot] #page-tour-invite {
-    position: fixed;
-    top: 68px;
-    right: 24px;
-    left: auto !important;
-    margin: 0 !important;
-    z-index: 60;
+    top: 6px;
     font-size: 12px;
     padding: 6px 10px 6px 12px;
-  }
-  .site-topbar + [data-tour-slot] #page-tour-invite:before {
-    left: auto;
-    right: 118px;
   }
 }
 
