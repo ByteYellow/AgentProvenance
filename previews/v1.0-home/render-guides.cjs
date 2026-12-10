@@ -31,7 +31,7 @@ fs.mkdirSync(assets, { recursive: true });
         if (!filename.endsWith('.html')) continue;
         const input = fs.readFileSync(path.join(archive, language, section, filename), 'utf8');
         const { document } = parseHTML(input);
-        for (const a of document.querySelectorAll('a[href="../index.html"]')) a.setAttribute('href', home + '?lang=' + language);
+        for (const a of document.querySelectorAll('a.back-link[href="../index.html"], .breadcrumb a[href="../index.html"]')) a.setAttribute('href', '../library.html');
         const blocks = [...document.querySelectorAll('pre > code.language-mermaid')];
         for (const [index, code] of blocks.entries()) {
           const original = code.textContent;

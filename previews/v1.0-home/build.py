@@ -193,7 +193,7 @@ def build_home_pages(target, archive_root):
             brand_aria = "AgentProvenance Home" if is_en else "AgentProvenance 首页"
 
             unified_header = (
-                '<header class="demo-header">'
+                '<header class="demo-header"><div class="demo-header-in">'
                 '<div class="demo-brand-group">'
                 f'<a class="brand" aria-label="{brand_aria}" href="{home_href}">'
                 f'{ap_mark_svg}<h1><b>Agent</b>Provenance</h1></a>'
@@ -210,11 +210,13 @@ def build_home_pages(target, archive_root):
                 '<div class="demo-header-right">'
                 f'<a class="demo-lang-pill" href="{alt_href}" hreflang="{other_lang}" lang="{other_lang}">{alt_lbl}</a>'
                 f'<a class="demo-install-btn" href="{home_href}#install">{install_lbl}</a>'
-                '</div>'
+                '</div></div>'
                 '</header>'
             )
             txt = re.sub(r'<header class="demo-header">.*?</header>', unified_header, txt, count=1, flags=re.S)
 
+        if path.name == "replay.html":
+            txt = txt.replace('<nav class="public-demo-bar"><a href="index.html">', '<nav class="public-demo-bar"><a href="library.html">', 1)
         path.write_text(txt, encoding="utf-8")
 
     for language in ("en", "zh-CN"):

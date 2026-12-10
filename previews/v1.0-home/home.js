@@ -185,7 +185,7 @@
   const EN = {
     navDemos: 'Demos', navArch: 'Architecture', navAttr: 'Attribution', navIntegrations: 'Integrations',
     navDocs: 'Docs', navInstall: 'Install', tourLbl: 'Page tour',
-    verText: 'Execution attribution is live · 98.47% · What’s new →',
+    verText: 'Execution attribution is live · 98.47% · What\'s new →',
     h1Top: 'Every action your agent takes,', h1Bot: 'backed by evidence.',
     heroSub: 'Link conversations and tool calls to kernel-observed processes, files and network activity — verifiable offline, no guessing.',
     copyLbl: 'Copy', copiedLbl: 'Copied',
@@ -947,7 +947,22 @@
     document.getElementById('intDesc').textContent = isEn ? INTS[curInt].en : INTS[curInt].zh;
     scheduleUpdate();
   }
-  langBtn.addEventListener('click', () => applyLang(lang === 'zh-CN' ? 'en' : 'zh-CN', true));
+  langBtn.addEventListener('click', () => {
+    const next = lang === 'zh-CN' ? 'en' : 'zh-CN';
+    try { localStorage.setItem('agentprov_language', next); } catch {}
+    if (/\/(en|zh-CN)\/(?:index\.html)?$/.test(location.pathname)) {
+      const targetUrl = location.pathname.replace(/\/(en|zh-CN)\//, '/' + next + '/');
+      location.href = targetUrl + location.hash;
+      return;
+    }
+    applyLang(next, true);
+    try {
+      const u = new URL(location.href);
+      if (next === 'zh-CN') u.searchParams.set('lang', 'zh-CN');
+      else u.searchParams.delete('lang');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    } catch {}
+  });
   applyLang(lang, false);
   runFrameUpdate();
 

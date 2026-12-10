@@ -1,11 +1,11 @@
 #page-tour-start{display:inline-flex;align-items:center;flex-shrink:0;gap:5px;border:0;border-radius:980px;background:#f2f2f5;color:#36383c;padding:6px 9px;font:500 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer}
 #page-tour-start[hidden],[data-tour-slot][hidden]{display:none}
 #page-tour-start .tour-icon{display:grid;place-items:center;width:16px;height:16px;border:1.3px solid currentColor;border-radius:50%;font-size:11px}
-#page-tour-start:hover,#page-tour-start.tour-invited{color:#0066c6;background:#eaf3ff}
+#page-tour-start:hover,#page-tour-start.tour-invited{color:#14141e;background:rgba(20,20,30,0.085)}
 #page-tour-start:focus-visible,#page-tour-invite button:focus-visible,.agentprov-tour button:focus-visible{outline:2px solid #0071e3;outline-offset:2px}
 [data-tour-slot]{flex:0 0 auto;max-width:100%;overflow-x:clip;overflow-y:visible;padding:7px 0 5px}
-#page-tour-invite{box-sizing:border-box;position:relative;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 16px);padding:8px 10px 8px 14px;border:1px solid rgba(0,113,227,0.18);border-radius:14px;background:rgba(255,255,255,0.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#1d1d1f;font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;box-shadow:0 4px 18px -4px rgba(0,0,0,0.12),0 1px 3px rgba(0,0,0,0.04)}
-#page-tour-invite:before{content:"";position:absolute;top:-4px;left:var(--tour-arrow,50%);width:6px;height:6px;transform:rotate(45deg);border-top:1px solid rgba(0,113,227,0.18);border-left:1px solid rgba(0,113,227,0.18);background:#ffffff}
+#page-tour-invite{box-sizing:border-box;position:relative;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 16px);padding:8px 10px 8px 14px;border:1px solid rgba(20,20,30,0.12);border-radius:14px;background:rgba(255,255,255,0.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#1d1d1f;font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;box-shadow:0 4px 18px -4px rgba(0,0,0,0.12),0 1px 3px rgba(0,0,0,0.04)}
+#page-tour-invite:before{content:"";position:absolute;top:-4px;left:var(--tour-arrow,50%);width:6px;height:6px;transform:rotate(45deg);border-top:1px solid rgba(20,20,30,0.12);border-left:1px solid rgba(20,20,30,0.12);background:#ffffff}
 #page-tour-invite button{border:0;background:none;font:18px/1 sans-serif;color:#6e6e73;padding:4px;cursor:pointer}
 .driver-popover.agentprov-tour{box-sizing:border-box;width:336px;max-width:calc(100vw - 20px);padding:18px;border-radius:14px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;box-shadow:0 20px 48px -12px rgba(0,0,0,0.24),0 0 0 1px rgba(0,0,0,0.06)}
 .agentprov-tour .driver-popover-title{font-size:16px}.agentprov-tour .driver-popover-description{font-size:13px;line-height:1.6;color:#42464d}
@@ -13,7 +13,7 @@
 .agentprov-tour button{font-family:inherit!important;text-shadow:none!important}
 .agentprov-tour .tour-skip{background:none!important;border:0!important;box-shadow:none!important;color:#525963!important}
 .agentprov-tour .driver-popover-footer .driver-popover-next-btn,.agentprov-tour .driver-popover-footer .driver-popover-prev-btn{border-radius:980px;padding:5px 12px}
-.agentprov-tour .driver-popover-next-btn{background:#0071e3!important;color:white!important;border:1px solid #0071e3!important}
+.agentprov-tour .driver-popover-next-btn{background:#14141e!important;color:white!important;border:1px solid #14141e!important}
 @media(min-width:981px){.topbar+[data-tour-slot]{position:relative;z-index:2;height:0;padding:0}.topbar+[data-tour-slot] #page-tour-invite{top:5px}}
 @media(max-width:980px){
   .topbar:has(#page-tour-start){display:grid;grid-template-columns:minmax(0,1fr) max-content;grid-template-areas:"brand lang" "nav tour";gap:6px 10px}
