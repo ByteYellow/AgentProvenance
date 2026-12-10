@@ -414,6 +414,10 @@
     beatTitle.textContent = lang === 'en' ? b.titleEn : b.titleZh;
     beatBody.textContent = lang === 'en' ? b.bodyEn : b.bodyZh;
 
+        const focusNodeId = String(beat + 1);
+    ['1', '2', '3', '4', '5'].forEach(k => {
+      if (deskNodes[k]) deskNodes[k].classList.toggle('focused', enter > 0.85 && k === focusNodeId && beat < 4);
+    });
     beatTicks.forEach((tick, i) => {
       tick.classList.toggle('done', i < beat);
       tick.classList.toggle('on', i === beat);
