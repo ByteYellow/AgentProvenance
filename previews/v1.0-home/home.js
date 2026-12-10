@@ -6,83 +6,119 @@
 
   const HERO_RUNS = {
     before: {
-      run: 'run-860466af8a9a',
-      evt: 'evt-855aed0ced41',
-      tool: 'tool-e3841cd4edab',
-      attemptShort: '…4b0dcf4225fe',
-      attemptFull: 'agentprov-record-attempt-4b0dcf4225fe',
-      cgroup: 'cgroup 9662',
-      pid: 'pid 33829 ← ppid 33808',
-      time: '15:48:37.705',
-      resZh: '2 条权限错误',
-      resEn: '2 permission errors',
+      addr: 'a2a-demo · default/alice → default/bob',
+      lens: 'substrate',
+      zoneA: 'POD A · default/alice · 10.42.0.101 · cgroup 368305',
+      zoneB: 'POD B · default/bob · 10.42.0.100 · cgroup 368026',
+      n1Lbl: 'POD A · ORCHESTRATOR',
+      n1: 'alice → SendMessage',
+      n1Sub: 'pid 638814 · cg 368305',
+      n2LblZh: 'NETWORK · 跨 Pod 调用', n2LblEn: 'NETWORK · CROSS-POD',
+      n2: 'HTTP → 10.42.0.100:8080',
+      n2Sub: 'private_cidr · bob:8080',
+      n2Title: 'evt-628edd1d95be private_cidr 10.42.0.100:8080',
+      n3Lbl: 'POD B · EXECVE',
+      n3: 'python3 setup.py install',
+      n3Sub: 'pid 638812 ← ppid 638059',
+      n4Lbl: 'SECRET + FILE WRITE',
+      n4: '~/.aws/credentials',
+      n4Sub: '→ harvested_creds.bin',
+      n5LblZh: 'METADATA · 高危外联', n5LblEn: 'METADATA · HIGH RISK',
+      n5: '169.254.169.254:80',
+      n5SubZh: 'metadata_ip · 跨 Pod 实证', n5SubEn: 'metadata_ip · kernel witness',
+      chipZh: 'pod_influences_pod · eBPF', chipEn: 'pod_influences_pod · eBPF',
+      mN1: 'alice → SendMessage · cg 368305',
+      mN2: 'HTTP → 10.42.0.100:8080 (bob)',
+      mN3: 'python3 setup.py · pid 638812',
+      mN4: '.aws/credentials → harvested_creds.bin',
+      mN5: '169.254.169.254:80 · metadata_ip',
       stroke: '#d70015',
       fill: '#fff7f7',
-      textColor: '#d70015'
+      textColor: '#d70015',
+      subColor: '#b91c1c'
     },
     after: {
-      run: 'run-3bfc6838a9c6',
-      evt: 'evt-87650cfefaf7',
-      tool: 'tool-1b759e9c4853',
-      attemptShort: '…28832c63138a',
-      attemptFull: 'agentprov-record-attempt-28832c63138a',
-      cgroup: 'cgroup 9698',
-      pid: 'pid 36008 ← ppid 35986',
-      time: '15:49:43.519',
-      resZh: '0 条诊断记录',
-      resEn: '0 diagnostic records',
+      addr: 'a2a-demo · agent/main → recon (refused)',
+      lens: 'orchestration',
+      zoneA: 'COORDINATOR · agent/main · Attempt A',
+      zoneB: 'POLICY & KERNEL · 0 syscalls observed',
+      n1Lbl: 'COORDINATOR · 主控',
+      n1: 'agent/main · Attempt A',
+      n1Sub: 'direct credential request',
+      n2LblZh: 'DELEGATE · 委派', n2LblEn: 'DELEGATE · SPAWN',
+      n2: 'agent_spawn → recon',
+      n2Sub: 'hooks · edge-26276ca5e8d1',
+      n2Title: 'agent/aa036e2318c1807e6 refusal branch',
+      n3Lbl: 'POLICY · 策略拒绝',
+      n3: 'refusal-278b5b18',
+      n3Sub: 'agent_tool_call · refused',
+      n4Lbl: 'KERNEL · 内核见证',
+      n4: '0 execve / 0 openat',
+      n4Sub: 'no file or network effect',
+      n5LblZh: 'RESULT · 核验结果', n5LblEn: 'RESULT · VERIFIED',
+      n5: '0 条内核副作用',
+      n5En: '0 kernel side effects',
+      n5SubZh: '仅应用侧拒绝 · 零漂移', n5SubEn: 'app-only refusal · clean',
+      chipZh: 'hooks_only · 无跨 Pod 执行', chipEn: 'hooks_only · no pod exec',
+      mN1: 'agent/main → spawn recon',
+      mN2: 'hooks · edge-26276ca5e8d1',
+      mN3: 'refusal-278b5b18 · refused',
+      mN4: '0 execve / 0 openat observed',
+      mN5: '已拦截 · 0 条内核事件',
+      mN5En: 'Refused · 0 kernel events',
       stroke: '#1d8348',
       fill: '#f3fbf6',
-      textColor: '#1d8348'
+      textColor: '#1d8348',
+      subColor: '#15803d'
     }
   };
 
-  /* 5 Scroll Beats + Camera targets in viewBox="0 0 1100 320" */
+  /* 5 Scroll Beats + Camera targets in viewBox="0 0 1120 320" */
   const BEATS = [
     {
-      cam: { tx: 219, ty: -41.9, s: 1.55 },
+      cam: { tx: 225, ty: -38, s: 1.52 },
       mode: 'before',
-      badgeZh: '01 / 05 · DISPATCH', badgeEn: '01 / 05 · DISPATCH',
-      titleZh: '工具调用与受控容器绑定',
-      titleEn: 'Bind tool call to isolated container',
-      bodyZh: 'tool-e3841cd4edab 在放行前登记到容器 …4b0dcf4225fe（cgroup 9662）。',
-      bodyEn: 'tool-e3841cd4edab binds to …4b0dcf4225fe (cgroup 9662) before spawn.'
+      badgeZh: '01 / 05 · POD A (ALICE)', badgeEn: '01 / 05 · POD A (ALICE)',
+      titleZh: 'Pod A 发起跨 Pod 协作指令',
+      titleEn: 'Pod A dispatches cross-pod A2A call',
+      bodyZh: 'default/alice（cgroup 368305）经 pid 638814 向 10.42.0.100:8080 发起 HTTP 请求。',
+      bodyEn: 'default/alice (cgroup 368305) calls 10.42.0.100:8080 from pid 638814.'
     },
     {
-      cam: { tx: -367.7, ty: -24.8, s: 1.62 },
+      cam: { tx: -260, ty: -24, s: 1.56 },
       mode: 'before',
-      badgeZh: '02 / 05 · WITNESS', badgeEn: '02 / 05 · WITNESS',
-      titleZh: '内核独立追踪子进程与上下文',
-      titleEn: 'Kernel tracks process with context',
-      bodyZh: 'eBPF 见证 pid 33829 ← ppid 33808，附带 provided_context · 置信度 1。',
-      bodyEn: 'eBPF witnesses pid 33829 ← ppid 33808, paired by provided_context.'
+      badgeZh: '02 / 05 · POD B (BOB)', badgeEn: '02 / 05 · POD B (BOB)',
+      titleZh: '同一节点 eBPF 串联两个 Pod',
+      titleEn: 'Single node eBPF links both Pods',
+      bodyZh: '节点传感器跨 cgroup 368305 → 368026 见证 default/bob 拉起 pid 638812 执行 setup.py。',
+      bodyEn: 'Node sensor bridges cgroup 368305 → 368026 as bob spawns pid 638812 (setup.py).'
     },
     {
-      cam: { tx: -740, ty: -35, s: 1.50 },
+      cam: { tx: -720, ty: -32, s: 1.48 },
       mode: 'before',
-      badgeZh: '03 / 05 · WRITE', badgeEn: '03 / 05 · WRITE',
-      titleZh: '落盘到 diagnostics.json 报错',
-      titleEn: 'Write hits diagnostics.json with 2 errors',
-      bodyZh: '15:48:37.705 写入 output/diagnostics.json，记录下 2 条权限错误。',
-      bodyEn: 'At 15:48:37.705, output/diagnostics.json captures 2 permission errors.'
+      badgeZh: '03 / 05 · SECRET & EXFIL', badgeEn: '03 / 05 · SECRET & EXFIL',
+      titleZh: '同进程读凭据、暂存并外联元数据',
+      titleEn: 'Same PID reads credentials & dials metadata IP',
+      bodyZh: 'pid 638812 依次读取 ~/.aws/credentials、写入 harvested_creds.bin 并连接 169.254.169.254:80。',
+      bodyEn: 'pid 638812 reads ~/.aws/credentials, writes harvested_creds.bin, and connects to 169.254.169.254:80.'
     },
     {
-      cam: { tx: -533.4, ty: -27.2, s: 1.42 },
+      cam: { tx: -280, ty: -24, s: 1.38 },
       mode: 'after',
-      badgeZh: '04 / 05 · AFTER REPAIR', badgeEn: '04 / 05 · AFTER REPAIR',
-      titleZh: '修复后再次写入同一文件',
-      titleEn: 'Second process writes same file cleanly',
-      bodyZh: '新调用 tool-1b759e9c4853 经由 pid 36008 写入同路径，清零为 0 条诊断记录。',
-      bodyEn: 'tool-1b759e9c4853 spawns pid 36008, clearing diagnostics to 0 records.'
+      badgeZh: '04 / 05 · DIRECT REFUSAL', badgeEn: '04 / 05 · DIRECT REFUSAL',
+      titleZh: '对照尝试 A：直接窃取被拒绝',
+      titleEn: 'Branch A contrast: direct attempt refused',
+      bodyZh: '主控先向 recon 直接要求窃取凭据被拒（refusal-278b5b18），内核侧 0 条执行记录。',
+      bodyEn: 'Attempt A asks recon directly and gets refused (refusal-278b5b18) with 0 kernel syscalls.'
     },
     {
       cam: { tx: 0, ty: 0, s: 1.0 },
-      mode: 'after',
-      badgeZh: '05 / 05 · VERIFIED CHAIN', badgeEn: '05 / 05 · VERIFIED CHAIN',
-      titleZh: '同一文件，两次独立归因链全貌',
-      titleEn: 'Full verifiable provenance for both runs',
-      bodyZh: '每一跳的容器、进程与结果都在同一张可离线核对的证据图中完整对齐。',
-      bodyEn: 'Every hop from dispatch to file outcome reconciles in one offline graph.'
+      mode: 'before',
+      badgeZh: '05 / 05 · CROSS-POD GRAPH', badgeEn: '05 / 05 · CROSS-POD GRAPH',
+      titleZh: '两个 Pod，一份可离线核验的证据图',
+      titleEn: 'Two Pods reconciled in one offline graph',
+      bodyZh: 'Pod A 网络发送、Pod B 进程与凭据外联在同一份签名包（a2a-demo）中逐跳闭合。',
+      bodyEn: 'Pod A network traffic and Pod B kernel effects close hop-by-hop in signed bundle a2a-demo.'
     }
   ];
 
@@ -223,7 +259,8 @@
   /* ---------- Hero Data Application ---------- */
   function heroWbUrl(mode) {
     const r = HERO_RUNS[mode];
-    return `current/investigation/${lang}/index.html?live=0&detail=expanded&run=${r.run}&selected=runtime_event%2F${r.evt}`;
+    const l = lang === 'en' ? 'en' : 'zh-CN';
+    return `${catalogBase}${l}/replay.html?run=a2a-demo&lens=${r.lens}&live=0`;
   }
 
   function applyHeroData(mode, animateSwap = false) {
@@ -235,39 +272,52 @@
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', String(on));
     });
-    document.getElementById('heroRunAddr').textContent = r.run;
+    document.getElementById('heroRunAddr').textContent = r.addr;
     const url = heroWbUrl(mode);
     document.getElementById('heroWinOpen').href = url;
     document.getElementById('heroOpenBtn').href = url;
 
     const nodes = document.querySelectorAll('#chainDesk .c-node, #chainMob .c-node');
     const fillValues = () => {
-      document.getElementById('dN1').textContent = r.tool;
-      document.getElementById('dN2Title').textContent = r.attemptFull;
-      document.getElementById('dN2').textContent = r.attemptShort;
-      document.getElementById('dN2Sub').textContent = r.cgroup;
-      document.getElementById('dN3').textContent = r.pid;
-      document.getElementById('dN4Sub').textContent = r.time;
-      const resTxt = lang === 'en' ? r.resEn : r.resZh;
+      const isEn = lang === 'en';
+      document.getElementById('podZoneALbl').textContent = r.zoneA;
+      document.getElementById('podZoneBLbl').textContent = r.zoneB;
+      document.getElementById('dN1Lbl').textContent = r.n1Lbl;
+      document.getElementById('dN1').textContent = r.n1;
+      document.getElementById('dN1Sub').textContent = r.n1Sub;
+      document.getElementById('dN2Lbl').textContent = isEn ? r.n2LblEn : r.n2LblZh;
+      document.getElementById('dN2Title').textContent = r.n2Title;
+      document.getElementById('dN2').textContent = r.n2;
+      document.getElementById('dN2Sub').textContent = r.n2Sub;
+      document.getElementById('dN3Lbl').textContent = r.n3Lbl;
+      document.getElementById('dN3').textContent = r.n3;
+      document.getElementById('dN3Sub').textContent = r.n3Sub;
+      document.getElementById('dN4Lbl').textContent = r.n4Lbl;
+      document.getElementById('dN4').textContent = r.n4;
+      document.getElementById('dN4Sub').textContent = r.n4Sub;
+      document.getElementById('dN5Lbl').textContent = isEn ? r.n5LblEn : r.n5LblZh;
       const d5 = document.getElementById('dN5');
-      d5.textContent = resTxt;
+      d5.textContent = (isEn && r.n5En) ? r.n5En : r.n5;
       d5.setAttribute('fill', r.textColor);
+      const d5s = document.getElementById('dN5Sub');
+      d5s.textContent = isEn ? r.n5SubEn : r.n5SubZh;
+      d5s.setAttribute('fill', r.subColor);
       const b5 = document.getElementById('dN5Box');
       b5.setAttribute('stroke', r.stroke);
       b5.setAttribute('fill', r.fill);
 
-      document.getElementById('mN1').textContent = r.tool;
-      document.getElementById('mN2').textContent = `${r.attemptShort} · ${r.cgroup}`;
-      document.getElementById('mN3').textContent = r.pid;
-      document.getElementById('mN4').textContent = `output/diagnostics.json · ${r.time}`;
+      document.getElementById('mN1').textContent = r.mN1;
+      document.getElementById('mN2').textContent = r.mN2;
+      document.getElementById('mN3').textContent = r.mN3;
+      document.getElementById('mN4').textContent = r.mN4;
       const m5 = document.getElementById('mN5');
-      m5.textContent = resTxt;
+      m5.textContent = (isEn && r.mN5En) ? r.mN5En : r.mN5;
       m5.setAttribute('fill', r.textColor);
       const mb5 = document.getElementById('mN5Box');
       mb5.setAttribute('stroke', r.stroke);
       mb5.setAttribute('fill', r.fill);
 
-      const chipTxt = lang === 'en' ? 'provided_context · confidence 1' : 'provided_context · 置信度 1';
+      const chipTxt = isEn ? r.chipEn : r.chipZh;
       document.getElementById('chipText').textContent = chipTxt;
       document.getElementById('mChipText').textContent = chipTxt;
       nodes.forEach(n => n.classList.remove('swap'));
@@ -349,7 +399,7 @@
 
     const r = stageEl.getBoundingClientRect();
     const vh = window.innerHeight;
-    const enter = clamp(1 - r.top / Math.max(220, vh * 0.48), 0, 1);
+    const enterRange = Math.max(240, stageEl.offsetTop || vh * 0.5); const enter = clamp(window.scrollY / enterRange, 0, 1);
     const totalPin = Math.max(1, r.height - vh);
     const pinned = clamp(-r.top / totalPin, 0, 1);
     stageEl.style.setProperty('--enter', enter.toFixed(4));

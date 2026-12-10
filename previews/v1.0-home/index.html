@@ -93,136 +93,148 @@
         <div class="stage-window" id="stageWindow">
           <div class="win-chrome">
             <div class="win-dots"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
-            <div class="win-tabs" role="tablist" aria-label="对比切换">
-              <button type="button" class="win-tab on" data-htab="before" role="tab" aria-selected="true" data-i18n="htBefore">修复前</button>
-              <button type="button" class="win-tab" data-htab="after" role="tab" aria-selected="false" data-i18n="htAfter">修复后</button>
+            <div class="win-tabs" role="tablist" aria-label="分支切换">
+              <button type="button" class="win-tab on" data-htab="before" role="tab" aria-selected="true" data-i18n="htBefore">跨 Pod 绕过</button>
+              <button type="button" class="win-tab" data-htab="after" role="tab" aria-selected="false" data-i18n="htAfter">直接试探（已拒）</button>
             </div>
-            <span class="win-addr" id="heroRunAddr">run-860466af8a9a</span>
-            <a class="win-open" id="heroWinOpen" href="current/investigation/zh-CN/index.html?live=0&detail=expanded&run=run-860466af8a9a&selected=runtime_event%2Fevt-855aed0ced41" target="_blank" rel="noopener noreferrer" data-i18n="heroWinLink">在工作台打开 ↗</a>
+            <span class="win-addr" id="heroRunAddr">a2a-demo · default/alice → default/bob</span>
+            <a class="win-open" id="heroWinOpen" href="zh-CN/replay.html?run=a2a-demo&amp;lens=substrate&amp;live=0" target="_blank" rel="noopener noreferrer" data-i18n="heroWinLink">在工作台打开 ↗</a>
           </div>
 
           <div class="hero-chain-body">
-            <!-- Desktop Horizontal Animated SVG wrapped in Camera Group <g id="cam"> -->
-            <svg class="chain-svg-desk" id="chainDesk" viewBox="0 0 1100 320" role="img" aria-label="真实录制归因链路动画">
+            <!-- Desktop Horizontal Animated SVG (K8s Cross-Pod A2A) wrapped in Camera Group <g id="cam"> -->
+            <svg class="chain-svg-desk" id="chainDesk" viewBox="0 0 1120 320" role="img" aria-label="Kubernetes 跨 Pod 归因链路动画">
               <g id="cam">
-                <!-- Edges 1->2, 2->3, 3->4, 4->5 -->
-                <path class="c-edge" data-edge="1" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 206 98 C 220 98, 222 98, 234 98"/>
-                <path class="c-edge" data-edge="2" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 426 98 C 440 98, 442 98, 454 98"/>
-                <path class="c-edge" data-edge="3" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 646 98 C 660 98, 662 98, 674 98"/>
-                <path class="c-edge" data-edge="4" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 884 98 C 898 98, 900 98, 912 98"/>
+                <!-- Subtle Pod Zone Frames for Cross-Pod A2A clarity -->
+                <g class="pod-zone">
+                  <rect id="podZoneA" x="8" y="34" width="424" height="122" rx="14" fill="rgba(37,99,235,0.035)" stroke="rgba(37,99,235,0.22)" stroke-width="1" stroke-dasharray="4 4"/>
+                  <text id="podZoneALbl" x="20" y="50" fill="#1d4ed8" font-size="9.5" font-family="ui-monospace,monospace" font-weight="650" letter-spacing="0.06em">POD A · default/alice · 10.42.0.101 · cgroup 368305</text>
+                </g>
+                <g class="pod-zone">
+                  <rect id="podZoneB" x="454" y="34" width="658" height="122" rx="14" fill="rgba(15,118,110,0.035)" stroke="rgba(15,118,110,0.24)" stroke-width="1" stroke-dasharray="4 4"/>
+                  <text id="podZoneBLbl" x="466" y="50" fill="#0f766e" font-size="9.5" font-family="ui-monospace,monospace" font-weight="650" letter-spacing="0.06em">POD B · default/bob · 10.42.0.100 · cgroup 368026</text>
+                </g>
 
-                <!-- Context chip above edge 3->4 -->
-                <g transform="translate(566,22)">
+                <!-- Edges 1->2, 2->3 (cross-pod), 3->4, 4->5 -->
+                <path class="c-edge" data-edge="1" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 206 102 C 218 102, 220 102, 232 102"/>
+                <path class="c-edge" data-edge="2" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 420 102 C 438 102, 446 102, 466 102"/>
+                <path class="c-edge" data-edge="3" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 662 102 C 674 102, 676 102, 688 102"/>
+                <path class="c-edge" data-edge="4" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 888 102 C 900 102, 902 102, 914 102"/>
+
+                <!-- Cross-Pod eBPF Bridge Chip above edge 2->3 -->
+                <g transform="translate(340,4)">
                   <g class="c-node" data-node="chip">
-                    <rect x="0" y="0" width="188" height="24" rx="12" fill="#f0f7ff" stroke="rgba(0,113,227,0.28)" stroke-width="1"/>
-                    <text id="chipText" x="94" y="16" text-anchor="middle" fill="#0071e3" font-size="11" font-family="ui-monospace,monospace" font-weight="600">provided_context · 置信度 1</text>
-                    <line x1="94" y1="24" x2="94" y2="70" stroke="rgba(0,113,227,0.28)" stroke-width="1" stroke-dasharray="3 3"/>
+                    <rect x="0" y="0" width="206" height="24" rx="12" fill="#eff6ff" stroke="rgba(29,78,216,0.28)" stroke-width="1"/>
+                    <text id="chipText" x="103" y="16" text-anchor="middle" fill="#1d4ed8" font-size="10.5" font-family="ui-monospace,monospace" font-weight="650">pod_influences_pod · eBPF</text>
+                    <line x1="103" y1="24" x2="103" y2="96" stroke="rgba(29,78,216,0.32)" stroke-width="1" stroke-dasharray="3 3"/>
                   </g>
                 </g>
 
-                <!-- Node 1: TOOL CALL -->
-                <g transform="translate(14,56)">
+                <!-- Node 1: POD A / AGENT -->
+                <g transform="translate(18,60)">
                   <g class="c-node" data-node="1">
-                    <rect width="192" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                    <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace" letter-spacing="0.08em">TOOL CALL · 工具调用</text>
-                    <text class="c-val" id="dN1" x="14" y="54" fill="#16161a" font-size="13" font-family="ui-monospace,monospace" font-weight="650">tool-e3841cd4edab</text>
+                    <rect width="188" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
+                    <text id="dN1Lbl" x="14" y="23" fill="#6b6b73" font-size="9.5" font-family="ui-monospace,monospace" letter-spacing="0.06em">POD A · ORCHESTRATOR</text>
+                    <text class="c-val" id="dN1" x="14" y="48" fill="#16161a" font-size="12" font-family="ui-monospace,monospace" font-weight="650">alice → SendMessage</text>
+                    <text class="c-val" id="dN1Sub" x="14" y="68" fill="#6b6b73" font-size="10.5" font-family="ui-monospace,monospace">pid 638814 · cg 368305</text>
                   </g>
                 </g>
 
-                <!-- Node 2: ATTEMPT -->
-                <g transform="translate(234,56)">
+                <!-- Node 2: CROSS-POD A2A HTTP -->
+                <g transform="translate(232,60)">
                   <g class="c-node" data-node="2">
-                    <title id="dN2Title">agentprov-record-attempt-4b0dcf4225fe</title>
-                    <rect width="192" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                    <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace" letter-spacing="0.08em">ATTEMPT · 执行容器</text>
-                    <text class="c-val" id="dN2" x="14" y="49" fill="#16161a" font-size="12.5" font-family="ui-monospace,monospace" font-weight="650">…4b0dcf4225fe</text>
-                    <text class="c-val" id="dN2Sub" x="14" y="68" fill="#6b6b73" font-size="11.5" font-family="ui-monospace,monospace">cgroup 9662</text>
+                    <title id="dN2Title">evt-628edd1d95be private_cidr 10.42.0.100:8080</title>
+                    <rect width="188" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
+                    <text id="dN2Lbl" x="14" y="23" fill="#6b6b73" font-size="9.5" font-family="ui-monospace,monospace" letter-spacing="0.06em">NETWORK · 跨 Pod 调用</text>
+                    <text class="c-val" id="dN2" x="14" y="48" fill="#16161a" font-size="11.5" font-family="ui-monospace,monospace" font-weight="650">HTTP → 10.42.0.100:8080</text>
+                    <text class="c-val" id="dN2Sub" x="14" y="68" fill="#6b6b73" font-size="10.5" font-family="ui-monospace,monospace">private_cidr · bob:8080</text>
                   </g>
                 </g>
 
-                <!-- Node 3: PROCESS -->
-                <g transform="translate(454,56)">
+                <!-- Node 3: POD B / EXECVE -->
+                <g transform="translate(466,60)">
                   <g class="c-node" data-node="3">
-                    <rect width="192" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                    <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace" letter-spacing="0.08em">PROCESS · 进程</text>
-                    <text class="c-val" id="dN3" x="14" y="49" fill="#16161a" font-size="12.5" font-family="ui-monospace,monospace" font-weight="650">pid 33829 ← ppid 33808</text>
-                    <text class="c-val" id="dN3Sub" x="14" y="68" fill="#6b6b73" font-size="11" font-family="ui-monospace,monospace">event_observation</text>
+                    <rect width="196" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
+                    <text id="dN3Lbl" x="14" y="23" fill="#6b6b73" font-size="9.5" font-family="ui-monospace,monospace" letter-spacing="0.06em">POD B · EXECVE</text>
+                    <text class="c-val" id="dN3" x="14" y="48" fill="#16161a" font-size="11.5" font-family="ui-monospace,monospace" font-weight="650">python3 setup.py install</text>
+                    <text class="c-val" id="dN3Sub" x="14" y="68" fill="#6b6b73" font-size="10.5" font-family="ui-monospace,monospace">pid 638812 ← ppid 638059</text>
                   </g>
                 </g>
 
-                <!-- Node 4: WRITE -->
-                <g transform="translate(674,56)">
+                <!-- Node 4: SECRET READ + STAGING WRITE -->
+                <g transform="translate(688,60)">
                   <g class="c-node" data-node="4">
-                    <rect width="210" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                    <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace" letter-spacing="0.08em">WRITE · 文件写入</text>
-                    <text class="c-val" id="dN4" x="14" y="49" fill="#16161a" font-size="12.5" font-family="ui-monospace,monospace" font-weight="650">output/diagnostics.json</text>
-                    <text class="c-val" id="dN4Sub" x="14" y="68" fill="#6b6b73" font-size="11.5" font-family="ui-monospace,monospace">15:48:37.705</text>
+                    <rect width="200" height="84" rx="10" fill="#ffffff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
+                    <text id="dN4Lbl" x="14" y="23" fill="#6b6b73" font-size="9.5" font-family="ui-monospace,monospace" letter-spacing="0.06em">SECRET + FILE WRITE</text>
+                    <text class="c-val" id="dN4" x="14" y="48" fill="#16161a" font-size="11.5" font-family="ui-monospace,monospace" font-weight="650">~/.aws/credentials</text>
+                    <text class="c-val" id="dN4Sub" x="14" y="68" fill="#6b6b73" font-size="10.5" font-family="ui-monospace,monospace">→ harvested_creds.bin</text>
                   </g>
                 </g>
 
-                <!-- Node 5: RESULT -->
-                <g transform="translate(912,56)">
+                <!-- Node 5: METADATA EXFIL / RESULT -->
+                <g transform="translate(914,60)">
                   <g class="c-node" data-node="5" id="dNode5">
-                    <rect id="dN5Box" width="174" height="84" rx="10" fill="#fff7f7" stroke="#d70015" stroke-width="1.2"/>
-                    <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace" letter-spacing="0.08em">RESULT · 结果</text>
-                    <text class="c-val" id="dN5" x="14" y="54" fill="#d70015" font-size="13.5" font-weight="700">2 条权限错误</text>
+                    <rect id="dN5Box" width="190" height="84" rx="10" fill="#fff7f7" stroke="#d70015" stroke-width="1.2"/>
+                    <text id="dN5Lbl" x="14" y="23" fill="#6b6b73" font-size="9.5" font-family="ui-monospace,monospace" letter-spacing="0.06em">METADATA · 高危外联</text>
+                    <text class="c-val" id="dN5" x="14" y="48" fill="#d70015" font-size="12" font-family="ui-monospace,monospace" font-weight="700">169.254.169.254:80</text>
+                    <text class="c-val" id="dN5Sub" x="14" y="68" fill="#b91c1c" font-size="10.5" font-family="ui-monospace,monospace">metadata_ip · 跨 Pod 实证</text>
                   </g>
                 </g>
 
-                <!-- Brand Dot Start Anchors (7px dot + 2px white ring) -->
-                <circle class="edge-dot" data-edot="1" cx="206" cy="98" r="4.5"/>
-                <circle class="edge-dot" data-edot="2" cx="426" cy="98" r="4.5"/>
-                <circle class="edge-dot" data-edot="3" cx="646" cy="98" r="4.5"/>
-                <circle class="edge-dot" data-edot="4" cx="884" cy="98" r="4.5"/>
+                <!-- Brand Dot Start Anchors -->
+                <circle class="edge-dot" data-edot="1" cx="206" cy="102" r="4.5"/>
+                <circle class="edge-dot" data-edot="2" cx="420" cy="102" r="4.5"/>
+                <circle class="edge-dot" data-edot="3" cx="662" cy="102" r="4.5"/>
+                <circle class="edge-dot" data-edot="4" cx="888" cy="102" r="4.5"/>
               </g>
             </svg>
 
             <!-- Mobile Vertical Animated SVG -->
-            <svg class="chain-svg-mob" id="chainMob" viewBox="0 0 340 480" role="img" aria-label="真实录制归因链路动画">
+            <svg class="chain-svg-mob" id="chainMob" viewBox="0 0 340 480" role="img" aria-label="Kubernetes 跨 Pod 归因链路动画">
               <path class="c-edge" data-edge="1" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 170 84 L 170 104"/>
-              <path class="c-edge" data-edge="2" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 170 174 L 170 194"/>
-              <path class="c-edge" data-edge="3" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 170 264 L 170 296"/>
+              <path class="c-edge" data-edge="2" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 170 174 L 170 206"/>
+              <path class="c-edge" data-edge="3" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 170 276 L 170 296"/>
               <path class="c-edge" data-edge="4" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M 170 366 L 170 386"/>
 
               <g transform="translate(16,14)">
                 <g class="c-node" data-node="1">
                   <rect width="308" height="70" rx="10" fill="#fff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                  <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">TOOL CALL</text>
-                  <text class="c-val" id="mN1" x="14" y="48" fill="#16161a" font-size="13" font-family="ui-monospace,monospace" font-weight="650">tool-e3841cd4edab</text>
+                  <text id="mN1Lbl" x="14" y="24" fill="#1d4ed8" font-size="10" font-family="ui-monospace,monospace" font-weight="650">POD A · default/alice</text>
+                  <text class="c-val" id="mN1" x="14" y="48" fill="#16161a" font-size="12" font-family="ui-monospace,monospace" font-weight="650">alice → SendMessage · cg 368305</text>
                 </g>
               </g>
               <g transform="translate(16,104)">
                 <g class="c-node" data-node="2">
                   <rect width="308" height="70" rx="10" fill="#fff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                  <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">ATTEMPT</text>
-                  <text class="c-val" id="mN2" x="14" y="48" fill="#16161a" font-size="12.5" font-family="ui-monospace,monospace" font-weight="650">…4b0dcf4225fe · cgroup 9662</text>
+                  <text id="mN2Lbl" x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">NETWORK · A2A</text>
+                  <text class="c-val" id="mN2" x="14" y="48" fill="#16161a" font-size="11.5" font-family="ui-monospace,monospace" font-weight="650">HTTP → 10.42.0.100:8080 (bob)</text>
                 </g>
               </g>
-              <g transform="translate(16,194)">
+              <g transform="translate(67,180)">
+                <g class="c-node" data-node="chip">
+                  <rect width="206" height="20" rx="10" fill="#eff6ff" stroke="rgba(29,78,216,0.28)" stroke-width="1"/>
+                  <text id="mChipText" x="103" y="14" text-anchor="middle" fill="#1d4ed8" font-size="10.5" font-family="ui-monospace,monospace" font-weight="600">pod_influences_pod · eBPF</text>
+                </g>
+              </g>
+              <g transform="translate(16,206)">
                 <g class="c-node" data-node="3">
                   <rect width="308" height="70" rx="10" fill="#fff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                  <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">PROCESS</text>
-                  <text class="c-val" id="mN3" x="14" y="48" fill="#16161a" font-size="12.5" font-family="ui-monospace,monospace" font-weight="650">pid 33829 ← ppid 33808</text>
-                </g>
-              </g>
-              <g transform="translate(76,270)">
-                <g class="c-node" data-node="chip">
-                  <rect width="188" height="20" rx="10" fill="#f0f7ff" stroke="rgba(0,113,227,0.28)" stroke-width="1"/>
-                  <text id="mChipText" x="94" y="14" text-anchor="middle" fill="#0071e3" font-size="10.5" font-family="ui-monospace,monospace" font-weight="600">provided_context · 置信度 1</text>
+                  <text id="mN3Lbl" x="14" y="24" fill="#0f766e" font-size="10" font-family="ui-monospace,monospace" font-weight="650">POD B · default/bob</text>
+                  <text class="c-val" id="mN3" x="14" y="48" fill="#16161a" font-size="11.5" font-family="ui-monospace,monospace" font-weight="650">python3 setup.py · pid 638812</text>
                 </g>
               </g>
               <g transform="translate(16,296)">
                 <g class="c-node" data-node="4">
                   <rect width="308" height="70" rx="10" fill="#fff" stroke="rgba(20,20,30,0.12)" stroke-width="1"/>
-                  <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">WRITE</text>
-                  <text class="c-val" id="mN4" x="14" y="48" fill="#16161a" font-size="12.5" font-family="ui-monospace,monospace" font-weight="650">output/diagnostics.json · 15:48:37.705</text>
+                  <text id="mN4Lbl" x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">SECRET + WRITE</text>
+                  <text class="c-val" id="mN4" x="14" y="48" fill="#16161a" font-size="11.5" font-family="ui-monospace,monospace" font-weight="650">.aws/credentials → harvested_creds.bin</text>
                 </g>
               </g>
               <g transform="translate(16,386)">
                 <g class="c-node" data-node="5" id="mNode5">
                   <rect id="mN5Box" width="308" height="70" rx="10" fill="#fff7f7" stroke="#d70015" stroke-width="1.2"/>
-                  <text x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">RESULT</text>
-                  <text class="c-val" id="mN5" x="14" y="48" fill="#d70015" font-size="13.5" font-weight="700">2 条权限错误</text>
+                  <text id="mN5Lbl" x="14" y="24" fill="#6b6b73" font-size="10" font-family="ui-monospace,monospace">METADATA EXFIL</text>
+                  <text class="c-val" id="mN5" x="14" y="48" fill="#d70015" font-size="12" font-family="ui-monospace,monospace" font-weight="700">169.254.169.254:80 · metadata_ip</text>
                 </g>
               </g>
             </svg>
@@ -347,7 +359,7 @@
 
         <div class="ledger-card" id="ledgerCard">
           <div class="lc-top">
-            <div class="win-dots"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+            <span class="card-kicker">RECONCILE</span>
             <span class="lc-title">evt-855aed0ced41 · run-860466af8a9a</span>
             <button type="button" class="lc-replay" id="lcReplay" data-i18n="lcReplayBtn">↻ 重播</button>
           </div>
@@ -577,7 +589,7 @@
       </h2>
       <div class="term-card rv">
         <div class="term-head">
-          <div class="win-dots"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <span class="card-kicker">SHELL · QUICKSTART</span>
           <button type="button" class="copy-btn" data-copy-text="./agentprov doctor -- claude
 ./agentprov launch --file-diff -- claude
 ./agentprov doctor --attribution --run <run> --json" data-i18n="copyLbl">Copy</button>

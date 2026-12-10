@@ -188,7 +188,7 @@ body { display: flex; flex-direction: column; }
 /* Lens Pill Bar */
 .wb-lens-strip {
   display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
-  padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
   overflow-x: auto; flex-shrink: 0; min-width: 0; max-width: 100%;
 }
 .wb-lens-pill {
@@ -287,11 +287,11 @@ body { display: flex; flex-direction: column; }
 /* The SVG halo follows the node's rounded frame, unlike the browser's group outline. */
 #dag [data-id]:focus { outline: none; }
 #dag [data-id]:focus-visible { opacity: 1; }
-#dag [data-id] .frame { stroke-width: 1.4; filter: drop-shadow(0 1.5px 3px rgba(0, 0, 0, 0.055)); }
-#dag [data-id]:hover .frame { filter: drop-shadow(0 3px 7px rgba(0, 0, 0, 0.1)); }
+#dag [data-id] .frame { stroke-width: 1.15; stroke-opacity: 0.62; filter: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.05)); }
+#dag [data-id]:hover .frame { stroke-opacity: 0.95; filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.09)); }
 #dag .halo { display: none; stroke: var(--acc); }
 #dag .graph-match .halo { display: block; stroke-width: 1.5; stroke-dasharray: 4 3; }
-#dag [aria-pressed=true] .frame { stroke-width: 1.8; }
+#dag [aria-pressed=true] .frame { stroke-width: 1.8; stroke-opacity: 1; }
 #dag [aria-pressed=true] .halo { display: block; stroke-width: 4; stroke-opacity: 0.26; stroke-dasharray: none; }
 #dag [data-id]:focus-visible .halo { display: block; stroke-width: 2; stroke-opacity: 1; stroke-dasharray: none; }
 #dag [data-id].risky .frame { stroke: var(--risk); stroke-width: 2; }
