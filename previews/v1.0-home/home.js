@@ -9,6 +9,7 @@
   let lang = url.searchParams.get('lang') || pathLang || preferred || (navigator.language.startsWith('zh') ? 'zh-CN' : 'en');
   lang = lang === 'en' ? 'en' : 'zh-CN';
   let activeCase = null;
+  let activeProofTab = 'concurrent';
 
   const t = (zh, en) => (lang === 'zh-CN' ? zh : en);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -315,70 +316,192 @@
       </section>
 
       <main>
-        <section id="v11-highlights" class="v11-band">
-          <div class="section-head">
-            <span class="v11-eyebrow">${t('v1.1 核心升级 · 执行归因与高准确度机制', 'v1.1 Highlights · Execution attribution & how it stays accurate')}</span>
-            <h2>${t('98.47% 工具调用准确归因、0 错绑，是如何做到的？', 'How v1.1 reaches 98.47% tool-call attribution with 0 wrong bindings')}</h2>
-            <p>${t('不靠“时间邻近”模糊猜测：通过执行器派发身份与 Linux eBPF 内核独立观测双端对账，把并发调用、常驻执行器与大仓扫盘逐条连清。', 'No heuristic timestamp guessing: executor dispatch identities are reconciled hop-by-hop against independent Linux eBPF kernel observations across concurrent calls, resident executors and large-repo scans.')}</p>
+        <section id="v11-highlights" class="proof-board" aria-label="${esc(t('v1.1 执行归因与工程对照', 'v1.1 Execution attribution proof'))}">
+          <div class="proof-top">
+            <div class="proof-head">
+              <div class="proof-title-row">
+                <span class="proof-tag">v1.1</span>
+                <h2>${t('为什么能做到 98.47% 归因且 0 错绑？', 'Why v1.1 reaches 98.47% attribution with 0 wrong bindings')}</h2>
+              </div>
+              <p>${t('不靠“时间邻近”猜测归属：把执行器派发身份与 Linux eBPF 内核独立观测逐跳对账，证据不足时宁缺毋滥。', 'No heuristic timestamp matching: executor dispatch identities are reconciled hop-by-hop against independent Linux eBPF kernel facts, failing closed whenever evidence is missing.')}</p>
+            </div>
+            <div class="proof-tabs" role="tablist" aria-label="${esc(t('归因机制对照', 'Attribution scenarios'))}">
+              <button type="button" role="tab" data-proof-tab="concurrent" aria-selected="${activeProofTab === 'concurrent'}">${t('并发同文件', 'Concurrent files')}</button>
+              <button type="button" role="tab" data-proof-tab="retention" aria-selected="${activeProofTab === 'retention'}">${t('大仓扫盘留存', 'Large-repo scan')}</button>
+              <button type="button" role="tab" data-proof-tab="frameworks" aria-selected="${activeProofTab === 'frameworks'}">${t('框架与运行时', 'Frameworks')}</button>
+            </div>
           </div>
-          <div class="v11-kpi-grid">
-            <article class="v11-kpi">
-              <div class="v11-kpi-num">98.47%</div>
-              <div class="v11-kpi-label">${t('端到端工具调用归因', 'End-to-end tool-call attribution')}</div>
-              <p>${t('Linux ARM64 全量 40 场真实任务（38,782 / 39,385）：Codex 98.97% · Claude Code 95.61%。', 'Linux ARM64 across 40 real tasks (38,782 / 39,385): Codex 98.97% · Claude Code 95.61%.')}</p>
-            </article>
-            <article class="v11-kpi">
-              <div class="v11-kpi-num ok">0</div>
-              <div class="v11-kpi-label">${t('已核验错绑与外部误入', 'Wrong attributions & external leaks')}</div>
-              <p>${t('30 席复测外部进程误入 0 / 10,024；缺少凭据时诚实保留 ambiguous / unknown，绝不强行归属。', '0 / 10,024 paired external false positives in 30-seat regression; missing evidence stays ambiguous/unknown.')}</p>
-            </article>
-            <article class="v11-kpi">
-              <div class="v11-kpi-num">100%</div>
-              <div class="v11-kpi-label">${t('大仓并发扫盘留存', 'Large-repo scan retention')}</div>
-              <p>${t('4 进程交错读取 73,728 / 73,728 零裁剪，保持 16 MiB + 4 MiB 原预算不变，CPU 开销 0.97×。', '73,728 / 73,728 interleaved opens retained with zero budget increase (16 MiB + 4 MiB) at 0.97× CPU.')}</p>
-            </article>
-            <article class="v11-kpi">
-              <div class="v11-kpi-num">32 / 32</div>
-              <div class="v11-kpi-label">${t('并发同文件线程级分辨', 'Concurrent same-file resolution')}</div>
-              <p>${t('Node libuv Worker 及 Python / Go 线程时间窗，并发读写同一文件也能逐次分清所属调用。', 'Node libuv worker probes plus Python/Go thread brackets resolve concurrent operations on the same file.')}</p>
-            </article>
+
+          <div class="proof-metrics" aria-label="${esc(t('Linux ARM64 实测指标', 'Linux ARM64 measured metrics'))}">
+            <div class="pm-item">
+              <span class="pm-val">98.47%</span>
+              <span class="pm-k">${t('工具调用归因', 'Tool-call attribution')}</span>
+              <span class="pm-sub">${t('40 场 ARM64 · Codex 98.97% · Claude 95.61%', '40 ARM64 tasks · Codex 98.97% · Claude 95.61%')}</span>
+            </div>
+            <div class="pm-item">
+              <span class="pm-val ok">0</span>
+              <span class="pm-k">${t('错绑 · 外部误入', 'Wrong · External leaks')}</span>
+              <span class="pm-sub">${t('30 席复测外部误入 0 / 10,024', '0 / 10,024 paired external false positives')}</span>
+            </div>
+            <div class="pm-item">
+              <span class="pm-val">100%</span>
+              <span class="pm-k">${t('大仓扫盘留存', 'Large-repo retention')}</span>
+              <span class="pm-sub">${t('73,728 / 73,728 · 16 MiB 不变 · CPU 0.97×', '73,728 / 73,728 · same 16 MiB · 0.97× CPU')}</span>
+            </div>
+            <div class="pm-item">
+              <span class="pm-val">32 / 32</span>
+              <span class="pm-k">${t('并发同文件分辨', 'Same-file threads')}</span>
+              <span class="pm-sub">${t('Node libuv / Python & Go 线程窗', 'Node libuv + Python/Go thread brackets')}</span>
+            </div>
           </div>
-          <div class="v11-mech-grid">
-            <article class="v11-mech">
-              <span class="v11-step">01</span>
-              <div>
-                <h3>${t('双端物理身份对账，不靠时间邻近瞎猜', 'Physical identity reconciliation, never timestamp guessing')}</h3>
-                <p>${t('执行器放行前记录派发身份（子进程句柄、线程窗或常驻会话），内核 eBPF 独立记录进程出生身份（Host + Boot ID + PID + Start Ticks / TID + 单调时钟），两份账本逐跳核验。', 'Executors record dispatch identity before release while eBPF independently records kernel birth identity (host, boot ID, PID, start ticks, TID and monotonic clock), reconciling both ledgers hop by hop.')}</p>
+
+          <div class="proof-stage">
+            <div class="proof-panel" data-proof-panel="concurrent" ${activeProofTab === 'concurrent' ? '' : 'hidden'}>
+              <div class="cmp-split">
+                <div class="cmp-col bad">
+                  <div class="cmp-col-head">
+                    <span class="cmp-dot red"></span>
+                    <strong>${t('传统做法：按时间窗猜测', 'Heuristic: match by timestamp')}</strong>
+                    <span class="cmp-badge red">${t('易串账', 'Misattributes')}</span>
+                  </div>
+                  <div class="trace-list">
+                    <div class="trace-row">
+                      <code>call_A</code>
+                      <span class="trace-meta">10.421s</span>
+                      <span class="trace-arrow">⋯?⋯▶</span>
+                      <code>openat(config.json)</code>
+                      <span class="st-pill warn">${t('交叉冲突', 'Collides')}</span>
+                    </div>
+                    <div class="trace-row">
+                      <code>call_B</code>
+                      <span class="trace-meta">10.422s</span>
+                      <span class="trace-arrow">⋯?⋯▶</span>
+                      <code>openat_write(config.json)</code>
+                      <span class="st-pill warn">${t('交叉冲突', 'Collides')}</span>
+                    </div>
+                    <div class="trace-row">
+                      <code>pid=9012</code>
+                      <span class="trace-meta">10.424s</span>
+                      <span class="trace-arrow">⋯?⋯▶</span>
+                      <code>openat(config.json)</code>
+                      <span class="st-pill red">${t('外部误入', 'False positive')}</span>
+                    </div>
+                  </div>
+                  <p class="cmp-note">${t('多个并发调用或宿主机旁路进程在毫秒内碰到同一文件时，仅凭时间戳无法分辨，极易把外部行为算到 Agent 头上。', 'When concurrent calls or unrelated host processes touch the same file within milliseconds, timestamp proximity tangles owners and pulls external activity in.')}</p>
+                </div>
+                <div class="cmp-col good">
+                  <div class="cmp-col-head">
+                    <span class="cmp-dot green"></span>
+                    <strong>${t('AgentProvenance v1.1：双端物理身份对账', 'AgentProvenance v1.1: dual-ledger identity proof')}</strong>
+                    <span class="cmp-badge green">${t('0 错绑', '0 wrong')}</span>
+                  </div>
+                  <div class="trace-list">
+                    <div class="trace-row">
+                      <code>call_A</code>
+                      <span class="trace-hop">tid=4182 · [421..429ms]</span>
+                      <span class="trace-arrow">━━▶</span>
+                      <code>eBPF openat</code>
+                      <span class="st-pill ok">Verified · Bound</span>
+                    </div>
+                    <div class="trace-row">
+                      <code>call_B</code>
+                      <span class="trace-hop">tid=4189 · [422..431ms]</span>
+                      <span class="trace-arrow">━━▶</span>
+                      <code>eBPF openat_write</code>
+                      <span class="st-pill ok">Verified · Bound</span>
+                    </div>
+                    <div class="trace-row">
+                      <code>pid=9012</code>
+                      <span class="trace-hop muted">${t('无派发回执', 'no dispatch receipt')}</span>
+                      <span class="trace-arrow">──▶</span>
+                      <code>eBPF openat</code>
+                      <span class="st-pill neutral">${t('外部 · 0 误入', 'External · 0 leak')}</span>
+                    </div>
+                    <div class="trace-row">
+                      <code>call_C/D</code>
+                      <span class="trace-hop muted">${t('共享 worker 无令牌', 'shared worker, no token')}</span>
+                      <span class="trace-arrow">──▶</span>
+                      <code>eBPF openat</code>
+                      <span class="st-pill amb">Ambiguous</span>
+                    </div>
+                  </div>
+                  <p class="cmp-note">${t('执行器放行前写派发身份，内核独立记 Host + Boot + PID/TID + 单调时钟；缺少凭据或篡改时自动降级为 Ambiguous / Unknown，绝不强行归属。', 'Executors emit dispatch identity before release while eBPF records host, boot, PID/TID and monotonic time independently; missing or tampered receipts fail closed to Ambiguous/Unknown.')}</p>
+                </div>
               </div>
-            </article>
-            <article class="v11-mech">
-              <span class="v11-step">02</span>
-              <div>
-                <h3>${t('证据分层与失败封闭，从根源消除错绑', 'Graded evidence & fail-closed trust boundaries')}</h3>
-                <p>${t('每条链路严格区分“内核独立见证（Verified）”、“执行器确认（Bound）”、“推断（Inferred）”与“歧义/未知”。回执缺失、被篡改或共享 Worker 无标识时自动降级，杜绝错绑。', 'Every hop separates independently witnessed (Verified), executor-attested (Bound), Inferred and Ambiguous/Unknown states. Missing, tampered or shared-worker evidence fails closed instead of misattributing.')}</p>
+            </div>
+
+            <div class="proof-panel" data-proof-panel="retention" ${activeProofTab === 'retention' ? '' : 'hidden'}>
+              <div class="ret-grid">
+                <div class="ret-row">
+                  <div class="ret-label">
+                    <strong>${t('旧版单槽合批', 'Before · Single slot')}</strong>
+                    <span>${t('4 进程交替读取打断合批 · 平均 444 B/条 · 提前耗尽 16 MiB', 'Interleaved readers break batches · 444 B/open · exhausts 16 MiB early')}</span>
+                  </div>
+                  <div class="ret-bar-wrap">
+                    <div class="ret-bar"><i style="width:89.67%" class="old"></i></div>
+                    <code>89.67% · 66,111 / 73,728</code>
+                  </div>
+                </div>
+                <div class="ret-row">
+                  <div class="ret-label">
+                    <strong>${t('v1.1 短批紧凑编码（2–4 条切 v1）', 'v1.1 · Compact short batches (2–4 opens)')}</strong>
+                    <span>${t('消除短帧压缩开销 · 平均 426 B/条', 'Removes short-frame compression overhead · 426 B/open')}</span>
+                  </div>
+                  <div class="ret-bar-wrap">
+                    <div class="ret-bar"><i style="width:93.56%" class="mid"></i></div>
+                    <code>93.56% · 68,982 / 73,728</code>
+                  </div>
+                </div>
+                <div class="ret-row best">
+                  <div class="ret-label">
+                    <strong>${t('v1.1 四槽按进程 LRU 合批 + 独立关键通道', 'v1.1 · Four-slot LRU + isolated critical channel')}</strong>
+                    <span>${t('平均降至 247 B/条 · 16 MiB 预算不变 · 关键事件洪泛 600/600 零丢失', 'Drops to 247 B/open · same 16 MiB budget · 600/600 critical events under flood')}</span>
+                  </div>
+                  <div class="ret-bar-wrap">
+                    <div class="ret-bar"><i style="width:100%" class="ok"></i></div>
+                    <code>100.0% · 73,728 / 73,728</code>
+                  </div>
+                </div>
               </div>
-            </article>
-            <article class="v11-mech">
-              <span class="v11-step">03</span>
-              <div>
-                <h3>${t('穿透进程内并发、常驻执行器与任意框架', 'Covers in-process threads, resident executors & custom frameworks')}</h3>
-                <p>${t('提供 Python sitecustomize、Node AsyncLocalStorage + libuv 探针、Go 线程锁定等零改码/轻量接入，把线程池、常驻浏览器/Notebook 与外部 MCP 的真实系统调用连回具体工具调用。', 'Zero-edit Python preload, Node AsyncLocalStorage + libuv probes, Go thread pinning and controlled launch receipts connect thread pools, resident browsers/Notebooks and external MCP calls back to exact tool calls.')}</p>
+            </div>
+
+            <div class="proof-panel" data-proof-panel="frameworks" ${activeProofTab === 'frameworks' ? '' : 'hidden'}>
+              <div class="fw-table">
+                <div class="fw-row fw-head">
+                  <span>${t('执行形态', 'Execution shape')}</span>
+                  <span>${t('接入方式', 'Integration')}</span>
+                  <span>${t('实测 / 证据等级', 'Measured / Grade')}</span>
+                </div>
+                <div class="fw-row">
+                  <strong>${t('子进程工具（Bash / CLI）', 'Subprocess tools (Bash / CLI)')}</strong>
+                  <span>${t('受控启动回执 + 内核 fork/exec 出生身份', 'Controlled launch receipt + kernel fork/exec birth identity')}</span>
+                  <code>Codex 98.97% · Claude 95.61%</code>
+                </div>
+                <div class="fw-row">
+                  <strong>${t('进程内并发（Python / Node / Go）', 'In-process workers (Python / Node / Go)')}</strong>
+                  <span>${t('零改码预加载（sitecustomize / AsyncLocalStorage + libuv / LockOSThread）', 'Zero-edit preload (sitecustomize / AsyncLocalStorage + libuv / LockOSThread)')}</span>
+                  <code>32/32 · Bound + Verified</code>
+                </div>
+                <div class="fw-row">
+                  <strong>${t('常驻执行器 & 外部 MCP', 'Resident executors & external MCP')}</strong>
+                  <span>${t('会话 / 连接代次 + 本地 SHA-256 锚定核验', 'Session/connection generation + local SHA-256 pin check')}</span>
+                  <code>Jupyter · Chromium · MCP</code>
+                </div>
+                <div class="fw-row">
+                  <strong>${t('自研框架（Pydantic AI 等）', 'Custom frameworks (Pydantic AI, etc.)')}</strong>
+                  <span>${t('放行前写 1 条派发身份，其余交由内核自动对账', 'Emit one dispatch identity before release; kernel reconciles the rest')}</span>
+                  <code>Bound · 0 ${t('错绑', 'wrong')}</code>
+                </div>
               </div>
-            </article>
-            <article class="v11-mech">
-              <span class="v11-step">04</span>
-              <div>
-                <h3>${t('四槽合批 + 关键通道隔离，大仓洪泛不丢账', 'Four-slot batching & isolated critical channel under flood')}</h3>
-                <p>${t('普通读按进程分 4 槽有界合批、短批切紧凑编码，把大仓留存从 89.7% 提到 100%；进程启动、外联、敏感读与文件写入走独立关键通道，洪泛压测 600 / 600 零丢失。', 'Four per-process LRU batch slots and compact short-batch encoding lift scan retention from 89.7% to 100%, while process exec, egress, secret reads and writes stay on an isolated channel (600 / 600 under flood).')}</p>
-              </div>
-            </article>
+            </div>
           </div>
-          <div class="v11-foot">
-            <span class="v11-scope-note">${t('注：以上为 Linux ARM64 实测数据；原生 x86_64 复测按计划排期中。', 'Note: Measured on Linux ARM64; native x86_64 retest is scheduled separately.')}</span>
+
+          <div class="proof-foot">
+            <span class="v11-scope-note">${t('Linux ARM64 实测数据；原生 x86_64 复测按计划排期中。', 'Measured on Linux ARM64; native x86_64 retest scheduled separately.')}</span>
             <div class="v11-links">
-              <a href="${esc(guide('execution-attribution'))}">${t('阅读执行归因原理 →', 'Read attribution architecture →')}</a>
-              <a href="${esc(guide('harness-attribution'))}">${t('接入自定义框架', 'Connect a custom framework')}</a>
-              <a href="${esc(guide('release-notes'))}">${t('查看 v1.1 完整实测表', 'Full v1.1 benchmark notes')}</a>
+              <a href="${esc(guide('execution-attribution'))}">${t('归因机制详解 →', 'Attribution architecture →')}</a>
+              <a href="${esc(guide('harness-attribution'))}">${t('接入自定义框架', 'Connect a framework')}</a>
+              <a href="${esc(guide('release-notes'))}">${t('v1.1 完整实测表', 'Full v1.1 benchmarks')}</a>
             </div>
           </div>
         </section>
@@ -596,6 +719,13 @@
   }
 
   root.addEventListener('click', e => {
+    const ptab = e.target.closest('[data-proof-tab]');
+    if (ptab) {
+      activeProofTab = ptab.dataset.proofTab;
+      root.querySelectorAll('[data-proof-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.proofTab === activeProofTab)));
+      root.querySelectorAll('[data-proof-panel]').forEach(p => { p.hidden = p.dataset.proofPanel !== activeProofTab; });
+      return;
+    }
     const story = e.target.closest('[data-story]');
     if (story) return openCase(story.dataset.story);
     const jump = e.target.closest('[data-jump]');
@@ -627,8 +757,8 @@
   if (url.searchParams.has('case')) openCase(url.searchParams.get('case'));
 
   const updateActiveNav = () => {
-    const ids = ['featured', 'archive', 'capture'];
-    let cur = 'featured';
+    const ids = ['v11-highlights', 'featured', 'archive', 'capture'];
+    let cur = 'v11-highlights';
     for (const id of ids) {
       const el = document.getElementById(id);
       if (el && el.getBoundingClientRect().top <= 160) cur = id;
