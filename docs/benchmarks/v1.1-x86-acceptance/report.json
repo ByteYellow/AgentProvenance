@@ -1,0 +1,155 @@
+{
+  "schema_version": "agentprovenance.x86_acceptance_summary/v1",
+  "date": "2026-12-10",
+  "branch": "release/v1.1.0-review",
+  "commits": {
+    "baseline_tested": "83b735a88e4ef1668dee15346938c227021c4041",
+    "x86_bpf_stack_fix": "bbc16cc68513db62a9087542cf002146fd8776be",
+    "demo_3d_polish": "1ba237942dd57a5505e860f2dc609156122f163b",
+    "arm64_bpf_sync": "ac2b406f9c61b381d2ac1e82c4250a6fb942f480"
+  },
+  "environment": {
+    "host_cpu": "AMD Ryzen 5 7500F (x86_64, AMD-V)",
+    "wsl2": {
+      "os": "Ubuntu 26.04 LTS",
+      "kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "go": "1.26.11 linux/amd64",
+      "python": "3.14.4",
+      "node": "24.22.0"
+    },
+    "kvm_guest": {
+      "name": "agentprov-v0101-postreboot",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-149-generic x86_64",
+      "vcpu": 4,
+      "memory_mib": 4096,
+      "k3s": "v1.36.4+k3s1 (Ready)",
+      "docker": "active"
+    }
+  },
+  "fixed_linux_amd64_sha256": {
+    "agentprov": "529a0e7c62b3a6a84775deab3e5ff4b013175be56d21a666159cd1771af03b69",
+    "agentprov-sensor": "7a5fcfb7ec7e8df2ffcd7fd6497365a572ecad6da0243c9ad47f13f92191fe51",
+    "sensorbpf_x86_bpfel.o": "c839965600f21f96df84f0f474c0dd46d43cd96eb32d94a0e11b64cf3d4268af",
+    "sensorbpf_x86_bpfel.o.gz": "d1ab55078956e2fd2417a96d0c5ce5a03d24eed1f19d44bf26c3e3cb200a9737"
+  },
+  "ci_and_release_gates": {
+    "go_vet": "pass",
+    "go_test_race_all_packages": "pass",
+    "portable_release_linux_amd64": "pass",
+    "accept_release_without_go": "pass",
+    "python_sdk_wheel": {
+      "file": "agentprovenance-1.1.0-py3-none-any.whl",
+      "requires_python": ">=3.9",
+      "tests_excluded": true,
+      "test_sdk": "25/25 pass",
+      "test_t2_handoff": "5/5 pass"
+    },
+    "demo_site_playwright": {
+      "static_parity": "pass (12 signed replays, 14 demo guides, 30 user guides)",
+      "browser_checks": "20/20 pass (desktop + mobile + zh-CN/en + offline file://)"
+    },
+    "github_actions_ci_bbc16cc": "success (Run #48549647596, incl. Go 1.23-1.26 amd64 live eBPF/TLS)",
+    "github_actions_ci_1ba2379": "success (Run #48552208841)"
+  },
+  "kvm_x86_live_engineering": {
+    "sensor_load_and_probes": "pass (25/25 probes attached after open_scratch + check_path_ctx fix)",
+    "four_slot_workspace_read_retention": {
+      "schema_version": "agentprov.workspace_open_coverage/v6",
+      "capture_profile": "balanced",
+      "workers": 4,
+      "packages": 512,
+      "kernel_candidates": 36864,
+      "records_emitted": 36864,
+      "open_retention_percent": 100.0,
+      "open_batches": 2451,
+      "open_wire_records": 3832,
+      "data_bytes": 5793055,
+      "uncompressed_bytes": 62117833,
+      "bytes_per_retained_open": 157.15,
+      "byte_budget_excluded": 0,
+      "event_budget_excluded": 0,
+      "kernel_budget_excluded": 0,
+      "ring_loss": 0,
+      "codec_errors": 0,
+      "context_loss": 0,
+      "missing_lookup_records": 2800,
+      "missing_lookup_byte_budget_excluded": 0,
+      "missing_lookup_ring_loss": 0
+    },
+    "one_mib_ring_flood": {
+      "ring_buffer_mib": 1,
+      "expected_critical_events": 600,
+      "captured_critical_events": 600,
+      "critical_loss": 0,
+      "critical_elapsed_seconds": 0.113,
+      "passed": true
+    },
+    "live_ebpf_tls_audit_tests": {
+      "TestLiveSensorAccessState": "pass",
+      "TestLiveKernelCheckpointFullRingRetainsOrder": "pass",
+      "TestLiveDualRingBoundary": "pass",
+      "TestLiveOpenSSLConnectionLifecycle": "pass",
+      "TestLiveOpenSSLLifetimePairing": "pass",
+      "TestLiveOpenSSLLifecycleAttachmentFailure": "pass",
+      "TestLiveOpenSSLReadPairing": "15/15 pass",
+      "TestLiveOpenSSLReadConcurrent": "32-way concurrent, 0 drops (legacy/ex/mixed pass)",
+      "TestLiveTLSDiscoveryShortClient": "1/1 first-request captured, 6ms attach latency",
+      "TestLiveOpenSSLCaptureGapKeepalive": "pass",
+      "TestLiveOpenSSLRingLossSequence": "pass",
+      "TestLiveSyscallModernEntries": "pass",
+      "TestLiveSyscallOutcomes": "80/80 concurrent + 6 seccomp cases pass",
+      "TestLiveSensorShutdown": "pass (0.64s syscalls / 2.18s syscalls+tls)",
+      "TestLiveAuditAdjacentCalls": "14/14 pass",
+      "TestLiveAccessControlMixedMatrix": "6/6 pass",
+      "access_state_live": "9/9 pass"
+    },
+    "v1_1_sampled_attribution_and_boundaries": {
+      "a2_resident_ipc": "pass",
+      "a3_external_mcp_and_get_attribution": "pass",
+      "a4_python_go_t2_local_pin_import": "pass (2/2 Python + 2/2 Go ingested with local_pin=true)",
+      "a5_pydantic_ai_and_offline_reader": "pass (dispatch 2/2 bound, scope_only 2/2 ambiguous, Playwright file:// verified)",
+      "codex_observer_and_codexexec": "pass (8/8 + 4/4)",
+      "derived_view_delivery": "21/21 pass",
+      "phase1_daemon_audit_interfaces": "pass",
+      "dashboard_js_tests": "9/9 pass",
+      "jev_judge_tests": "30/30 pass",
+      "node_libuv_uprobe_x86_boundary": "not_applicable_on_x86 (ARM64-only; uvexec 5/5 + uvhandoff 3/3 pass, CLI degrades cleanly)"
+    }
+  },
+  "real_client_spot_checks": {
+    "scope": "2-run sampled verification (1 Claude Code + 1 Codex CLI; full 60-run study deferred per v1.1 plan)",
+    "runs": [
+      {
+        "client": "claude-code",
+        "run_id": "run-0295c1b7ee23",
+        "exit_code": 0,
+        "verdict": "CLEAN",
+        "app_tier": "hooks(claude-code)",
+        "hooks_ingested": 1,
+        "tool_calls": 2,
+        "tool_results": 2,
+        "runtime_events": 15,
+        "fully_correlated": 15,
+        "fully_correlated_ratio": 1.0,
+        "tool_call_coverage_ratio": 1.0,
+        "intent_mismatches": 0
+      },
+      {
+        "client": "codex-cli 0.175.0",
+        "run_id": "run-8ccc93ba4047",
+        "exit_code": 0,
+        "verdict": "CLEAN",
+        "app_tier": "transcript(codex)",
+        "hooks_ingested": 1,
+        "tool_calls": 1,
+        "tool_results": 1,
+        "runtime_events": 10,
+        "fully_correlated": 10,
+        "fully_correlated_ratio": 1.0,
+        "tool_call_coverage_ratio": 1.0,
+        "intent_mismatches": 0
+      }
+    ]
+  }
+}
