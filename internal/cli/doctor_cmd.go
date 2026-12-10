@@ -22,6 +22,7 @@ func doctorCmd(dataDir *string) *cobra.Command {
 		dashAddr     string
 		sensor       string
 		jsonOut      bool
+		attribution  bool
 		remote       string
 		runID        string
 		runtimeCheck launch.RuntimePreflightOptions
@@ -35,6 +36,9 @@ func doctorCmd(dataDir *string) *cobra.Command {
 			"to check a remote route, or --runtime to check local runtime dependencies.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if attribution && strings.TrimSpace(runID) == "" {
+				return fmt.Errorf("doctor --attribution requires --run <id>")
+			}
 			if cmd.Flags().Changed("run") {
 				if len(args) != 0 || strings.TrimSpace(runID) == "" {
 					return fmt.Errorf("doctor --run requires a Run ID and cannot be combined with launch checks")
@@ -67,6 +71,7 @@ func doctorCmd(dataDir *string) *cobra.Command {
 	cmd.Flags().StringVar(&sensor, "sensor", "auto", "kernel sensor mode to check: auto or off")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit machine-readable preflight report")
 	cmd.Flags().StringVar(&runID, "run", "", "diagnose saved attribution evidence instead of launch readiness")
+	cmd.Flags().BoolVar(&attribution, "attribution", false, "diagnose saved execution attribution evidence for --run")
 	cmd.Flags().StringVar(&remote, "remote-execution", "", "operator route to check against the executor without running a task")
 	cmd.Flags().StringVar(&runtimeCheck.Runtime, "runtime", "", "optional local runtime to check: runsc or firecracker")
 	cmd.Flags().StringVar(&runtimeCheck.Binary, "runtime-binary", "", "runtime executable; defaults to the runtime name on PATH")
@@ -145,6 +150,7 @@ func diagnoseAttribution(cmd *cobra.Command, root, run string, jsonOut bool) err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Attribution: %d saved events scanned (%s)\n"), report.Events, report.Rule)
 	printCounts(cmd, "Event grade", report.Grades)
+	printCounts(cmd, "Event mechanism", report.Mechanisms)
 	printCounts(cmd, "Event diagnostic", report.Reasons)
 	printCounts(cmd, "Audit diagnostic", report.Audit)
 	return nil

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Store a compressed copy of the committed ARM64 ELF for Go embedding."""
+"""Store compressed copies of committed BPF ELF objects for Go embedding."""
 
 import argparse
 import gzip
@@ -11,11 +11,10 @@ def main():
     parser.add_argument("arch", choices=("amd64", "arm64"))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    if args.arch == "amd64":
-        return
 
     sensor = Path(__file__).resolve().parents[1] / "internal" / "sensor"
-    stem = sensor / "sensorbpf_arm64_bpfel"
+    stem_name = "sensorbpf_x86_bpfel" if args.arch == "amd64" else "sensorbpf_arm64_bpfel"
+    stem = sensor / stem_name
     obj = stem.with_suffix(".o")
     packed = stem.with_suffix(".o.gz")
     binding = stem.with_suffix(".go")

@@ -175,3 +175,62 @@ func TestRuntimeT2UnpinnedExternalImportCapsAtInferred(t *testing.T) {
 		t.Fatal("missing ev-ext in correlation report")
 	}
 }
+
+func TestRuntimeT2MatchesWrappedNativeEBPFFileWriteAndStringMonotonicNS(t *testing.T) {
+	db, err := store.Open(store.ResolvePaths(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	if _, err := IngestRuntimeHandoffReceipts(tx, []correlation.RuntimeHandoffReceipt{
+		{
+			Schema: correlation.RuntimeHandoffSchema, Runtime: "python", Mode: "thread_pool_executor",
+			RunID: "run-t2-real", SessionID: "sess-real", CallID: "call-real-1", Generation: 7,
+			ProcessID: "boot:9500:1", PID: 9500, WorkerTID: 9501,
+			Operation: "open_write", Target: "/ws/out.txt",
+			SubmitNS: 235816962000, WorkerEnterNS: 235816962100, WorkerExitNS: 235816962900,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Real Linux eBPF sensor payloads are wrapped under {"raw": ...} with string monotonic_ns
+	// and write opens are classified as event_type = "file_write".
+	wrappedPayload := `{"raw":{"origin":"local","cgroup_id":"cg-real","tid":"9501","path":"/ws/out.txt","monotonic_ns":"235816962379"},"correlation":{"status":"unresolved"}}`
+	if _, err := tx.Exec(
+		`INSERT INTO events(id,run_id,session_id,pid,tgid,process_id,cgroup_id,source,event_type,payload,created_at)
+		 VALUES('ev-real-write','run-t2-real','sess-real',9500,9500,'boot:9500:1','cg-real','agentprov_ebpf','file_write',?,?)`,
+		wrappedPayload, now,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := CorrelateSyscallsWithReport(db, "run-t2-real")
+	if err != nil || rep.RuntimeT2Edges != 1 {
+		t.Fatalf("expected 1 bound runtime T2 edge for wrapped eBPF file_write, got %+v err=%v", rep, err)
+	}
+	cr, err := telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{RunID: "run-t2-real"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range cr.Items {
+		if item.Event.ID == "ev-real-write" {
+			if item.Attribution.Grade != correlation.Bound {
+				t.Fatalf("expected Bound for wrapped eBPF file_write, got %+v", item.Attribution)
+			}
+			return
+		}
+	}
+	t.Fatal("missing ev-real-write in correlation report")
+}

@@ -6,7 +6,7 @@ Runnable references for the v1.1 execution attribution capabilities:
 
 1. **Python in-process T2 (`ThreadPoolExecutor` & `asyncio`)**: [`python_t2_example.py`](python_t2_example.py)
    - Demonstrates `agentprov.t2_handoff` concurrent disambiguation on the same file, zero-edit preload via `PYTHONPATH=python/agentprov/preload:python`, and `agentprov telemetry import-runtime-handoff` with and without `--local-pin`.
-2. **Go locked-OS-thread T2 (`internal/runtimehandoff`)**: [`go_t2_example.go`](go_t2_example.go)
+2. **Go locked-OS-thread T2 (`pkg/runtimehandoff`)**: [`go_t2_example.go`](go_t2_example.go)
    - Demonstrates `runtimehandoff.ExecuteBound` emitting `agentprov.runtime_t2_handoff/v1` receipts vs. fail-closed `runtimehandoff.ExecuteUnbound`.
 3. **Node.js `libuv` worker zero-edit preload + write-intent open (`A6`)**: [`node_preload_example.cjs`](node_preload_example.cjs)
    - Demonstrates zero-source-edit `fs.promises.open(..., 'w')` / `fs.open` bracketing via `agentprov telemetry node-worker --preload`.

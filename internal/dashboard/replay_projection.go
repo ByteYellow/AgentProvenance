@@ -444,9 +444,14 @@ func (p *replayProjection) lenses(lenses *provenance.ReplayLenses) {
 	edges := func(edges []provenance.GraphLensEdge) {
 		for i := range edges {
 			if p.boundaries[edges[i].FromID] != "" || p.boundaries[edges[i].ToID] != "" {
-				// Keep the original relation, rule and confidence. The marker is a
-				// sharing boundary, not a new causal inference.
-				edges[i].Data = map[string]any{"context_not_included": true}
+				// Keep the original relation, rule, grade and support_status.
+				// The marker is a sharing boundary, not a new causal inference.
+				cloned := make(map[string]any, len(edges[i].Data)+1)
+				for k, v := range edges[i].Data {
+					cloned[k] = v
+				}
+				cloned["context_not_included"] = true
+				edges[i].Data = cloned
 			}
 		}
 	}

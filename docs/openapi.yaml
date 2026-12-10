@@ -207,7 +207,6 @@ components:
         count: { type: integer, minimum: 0 }
         correlations: { type: array, items: { $ref: "#/components/schemas/CorrelationEvidenceItem" } }
         executor_registrations: { type: array, items: { type: object, additionalProperties: true } }
-        event_mechanisms: { type: object, additionalProperties: { type: integer, minimum: 0 } }
 paths:
   /v1/execution-readiness:
     $ref: './execution-handoff-api.yaml#/paths/~1v1~1execution-readiness'

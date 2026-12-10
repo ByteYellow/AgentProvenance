@@ -64,6 +64,7 @@ type workspaceRegistration struct {
 type workspaceReadManager struct {
 	mu         sync.Mutex
 	active     map[uint64]*workspaceReadCapture
+	emit       func(any)
 	generation uint64
 	config     WorkspaceReadOptions
 	fixed      *workspaceReadCapture
@@ -113,7 +114,7 @@ func pathLookupABI(fn *btf.Func) bool {
 }
 
 func newWorkspaceReadCapture(w WorkspaceReadOptions) *workspaceReadCapture {
-	batchReads := w.Profile == WorkspaceBalanced && w.MaxEvents == 0 && w.SpreadOver == 0
+	batchReads := w.Profile == WorkspaceBalanced && w.SpreadOver == 0
 	if w.MaxEvents == 0 {
 		w.MaxEvents = 32768
 	}
@@ -392,6 +393,12 @@ func (m *workspaceReadManager) enroll(ctx context.Context, run, root, cgroupID s
 	return s.capability, sync.OnceValues(func() (map[string]any, error) { return m.retire(s) }), nil
 }
 
+func (m *workspaceReadManager) setEmit(emit func(any)) {
+	m.mu.Lock()
+	m.emit = emit
+	m.mu.Unlock()
+}
+
 func (m *workspaceReadManager) retire(s *workspaceReadCapture) (map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -399,6 +406,9 @@ func (m *workspaceReadManager) retire(s *workspaceReadCapture) (map[string]any, 
 		return nil, ErrWorkspaceReadsUnavailable
 	}
 	defer s.root.Close()
+	if m.emit != nil {
+		s.flushScan(m.emit)
+	}
 	delete(m.active, s.cgroup)
 	ref, err := m.kernelScope(s)
 	err = errors.Join(err, m.objects.Maps["ws_scopes"].Delete(s.cgroup))

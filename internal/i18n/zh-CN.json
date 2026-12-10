@@ -3476,5 +3476,11 @@
   "emit structured JSON result": "输出结构化 JSON 结果",
   "record local SHA-256 admission pins for trusted local receipts (unpinned imports cap at Inferred)": "为本机可信回执记录 SHA-256 准入摘要（未锚定导入上限为 Inferred）",
   "run id (fills omitted receipt run_id and validates non-empty receipt run_id)": "执行 ID（补齐缺省 run_id 并校验已有 run_id 一致）",
-  "wrap Node fs async operations automatically via AsyncLocalStorage without handler source edits": "通过 AsyncLocalStorage 自动包裹 Node fs 异步操作，无需修改处理器源码"
+  "wrap Node fs async operations automatically via AsyncLocalStorage without handler source edits": "通过 AsyncLocalStorage 自动包裹 Node fs 异步操作，无需修改处理器源码",
+  "exit 0 even when host/kernel prerequisites degrade capture": "即使宿主机或内核前提不满足导致采集降级，也以退出码 0 结束",
+  "diagnose saved execution attribution evidence for --run": "诊断指定 --run 已保存的执行归因证据",
+  "path to hex-encoded ed25519 provider public key file pinned by that admission": "该准入记录锚定的十六进制 ed25519 服务商公钥文件路径",
+  "Event mechanism": "事件执行机制",
+  "resident→file": "常驻执行器→文件",
+  "uv_worker_coverage": "libuv 工作线程覆盖缺口"
 }

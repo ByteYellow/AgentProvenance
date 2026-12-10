@@ -279,13 +279,27 @@ func receive(args []string) error {
 		b, e := hex.DecodeString(s)
 		return e == nil && len(b) == sha256.Size && hex.EncodeToString(b) == s
 	}
-	if !filepath.IsAbs(*sock) || !filepath.IsAbs(*out) || *pid <= 0 || *ticks == 0 || *cg == 0 || *uid < 0 || *timeout <= 0 ||
+	*bin = strings.ToLower(strings.TrimSpace(*bin))
+	*obs = strings.ToLower(strings.TrimSpace(*obs))
+	if !filepath.IsAbs(*sock) || !filepath.IsAbs(*out) || *pid <= 0 || *ticks == 0 || *cg == 0 || *uid < 0 || *timeout < 0 ||
 		!isSHA(*bin) || !isSHA(*obs) || f.NArg() != 0 {
 		return errors.New("invalid host receipt registration")
 	}
 	i, e := os.Lstat(*out)
 	if e != nil || !i.IsDir() || i.Mode().Perm()&0077 != 0 {
 		return errors.New("receipt output directory must be private")
+	}
+	sockDir := filepath.Dir(*sock)
+	if di, err := os.Lstat(sockDir); err != nil || !di.IsDir() || di.Mode()&os.ModeSymlink != 0 || di.Mode().Perm()&0022 != 0 {
+		return errors.New("socket parent directory must be operator-owned and not group/world writable")
+	}
+	if si, err := os.Lstat(*sock); err == nil {
+		if si.Mode()&os.ModeSocket == 0 {
+			return errors.New("refusing to overwrite non-socket path")
+		}
+		if err := os.Remove(*sock); err != nil {
+			return err
+		}
 	}
 	client, e := pinProcess(*pid, *bin, *cg)
 	if e != nil {
@@ -299,7 +313,10 @@ func receive(args []string) error {
 	if e != nil {
 		return e
 	}
-	host, e := os.ReadFile("/etc/machine-id")
+	host, e := os.ReadFile("/proc/1/root/etc/machine-id")
+	if e != nil || strings.TrimSpace(string(host)) == "" {
+		host, e = os.ReadFile("/etc/machine-id")
+	}
 	if e != nil || strings.TrimSpace(string(host)) == "" {
 		return errors.New("host machine identity unavailable")
 	}
@@ -316,7 +333,7 @@ func receive(args []string) error {
 	if hz == 0 || uint64(1e9)%hz != 0 {
 		return errors.New("unsupported host clock tick scale")
 	}
-	r := hostReceiver{client: client, observerSHA: *obs, host: strings.TrimSpace(string(host)), boot: strings.TrimSpace(string(boot)), hz: hz, out: *out, uid: *uid}
+	r := hostReceiver{client: client, observerSHA: *obs, host: strings.ToLower(strings.TrimSpace(string(host))), boot: strings.TrimSpace(string(boot)), hz: hz, out: *out, uid: *uid}
 	ln, e := net.ListenUnix("unixpacket", &net.UnixAddr{Name: *sock, Net: "unixpacket"})
 	if e != nil {
 		return e
@@ -326,13 +343,16 @@ func receive(args []string) error {
 		return e
 	}
 	if *uid != os.Geteuid() {
-		if e = os.Chown(*sock, *uid, -1); e != nil {
+		if e = unix.Fchownat(unix.AT_FDCWD, *sock, *uid, -1, unix.AT_SYMLINK_NOFOLLOW); e != nil {
 			return e
 		}
 	}
-	deadline := time.Now().Add(*timeout)
-	if e = ln.SetDeadline(deadline); e != nil {
-		return e
+	var deadline time.Time
+	if *timeout > 0 {
+		deadline = time.Now().Add(*timeout)
+		if e = ln.SetDeadline(deadline); e != nil {
+			return e
+		}
 	}
 	var workers sync.WaitGroup
 	var mu sync.Mutex
@@ -363,7 +383,11 @@ func receive(args []string) error {
 		go func(c *net.UnixConn) {
 			defer workers.Done()
 			defer c.Close()
-			_ = c.SetDeadline(deadline)
+			connDeadline := time.Now().Add(30 * time.Second)
+			if !deadline.IsZero() && deadline.Before(connDeadline) {
+				connDeadline = deadline
+			}
+			_ = c.SetDeadline(connDeadline)
 			e := r.handle(c)
 			mu.Lock()
 			defer mu.Unlock()

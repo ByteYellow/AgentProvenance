@@ -43,7 +43,7 @@ func forensicsProviderStatementCmd(dataDir, daemonURL *string) *cobra.Command {
 		}}
 	cmd.Flags().StringVar(&run, "run", "", "source run of the independently recorded receiver admission")
 	cmd.Flags().StringVar(&ref, "admission-ref", "", "content hash of the receiver admission")
-	cmd.Flags().StringVar(&verifier, "pub-key", "", "provider public key pinned by that admission (hex ed25519)")
+	cmd.Flags().StringVar(&verifier, "pub-key", "", "path to hex-encoded ed25519 provider public key file pinned by that admission")
 	for _, flag := range []string{"run", "admission-ref", "pub-key"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}

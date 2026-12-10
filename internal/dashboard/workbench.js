@@ -34,20 +34,29 @@
     ['capture_budget_exhausted', L('采集预算耗尽', 'Capture budget exhausted')],
     ['telemetry_degraded', L('采集已降级', 'Degraded capture')]
   ]);
-  function attributionLine(a, coverage = false) {
+  function attributionText(a, coverage = false) {
     if (!a?.grade) return '';
     const labels = coverage ? [] : [a.grade];
     if (!coverage && a.mechanism) labels.push(a.mechanism);
     if (Array.isArray(a.reasons)) labels.push(...a.reasons);
     const title = coverage ? L('采集情况', 'Capture') : L('执行归因', 'Execution attribution');
-    return labels.length ? `<p class="wb-ins-sub" title="${esc(a.rule_version)}">${title} · ${labels.map(k => esc(evidenceTerms.get(k) || k)).join(' · ')}</p>` : '';
+    return labels.length ? `${title} · ${labels.map(k => esc(evidenceTerms.get(k) || k)).join(' · ')}` : '';
+  }
+  function attributionLine(a, coverage = false) {
+    const text = attributionText(a, coverage);
+    return text ? `<p class="wb-ins-sub" title="${esc(a.rule_version)}">${text}</p>` : '';
+  }
+  function attributionInline(a, coverage = false) {
+    const text = attributionText(a, coverage);
+    return text ? `<span title="${esc(a.rule_version)}">${text}</span>` : '';
   }
 
   function eventLabel(type) {
     if (type === 'resident_ipc_reply') return L('常驻执行器回包', 'Resident executor reply');
     if (type === 'resident_file_publish') return L('下载文件发布', 'Downloaded file published');
+    if (type === 'resident_file_write') return L('常驻执行器文件写入', 'Resident executor file write');
     if (type === 'uv_worker_openat') return L('libuv 工作线程打开', 'libuv worker openat');
-    if (type === 'uv_worker_gap') return L('libuv 工作线程覆盖缺口', 'libuv worker coverage gap');
+    if (type === 'uv_worker_coverage' || type === 'uv_worker_gap') return L('libuv 工作线程覆盖缺口', 'libuv worker coverage gap');
     if (type === 'runtime_t2_handoff') return L('进程内线程交接回执', 'In-process runtime handoff receipt');
     return tr(type);
   }
@@ -63,6 +72,8 @@
     runtime_tool_call_event: tr('tool→event'), runtime_process_event: tr('proc→event'),
     possible_sensitive_data_flow: tr('data flow'), runtime_process_parent: tr('parent→child'),
     policy_decision_session: tr('→ session'), refused_intent: tr('⊘ blocked'),
+    uv_worker_dispatch: tr('worker→openat'), resident_operation: tr('IPC→reply'),
+    resident_os_effect: tr('resident→file'),
     uv_worker_openat: tr('worker→openat'), resident_ipc_reply: tr('IPC→reply'),
     resident_file_publish: tr('download→file')
   };
@@ -1356,7 +1367,7 @@
               <dt>${L('目标 Run', 'Target Run')}</dt><dd>${esc(id.local_run_id)}</dd>
               ${h.attribution ? `<dt>${L('派单关联', 'Dispatch')}</dt><dd>${attributionLine(h.attribution)}</dd>` : ''}
               ${h.launch_attribution ? `<dt>${L('根进程启动', 'Root launch')}</dt><dd>${attributionLine(h.launch_attribution)}</dd>` : ''}
-              ${h.provider ? `<dt>${L('服务商声明', 'Provider statement')}</dt><dd>${esc(h.provider.status)} · ${attributionLine(h.provider.attribution)}</dd>` : ''}
+              ${h.provider ? `<dt>${L('服务商声明', 'Provider statement')}</dt><dd>${esc(h.provider.status)}${h.provider.attribution ? ` · ${attributionInline(h.provider.attribution)}` : ''}</dd>` : ''}
             </dl>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
               ${id.local_run_id && S.runs.some(r => r.run === id.local_run_id) ? `<button type="button" class="wb-btn primary" data-go-run="${esc(id.local_run_id)}">${L('切换到目标 Run', 'Open target Run')}</button>` : ''}

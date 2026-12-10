@@ -784,6 +784,22 @@ func ensureSchemaTx(db *sql.Tx) error {
 			PRIMARY KEY(run_id,event_id), UNIQUE(run_id,executor,request_id),
 			UNIQUE(run_id,call_node)
 		);`,
+		`CREATE TABLE IF NOT EXISTS local_runtime_t2_pins (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, sha256 TEXT NOT NULL,
+			PRIMARY KEY(run_id, event_id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_uv_pins (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, sha256 TEXT NOT NULL,
+			PRIMARY KEY(run_id, event_id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_uv_rows (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, body TEXT NOT NULL,
+			PRIMARY KEY(run_id, event_id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_uv_batches (
+			run_id TEXT NOT NULL, epoch TEXT NOT NULL, sha256 TEXT NOT NULL, body TEXT NOT NULL,
+			PRIMARY KEY(run_id, epoch)
+		);`,
 		`CREATE INDEX IF NOT EXISTS idx_codex_executor_registration_run ON provenance_objects(run_id,hash)
 			WHERE object_type='codex_executor_registration';`,
 		// Unified graph-attached signal model (the infra contract).

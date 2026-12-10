@@ -4,7 +4,7 @@
 # v2/v1 hybrid batching, 16 MiB ordinary pool + 4 MiB ENOENT missing-lookup
 # pool, 32,768 operations per stream).
 #
-# Pass --workspace-read-max-events ONLY if you need to override the 32,768
-# default (note that an explicit positive limit disables batching).
+# To enroll a fixed workspace scope at startup, pass all three scope flags
+# alongside --workspace-read-profile=balanced:
 #
-# AGENTPROV_SENSOR_ARGS="--workspace-read-profile=balanced"
+# AGENTPROV_SENSOR_ARGS="--workspace-read-profile=balanced --workspace-read-run=run-1 --workspace-read-cgroup=/sys/fs/cgroup/agentprov-run-1 --workspace-read-root=/workspace"

@@ -3,6 +3,7 @@ package telemetry
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -185,7 +186,9 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 				}
 				bindings[b.ID] = &b
 			}
-			if err := rows.Err(); err != nil {
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
 				return err
 			}
 		}
@@ -206,7 +209,11 @@ func AttachAttribution(db *sql.DB, events []EventRecord) error {
 			if dm := edgeMechs[e.ID]; dm != nil && (launches[e.ID] == nil || c.IsUVEffect(e.EventType)) {
 				chain = *dm
 			} else {
-				chain = explainAttribution(e, m, bindings[m.BindingID], launches[e.ID])
+				b := bindings[m.BindingID]
+				if b != nil && (e.RunID == "" || b.RunID != e.RunID) {
+					b = nil
+				}
+				chain = explainAttribution(e, m, b, launches[e.ID])
 			}
 			summary := chain.AttributionSummary
 			page[i].Attribution = &summary
@@ -280,7 +287,11 @@ func derivedMechanismReadback(db *sql.DB, events []EventRecord) (map[string]*c.A
 					}
 					out[evID] = &a
 				} else if strings.HasPrefix(edge.id, c.ClaudeInProcessEdgePrefix) {
-					a := c.ExplainInProcessFile(edge.call, ev.ProcessID, evID, edge.anchor)
+					procID := ev.ProcessID
+					if procID == "" && ev.PID > 0 {
+						procID = fmt.Sprintf("pid:%d", ev.PID)
+					}
+					a := c.ExplainInProcessFile(edge.call, procID, evID, edge.anchor)
 					out[evID] = &a
 				} else if strings.HasPrefix(edge.id, c.ResidentExecutorEdgePrefix) {
 					a := c.ResidentWindow(db, runID, evID, edge.call, edge.anchor)

@@ -5,6 +5,8 @@
 // Only brackets libuv fs submissions when an active dispatch token is present
 // in AsyncLocalStorage; unmarked calls remain unmarked (fail-closed).
 const fs = require('node:fs');
+const path = require('node:path');
+const mod = require('node:module');
 const { AsyncLocalStorage } = require('node:async_hooks');
 
 const CALLBACK_METHODS = ['open', 'readFile', 'writeFile', 'appendFile'];
@@ -17,17 +19,24 @@ function install(mark, store) {
   if (globalThis.__agentprovUVPreloadInstalled) {
     return globalThis.__agentprovUVPreloadState;
   }
-  const state = { mark, store, wrapped: [] };
+  const state = { mark, store, wrapped: [], activeToken: 0 };
   const bracket = (fn, thisArg, args) => {
     const token = store.getStore();
     if (!Number.isInteger(token) || token <= 0 || token >= 0xffffffff) {
       return fn.apply(thisArg, args);
     }
-    mark(token);
+    const prev = state.activeToken;
+    if (prev !== token) {
+      mark(token);
+      state.activeToken = token;
+    }
     try {
       return fn.apply(thisArg, args);
     } finally {
-      mark(0);
+      if (prev !== token) {
+        mark(prev);
+        state.activeToken = prev;
+      }
     }
   };
   for (const name of CALLBACK_METHODS) {
@@ -48,6 +57,13 @@ function install(mark, store) {
       state.wrapped.push('fs.promises.' + name);
     }
   }
+  if (typeof mod.syncBuiltinESMExports === 'function') {
+    try {
+      mod.syncBuiltinESMExports();
+    } catch (_) {
+      // Ignore on older Node runtimes where syncBuiltinESMExports is unavailable.
+    }
+  }
   globalThis.__agentprovUVPreloadInstalled = true;
   globalThis.__agentprovUVPreloadState = state;
   return state;
@@ -58,8 +74,20 @@ globalThis.__agentprovUVContext = defaultStore;
 globalThis.__agentprovUVPreload = { install, store: defaultStore };
 
 if (process.env.AGENTPROV_UV_MARKER) {
-  const mark = require(process.env.AGENTPROV_UV_MARKER);
-  install(mark, defaultStore);
+  const markerPath = process.env.AGENTPROV_UV_MARKER;
+  if (path.isAbsolute(markerPath)) {
+    try {
+      const mark = require(markerPath);
+      install(mark, defaultStore);
+    } catch (err) {
+      if (process.env.AGENTPROV_STRICT_PRELOAD === '1') {
+        throw err;
+      }
+      process.stderr.write(`agentprov preload warning: failed to load marker ${markerPath}: ${err.message}\n`);
+    }
+  } else {
+    process.stderr.write('agentprov preload warning: ignoring non-absolute AGENTPROV_UV_MARKER\n');
+  }
 }
 
 module.exports = { install, store: defaultStore };

@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -74,21 +76,90 @@ func normalizeHandoffTarget(p string) string {
 	return filepath.Clean(p)
 }
 
+// ExtractRuntimeHandoffEventMeta extracts (tid, monotonic_ns, target) from a
+// stored events.payload JSON document, handling both flat JSON payloads and
+// wrapped sensor envelopes ({"raw": ...}, {"payload": {"raw": ...}}) as well as
+// string-encoded uint64 fields produced by the Linux eBPF sensor.
+func ExtractRuntimeHandoffEventMeta(payload string) (tid uint64, monotonicNS uint64, target string, ok bool) {
+	if strings.TrimSpace(payload) == "" {
+		return 0, 0, "", false
+	}
+	var root map[string]any
+	if err := json.Unmarshal([]byte(payload), &root); err != nil || root == nil {
+		return 0, 0, "", false
+	}
+	layers := make([]map[string]any, 0, 4)
+	if inner, isMap := root["payload"].(map[string]any); isMap {
+		if raw, isRaw := inner["raw"].(map[string]any); isRaw {
+			layers = append(layers, raw)
+		}
+		layers = append(layers, inner)
+	}
+	if raw, isRaw := root["raw"].(map[string]any); isRaw {
+		layers = append(layers, raw)
+	}
+	layers = append(layers, root)
+
+	parseU64 := func(v any) uint64 {
+		switch x := v.(type) {
+		case float64:
+			if x > 0 {
+				return uint64(x)
+			}
+		case string:
+			if n, err := strconv.ParseUint(strings.TrimSpace(x), 10, 64); err == nil {
+				return n
+			}
+		case json.Number:
+			if n, err := strconv.ParseUint(strings.TrimSpace(x.String()), 10, 64); err == nil {
+				return n
+			}
+		}
+		return 0
+	}
+	for _, layer := range layers {
+		if tid == 0 {
+			if n := parseU64(layer["tid"]); n != 0 {
+				tid = n
+			} else if n := parseU64(layer["thread_id"]); n != 0 {
+				tid = n
+			}
+		}
+		if monotonicNS == 0 {
+			if n := parseU64(layer["monotonic_ns"]); n != 0 {
+				monotonicNS = n
+			}
+		}
+		if target == "" {
+			if s, isStr := layer["path"].(string); isStr && s != "" {
+				target = s
+			} else if s, isStr := layer["target"].(string); isStr && s != "" {
+				target = s
+			}
+		}
+	}
+	return tid, monotonicNS, target, tid != 0 && monotonicNS != 0
+}
+
 func handoffOperationCompatible(receiptOp, eventOp string) bool {
 	r := strings.ToLower(strings.TrimSpace(receiptOp))
 	e := strings.ToLower(strings.TrimSpace(eventOp))
 	if r == "" || e == "" || r == e {
 		return true
 	}
-	// Allow generic file_open / openat OS event types to match specific read/write receipts.
+	// Allow canonical native telemetry event types to match specific read/write/connect receipts.
 	switch e {
 	case "file_open", "open", "openat":
 		return r == "open_read" || r == "open_write" || r == "file_open" || r == "open" || r == "openat"
+	case "file_write":
+		return r == "open_write" || r == "file_write" || r == "write" || r == "openat_write" || r == "file_open" || r == "open" || r == "openat"
+	case "secret_path":
+		return r == "open_read" || r == "open_write" || r == "file_open" || r == "open" || r == "openat" || r == "secret_path"
 	case "file_rename", "rename":
 		return r == "rename" || r == "file_rename"
 	case "file_unlink", "unlink":
 		return r == "unlink" || r == "file_unlink"
-	case "network_connect", "connect":
+	case "network_connect", "connect", "private_cidr", "metadata_ip":
 		return r == "connect" || r == "network_connect"
 	}
 	return false
@@ -258,7 +329,7 @@ func VerifyRuntimeHandoff(db *sql.DB, runID, evID, callID, receiptEventID string
 	}
 	receipt.ReceiptID = receiptEventID
 
-	var evType, procID, evPayload string
+	var evType, procID, evSource, evPayload string
 	var pid int
 	err = db.QueryRow(
 		`SELECT event_type, COALESCE(process_id,''), pid, payload FROM events WHERE run_id=? AND id=?`,
@@ -267,22 +338,8 @@ func VerifyRuntimeHandoff(db *sql.DB, runID, evID, callID, receiptEventID string
 	if err != nil {
 		return missing
 	}
-	var meta struct {
-		TID         uint64 `json:"tid"`
-		ThreadID    uint64 `json:"thread_id"`
-		Path        string `json:"path"`
-		Target      string `json:"target"`
-		MonotonicNS uint64 `json:"monotonic_ns"`
-	}
-	_ = json.Unmarshal([]byte(evPayload), &meta)
-	tid := meta.TID
-	if tid == 0 {
-		tid = meta.ThreadID
-	}
-	target := meta.Path
-	if target == "" {
-		target = meta.Target
-	}
+	_ = db.QueryRow(`SELECT COALESCE(source,'') FROM events WHERE run_id=? AND id=?`, runID, evID).Scan(&evSource)
+	tid, monotonicNS, target, _ := ExtractRuntimeHandoffEventMeta(evPayload)
 	dec := ResolveRuntimeHandoff(RuntimeHandoffEvent{
 		EventID:     evID,
 		RunID:       runID,
@@ -291,23 +348,41 @@ func VerifyRuntimeHandoff(db *sql.DB, runID, evID, callID, receiptEventID string
 		TID:         tid,
 		Operation:   evType,
 		Target:      target,
-		MonotonicNS: meta.MonotonicNS,
+		MonotonicNS: monotonicNS,
 	}, []RuntimeHandoffReceipt{receipt})
 	if !dec.Matched {
 		return dec.Attribution
 	}
+	// If the run records tool_calls, require the claimed call_id to exist.
+	var runToolCalls int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tool_calls WHERE run_id=?`, runID).Scan(&runToolCalls); err == nil && runToolCalls > 0 {
+		var callExists int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM tool_calls WHERE run_id=? AND id=?`, runID, callID).Scan(&callExists); err != nil || callExists == 0 {
+			return missing
+		}
+	}
+	hops := append([]Hop(nil), dec.Attribution.Hops...)
+	// Only kernel-witnessed eBPF events (when source is recorded) may assert Hop 2 Verified / Independent.
+	if len(hops) >= 2 && evSource != "" && evSource != "agentprov_ebpf" && evSource != "ebpf" {
+		hops[1].Grade = Inferred
+		hops[1].Origin = Derived
+		hops[1].Verification = ""
+	}
 	// Trust boundary guard: only locally pinned receipts may assert Bound / Executor.
-	// Tampered pins fail closed to Unknown; unpinned external imports cap at Inferred / Harness.
+	// Tampered pins or unexpected DB errors fail closed to Unknown; unpinned
+	// external imports (sql.ErrNoRows / missing pin table) cap at Inferred / Harness.
 	var pinnedDigest string
 	pinErr := db.QueryRow(
 		`SELECT sha256 FROM local_runtime_t2_pins WHERE run_id=? AND event_id=?`,
 		runID, receiptEventID,
 	).Scan(&pinnedDigest)
-	if pinErr == nil && pinnedDigest != RuntimeHandoffDigest([]byte(receiptRaw)) {
-		return missing
+	if pinErr == nil {
+		if pinnedDigest != RuntimeHandoffDigest([]byte(receiptRaw)) {
+			return missing
+		}
+		return Compose(hops...)
 	}
-	if pinErr != nil {
-		hops := append([]Hop(nil), dec.Attribution.Hops...)
+	if errors.Is(pinErr, sql.ErrNoRows) || strings.Contains(pinErr.Error(), "no such table") {
 		if len(hops) >= 1 {
 			hops[0].Grade = Inferred
 			hops[0].Origin = Harness
@@ -316,5 +391,5 @@ func VerifyRuntimeHandoff(db *sql.DB, runID, evID, callID, receiptEventID string
 		}
 		return Compose(hops...)
 	}
-	return dec.Attribution
+	return missing
 }

@@ -152,6 +152,16 @@ func BuildCorrelationReport(db *sql.DB, opts CorrelationReportOptions) (Correlat
 		}
 		if correlation.IsUVEffect(event.EventType) {
 			applyUVReadback(&item, event)
+		} else if item.Match.Status == "unresolved" && len(item.Attribution.Hops) > 0 && strings.HasPrefix(item.Attribution.Hops[0].From, "tool/") {
+			switch item.Attribution.Grade {
+			case correlation.Verified, correlation.Bound, correlation.Inferred:
+				item.ResolvedContext.ToolCallID = strings.TrimPrefix(item.Attribution.Hops[0].From, "tool/")
+				item.Match.Status = "resolved"
+				if item.Match.Method == "" && item.Attribution.Hops[0].Rule != "" {
+					item.Match.Method = item.Attribution.Hops[0].Rule
+				}
+				item.Match.Reason = "attributed via " + string(item.Attribution.Grade) + " execution chain"
+			}
 		}
 		items = append(items, item)
 	}

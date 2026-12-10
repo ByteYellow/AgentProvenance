@@ -11,7 +11,7 @@
 - 将 Claude 的受控 Bash 尝试绑定到实际观测到的子进程，并在原生会话调查中分别展示调用归属和启动证据。
 - 分别查看常驻执行器、外部 MCP、远端交付与服务商声明的每一跳证据；选择性导出按包内证据重算等级。
 - 为已登记的 Linux ARM64 Node 构建增加可选 Worker 观测（现已支持只读与写入意向 `openat_write` 打开及零改码 `telemetry node-worker --preload`，并在 ARM64 Linux 6.8 + Node 26.8.1 实机验通），发布轻量 Harness 接入约定，补充 Kimi 映射、Grok 历史包兼容和 Pydantic AI 实跑案例。
-- 新增 Python（`agentprov.t2_handoff` 与零改码 `python/agentprov/preload/sitecustomize.py`）和 Go（`internal/runtimehandoff` 配合 `runtime.LockOSThread`）进程内 T2 交接回执（`agentprov.runtime_t2_handoff/v1`），提供 `telemetry import-runtime-handoff` 导入命令，并在查询、图谱 Lens 和选择性回放导出全链路执行 `local_runtime_t2_pins` SHA-256 信任边界校验。
+- 新增 Python（`agentprov.t2_handoff` 与零改码 `python/agentprov/preload/sitecustomize.py`）和 Go（`pkg/runtimehandoff` 配合 `runtime.LockOSThread`）进程内 T2 交接回执（`agentprov.runtime_t2_handoff/v1`），提供 `telemetry import-runtime-handoff` 导入命令，并在查询、图谱 Lens 和选择性回放导出全链路执行 `local_runtime_t2_pins` SHA-256 信任边界校验。
 - 新增第 10 个只读内置 AI/MCP 工具 `get_attribution`、OpenAPI 3.1 执行归因 Schema、Linux 发行包内置 `agentprov-codex-observer`、v1.1 `deploy/` 参考模板以及 `examples/v1.1-attribution/` 可运行示例。
 - 在保持 16 MiB 普通读 + 4 MiB `ENOENT` 字节预算不变的前提下，将默认每通道工作区记录上限由 `16,384` 提升至 `32,768`，并将流式关联事件输入上限提升至 256 MiB（`maxCorrelationEventBytes`），覆盖超大仓采集（`P32`、`P37`）。
 - 多个进程交错读取工作区时，成功打开的记录可分别在四个有界槽中积累。含 2 至 4 条成功打开记录的短批使用已有 v1 编码；路径不存在（`ENOENT`）的查找继续使用独立槽和预算。

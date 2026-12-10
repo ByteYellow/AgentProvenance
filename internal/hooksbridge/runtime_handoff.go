@@ -105,48 +105,40 @@ func runtimeHandoffLinks(tx *sql.Tx, runID string, events []correlationEvent, ex
 		claimed[l.event] = true
 	}
 
-	// Load raw payload metadata (tid, monotonic_ns, path) for candidate OS events.
+	// Load raw payload metadata (tid, monotonic_ns, path) for candidate OS events,
+	// unwrapping both flat JSON and wrapped {"raw": ...} eBPF envelopes.
 	metaByID := map[string]struct {
 		tid         uint64
 		monotonicNS uint64
 		target      string
 	}{}
 	evRows, err := tx.Query(
-		`SELECT id, payload FROM events WHERE run_id=? AND event_type IN ('file_open','file_rename','file_unlink','network_connect')`,
-		runID,
+		`SELECT id, payload FROM events WHERE run_id=? AND event_type IN ('file_open','file_write','secret_path','file_rename','file_unlink','network_connect','private_cidr','metadata_ip') AND length(payload)<=65536 ORDER BY id LIMIT ?`,
+		runID, maxCorrelationEvents+1,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer evRows.Close()
-	for evRows.Next() {
+	for count := 1; evRows.Next(); count++ {
+		if count > maxCorrelationEvents {
+			report.InputComplete = false
+			report.Issues = append(report.Issues, "runtime_t2_event_input_limit")
+			break
+		}
 		var id, payload string
 		if err := evRows.Scan(&id, &payload); err != nil {
 			return nil, err
 		}
-		var m struct {
-			TID         uint64 `json:"tid"`
-			ThreadID    uint64 `json:"thread_id"`
-			Path        string `json:"path"`
-			Target      string `json:"target"`
-			MonotonicNS uint64 `json:"monotonic_ns"`
-		}
-		if json.Unmarshal([]byte(payload), &m) != nil {
+		tid, monotonicNS, target, ok := correlation.ExtractRuntimeHandoffEventMeta(payload)
+		if !ok {
 			continue
-		}
-		tid := m.TID
-		if tid == 0 {
-			tid = m.ThreadID
-		}
-		target := m.Path
-		if target == "" {
-			target = m.Target
 		}
 		metaByID[id] = struct {
 			tid         uint64
 			monotonicNS uint64
 			target      string
-		}{tid: tid, monotonicNS: m.MonotonicNS, target: target}
+		}{tid: tid, monotonicNS: monotonicNS, target: target}
 	}
 	if err := evRows.Err(); err != nil {
 		return nil, err

@@ -272,16 +272,23 @@ func (n *NativeStream) reserveBatch(ordinary bool) error {
 	if err != nil {
 		return err
 	}
+	cleanupInit := func() {
+		_, _ = store.ExecRetry(context.Background(), n.service.DB, `DELETE FROM telemetry_spool_batches WHERE id=? AND status='initializing'`, id)
+		_ = os.Remove(path)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		cleanupInit()
 		return err
 	}
 	if err := syncNativeDirectory(n.service.Paths.Spool); err != nil {
 		f.Close()
+		cleanupInit()
 		return err
 	}
 	if _, err := store.ExecRetry(context.Background(), n.service.DB, `UPDATE telemetry_spool_batches SET status='capturing' WHERE id=? AND status='initializing'`, id); err != nil {
 		f.Close()
+		cleanupInit()
 		return err
 	}
 	n.file, n.id, n.size, n.count = f, id, 0, 0

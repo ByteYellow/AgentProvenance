@@ -205,6 +205,28 @@ func bundleComponent(value string) bool {
 		!strings.ContainsAny(value, "/\\\x00") && filepath.Base(value) == value
 }
 
+var runScopedBundleTables = map[string]bool{
+	"leases":                     true,
+	"sessions":                   true,
+	"execution_context_bindings": true,
+	"rollouts":                   true,
+	"tool_calls":                 true,
+	"agents":                     true,
+	"events":                     true,
+	"telemetry_batch_records":    true,
+	"policy_decisions":           true,
+	"risk_signals":               true,
+	"signals":                    true,
+	"intent_diffs":               true,
+	"response_actions":           true,
+	"external_effects":           true,
+	"evidence_events":            true,
+	"graph_edges":                true,
+	"cost_samples":               true,
+	"agent_context_entries":      true,
+	"agent_context_reports":      true,
+}
+
 func validateStrictBundle(ctx context.Context, raw []byte, run string) error {
 	var bundle map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &bundle); err != nil {
@@ -235,7 +257,13 @@ func validateStrictBundle(ctx context.Context, raw []byte, run string) error {
 			if len(row) == 0 {
 				return fmt.Errorf("empty row in bundle table %s", key)
 			}
-			if value, ok := row["run_id"]; ok && key != "snapshots" {
+			if key != "snapshots" && runScopedBundleTables[key] {
+				value, ok := row["run_id"]
+				var rowRun string
+				if !ok || json.Unmarshal(value, &rowRun) != nil || rowRun != run {
+					return fmt.Errorf("bundle table %s has missing or foreign run", key)
+				}
+			} else if value, ok := row["run_id"]; ok && key != "snapshots" {
 				var rowRun string
 				if json.Unmarshal(value, &rowRun) != nil || rowRun != run {
 					return fmt.Errorf("bundle table %s has foreign run", key)

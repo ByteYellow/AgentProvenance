@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/byteyellow/agentprovenance/internal/runtimehandoff"
+	"github.com/byteyellow/agentprovenance/pkg/runtimehandoff"
 )
 
 func main() {

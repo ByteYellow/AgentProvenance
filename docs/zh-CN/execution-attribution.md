@@ -9,7 +9,7 @@
 T1–T6 是研究中使用的执行路径分类。一条工具调用可以经过多个边界：
 
 - **T1 子进程：** 执行器启动子进程，原生采集记录主机、boot、PID 和出生时间。受控入口可将实际子进程连到具体尝试。应核对 Bash 等实际执行进程，而不是执行 Hook 的进程。
-- **T2 进程内工具：** 回调给出逻辑调用的起止边界。在线程池中并发执行时，还需看到任务交给哪个 Worker；缺少交接身份时保留歧义。Python（`agentprov.t2_handoff` 及零改码 `python/agentprov/preload/sitecustomize.py`）与 Go（`internal/runtimehandoff` 配合 `runtime.LockOSThread`）可输出 `agentprov.runtime_t2_handoff/v1` 回执，通过 `agentprov telemetry import-runtime-handoff` 导入（本机可信回执附加 `--local-pin`，未锚定外部导入最高为 `inferred`）。已登记的 Linux ARM64 Node 构建亦可通过 `agentprov telemetry node-worker --preload` 零改码追踪只读与写入意向打开（`openat_write`）。
+- **T2 进程内工具：** 回调给出逻辑调用的起止边界。在线程池中并发执行时，还需看到任务交给哪个 Worker；缺少交接身份时保留歧义。Python（`agentprov.t2_handoff` 及零改码 `python/agentprov/preload/sitecustomize.py`）与 Go（`pkg/runtimehandoff` 配合 `runtime.LockOSThread`）可输出 `agentprov.runtime_t2_handoff/v1` 回执，通过 `agentprov telemetry import-runtime-handoff` 导入（本机可信回执附加 `--local-pin`，未锚定外部导入最高为 `inferred`）。已登记的 Linux ARM64 Node 构建亦可通过 `agentprov telemetry node-worker --preload` 零改码追踪只读与写入意向打开（`openat_write`）。
 - **T3 常驻执行器：** 同一 Worker、Notebook kernel 或浏览器可以处理多次请求。回执记录它接收了哪个请求，执行交接另行记录是哪个进程或操作完成了实际行为。
 - **T4 外部 MCP：** 使用传输方式、逻辑会话、连接代次、请求方向与 JSON-RPC ID 连接调用和请求。协议回复与系统行为分别取证。
 - **T5 受控远端执行：** 将来源调用和派单连接到目标代次及尝试。在接收方信任配置下核验交付。分别查看本地传输、目标执行、采集与交付四类证据。

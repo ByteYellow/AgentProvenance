@@ -78,13 +78,42 @@ func Serve(db *sql.DB, r io.Reader, w io.Writer) error {
 	return serve(db, r, w, nil)
 }
 
+const maxMCPFrameBytes = 4 << 20
+
+func readBoundedLine(br *bufio.Reader, limit int) ([]byte, bool, error) {
+	var out []byte
+	exceeded := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !exceeded {
+			if len(out)+len(chunk) > limit {
+				exceeded = true
+				out = nil
+			} else {
+				out = append(out, chunk...)
+			}
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return out, exceeded, err
+		}
+	}
+}
+
 func serve(db *sql.DB, r io.Reader, w io.Writer, capture *stdioCapture) error {
 	br := bufio.NewReaderSize(r, 1<<20)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	for {
-		line, readErr := br.ReadBytes('\n')
-		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+		line, exceeded, readErr := readBoundedLine(br, maxMCPFrameBytes)
+		if exceeded {
+			if err := enc.Encode(rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: codeParse, Message: "request frame exceeds maximum size"},
+			}); err != nil {
+				return err
+			}
+		} else if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
 			if err := handleLine(db, line, enc, w, capture); err != nil {
 				return err
 			}

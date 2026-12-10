@@ -10,10 +10,10 @@
  */
 const fs = require('node:fs');
 
-module.exports = async function handleRequest(requestId, filePath) {
-  const fh = await fs.promises.open(filePath, 'w');
+module.exports = async function handleRequest({ request, file }) {
+  const fh = await fs.promises.open(file, 'w');
   try {
-    await fh.writeFile(`written by ${requestId}\n`, 'utf8');
+    await fh.writeFile(`written by ${request}\n`, 'utf8');
   } finally {
     await fh.close();
   }

@@ -1,11 +1,14 @@
 package aitools
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/hooksbridge"
 	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
 
@@ -20,6 +23,7 @@ type AttributionToolReport struct {
 	TotalItems      int                             `json:"total_items"`
 	ReturnedItems   int                             `json:"returned_items"`
 	Truncated       bool                            `json:"truncated"`
+	NextCursor      string                          `json:"next_cursor,omitempty"`
 	EventGrades     map[string]int                  `json:"event_grades"`
 	EventMechanisms map[string]int                  `json:"event_mechanisms,omitempty"`
 	EventReasons    map[string]int                  `json:"event_reasons"`
@@ -42,6 +46,7 @@ func attributionTool() Tool {
 			"default":     100,
 			"description": "maximum correlation items to return (summary counts cover all matched events)",
 		},
+		"cursor": strProp("optional pagination cursor returned by a previous get_attribution call"),
 	}, "run")
 	schema["additionalProperties"] = false
 	return Tool{
@@ -69,7 +74,15 @@ func attributionTool() Tool {
 			if limit > 500 {
 				limit = 500
 			}
-			report, err := telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{
+			offset := 0
+			if cur := strings.TrimSpace(strArg(in, "cursor")); cur != "" {
+				n, err := strconv.Atoi(cur)
+				if err != nil || n < 0 {
+					return nil, fmt.Errorf("invalid cursor %q", cur)
+				}
+				offset = n
+			}
+			report, err := hooksbridge.BuildEventCorrelationReport(context.Background(), db, telemetry.CorrelationReportOptions{
 				RunID:   runID,
 				EventID: eventID,
 			})
@@ -87,6 +100,7 @@ func attributionTool() Tool {
 				EventReasons:    map[string]int{},
 				Items:           []telemetry.CorrelationEvidence{},
 			}
+			matchedIdx := 0
 			for _, item := range report.Items {
 				grade := string(item.Attribution.Grade)
 				if gradeFilter != "" && grade != gradeFilter {
@@ -102,13 +116,17 @@ func attributionTool() Tool {
 				for _, r := range item.Attribution.Reasons {
 					out.EventReasons[string(r)]++
 				}
-				if len(out.Items) < limit {
+				if matchedIdx >= offset && len(out.Items) < limit {
 					out.Items = append(out.Items, item)
-				} else {
+				} else if matchedIdx >= offset+limit {
 					out.Truncated = true
 				}
+				matchedIdx++
 			}
 			out.ReturnedItems = len(out.Items)
+			if out.Truncated {
+				out.NextCursor = strconv.Itoa(offset + len(out.Items))
+			}
 			return out, nil
 		},
 	}

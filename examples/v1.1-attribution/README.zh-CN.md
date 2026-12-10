@@ -6,7 +6,7 @@
 
 1. **Python 进程内 T2（`ThreadPoolExecutor` 与 `asyncio`）**：[`python_t2_example.py`](python_t2_example.py)
    - 展示 `agentprov.t2_handoff` 并发访问同一文件时的精确消歧、通过 `PYTHONPATH=python/agentprov/preload:python` 实现零源码改动加载，以及 `agentprov telemetry import-runtime-handoff`（含/不含 `--local-pin`）。
-2. **Go 锁 OS 线程 T2（`internal/runtimehandoff`）**：[`go_t2_example.go`](go_t2_example.go)
+2. **Go 锁 OS 线程 T2（`pkg/runtimehandoff`）**：[`go_t2_example.go`](go_t2_example.go)
    - 展示 `runtimehandoff.ExecuteBound` 输出 `agentprov.runtime_t2_handoff/v1` 回执，以及未锁线程 `runtimehandoff.ExecuteUnbound` 失败封闭（不猜测归属）。
 3. **Node.js `libuv` 工作线程零改码预加载与写入意向打开（`A6`）**：[`node_preload_example.cjs`](node_preload_example.cjs)
    - 展示通过 `agentprov telemetry node-worker --preload` 无需修改业务 handler 即可包裹 `fs.open` / `fs.promises.open` 并识别写入意向打开（`openat_write`）。

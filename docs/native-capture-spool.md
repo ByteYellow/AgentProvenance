@@ -92,7 +92,7 @@ can share a prefix and decimal nanosecond clocks can use signed deltas. Each
 frame decodes independently into 2 to 16 observations in order, retaining every
 field, including the original operation ID and return code. Both the frame
 payload and the expanded JSON are limited to 64 KiB. The 5 ms flush timer,
-checkpoint and shutdown flushes, and default kernel candidate cap (65,600)
+checkpoint and shutdown flushes, and default kernel candidate cap (131,136)
 are unchanged. Receivers also read plain JSON, compact v1 single rows and the
 v1 newline-separated batch format.
 

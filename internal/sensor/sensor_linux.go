@@ -356,6 +356,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	}()
 
 	if ws != nil && ws.fixed == nil {
+		ws.setEmit(emit)
 		defer ws.flush(0, emit)
 	}
 	if ws != nil && ws.fixed != nil {

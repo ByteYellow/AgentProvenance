@@ -119,6 +119,32 @@ class TestPythonT2Handoff(unittest.TestCase):
             self.assertEqual(rows[0]["run_id"], "run-pre")
             self.assertEqual(rows[0]["mode"], "thread_pool_executor")
 
+    def test_asyncio_to_thread_and_default_executor_emit_single_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sink = Path(tmp) / "to_thread.jsonl"
+            install_t2_hooks(str(sink))
+
+            async def run_both():
+                with tool_call_scope("call-to-thread", run_id="run-py", operation="open_read"):
+                    v1 = await asyncio.to_thread(lambda: "ok-1")
+                loop = asyncio.get_running_loop()
+                with tool_call_scope("call-default-exec", run_id="run-py", operation="open_read"):
+                    v2 = await loop.run_in_executor(None, lambda: "ok-2")
+                return v1, v2
+
+            self.assertEqual(asyncio.run(run_both()), ("ok-1", "ok-2"))
+            rows = [json.loads(line) for line in sink.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual([r["call_id"] for r in rows], ["call-to-thread", "call-default-exec"])
+            self.assertEqual(len(rows), 2)
+
+    def test_unwritable_sink_fails_open_without_crashing_workload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_sink = Path(tmp) / "missing_dir" / "t2.jsonl"
+            install_t2_hooks(str(bad_sink))
+            with tool_call_scope("call-failopen", run_id="run-py", sink_path=str(bad_sink)):
+                val = record_inline_effect("open_read", "/tmp/x", lambda: 42)
+            self.assertEqual(val, 42)
+
 
 if __name__ == "__main__":
     unittest.main()

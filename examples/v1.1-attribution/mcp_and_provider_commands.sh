@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # 1. External MCP call over stdio (or use --transport sse / streamable-http --endpoint http://127.0.0.1:8080/mcp)
-# agentprov mcp-call \
+# agentprov ai mcp-call \
 #   --run run-demo \
 #   --session sess-mcp \
 #   --call-id call-mcp-1 \
@@ -15,7 +15,7 @@ set -euo pipefail
 # 2. Record a signed DSSE provider-attested remote execution statement
 #    (caps at grade=inferred, origin=provider_attested unless paired with host OS evidence)
 # agentprov forensics record-provider-statement ./provider-status.dsse.json \
-#   --run run-demo --pub ./provider.pub
+#   --run run-demo --admission-ref <admission-sha256> --pub-key ./provider.pub
 
 # 3. Dispatch a zero-edit Node.js handler via libuv worker uprobe with --preload (Linux ARM64)
 # agentprov telemetry node-worker \

@@ -20,7 +20,7 @@ import (
 const (
 	CorrelationMethod         = correlation.AppProcessMethod
 	CorrelationConfidence     = correlation.AppProcessConfidence
-	maxCorrelationEvents      = 200000
+	maxCorrelationEvents      = 1000000
 	maxCorrelationCalls       = 10000
 	maxCorrelationBytes       = 64 << 20
 	maxCorrelationEventBytes  = 256 << 20 // Expanded v2 workspace-read batches can exceed 64 MiB raw JSON while each row stays bounded and streamed.

@@ -125,6 +125,9 @@ func telemetryImportRuntimeHandoffCmd(dataDir *string) *cobra.Command {
 				edges = corrReport.RuntimeT2Edges
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "ingested=%d local_pin=%v runtime_t2_edges=%d\n"), len(ids), localPin, edges)
+			if !localPin && len(ids) > 0 {
+				fmt.Fprintln(cmd.ErrOrStderr(), "note: unpinned import caps attribution at Inferred; pass --local-pin for trusted local receipts")
+			}
 			return nil
 		},
 	}

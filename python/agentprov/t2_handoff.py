@@ -10,12 +10,13 @@ receipt and are never guessed from neighboring calls.
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import contextmanager
 import contextvars
 import itertools
 import json
 import os
+import sys
 import threading
 import time
 from typing import Any, Callable, Iterator, Optional
@@ -28,8 +29,10 @@ _ACTIVE_CALL: contextvars.ContextVar[Optional[dict[str, Any]]] = contextvars.Con
 _GEN_COUNTER = itertools.count(1)
 _WRITE_LOCK = threading.Lock()
 _INSTALL_LOCK = threading.Lock()
+_THREAD_STATE = threading.local()
 _INSTALLED = False
 _SINK_PATH: Optional[str] = None
+_WARNED_SINK_ERROR = False
 _ORIG_TPE_SUBMIT = None
 _ORIG_LOOP_RUN_IN_EXECUTOR = None
 
@@ -42,13 +45,28 @@ def _native_tid() -> int:
 
 
 def _emit_receipt(rec: dict[str, Any], sink_path: Optional[str] = None) -> None:
+    global _WARNED_SINK_ERROR
     path = sink_path or _SINK_PATH or os.environ.get("AGENTPROV_T2_HANDOFF_PATH", "")
     if not path:
         return
-    line = json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n"
+    data = (json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    for attr in ("O_NOFOLLOW", "O_CLOEXEC"):
+        flags |= getattr(os, attr, 0)
     with _WRITE_LOCK:
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(line)
+        try:
+            fd = os.open(path, flags, 0o600)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            if not _WARNED_SINK_ERROR:
+                _WARNED_SINK_ERROR = True
+                try:
+                    sys.stderr.write(f"agentprov.t2_handoff: failed to write receipt to {path}: {exc}\n")
+                except Exception:
+                    pass
 
 
 @contextmanager
@@ -90,14 +108,16 @@ def record_inline_effect(
 ) -> Any:
     """Bracket a synchronous / inline event-loop operation on the current thread."""
     scope = _ACTIVE_CALL.get()
-    if not scope:
+    if not scope or getattr(_THREAD_STATE, "in_bracket", False):
         return fn(*args, **kwargs)
     gen = next(_GEN_COUNTER)
     tid = _native_tid()
     enter_ns = time.monotonic_ns()
+    _THREAD_STATE.in_bracket = True
     try:
         return fn(*args, **kwargs)
     finally:
+        _THREAD_STATE.in_bracket = False
         exit_ns = time.monotonic_ns()
         _emit_receipt(
             {
@@ -133,9 +153,12 @@ def _wrap_worker_fn(
     def _traced(*args: Any, **kwargs: Any) -> Any:
         worker_tid = _native_tid()
         enter_ns = time.monotonic_ns()
+        prev_in_bracket = getattr(_THREAD_STATE, "in_bracket", False)
+        _THREAD_STATE.in_bracket = True
         try:
             return ctx.run(fn, *args, **kwargs)
         finally:
+            _THREAD_STATE.in_bracket = prev_in_bracket
             exit_ns = time.monotonic_ns()
             _emit_receipt(
                 {
@@ -159,6 +182,7 @@ def _wrap_worker_fn(
                 sink_path=scope.get("sink_path"),
             )
 
+    setattr(_traced, "_agentprov_t2_wrapped", True)
     return _traced
 
 
@@ -175,7 +199,7 @@ def install_t2_hooks(sink_path: Optional[str] = None) -> bool:
 
         def _wrapped_submit(self, fn, /, *args, **kwargs):
             scope = _ACTIVE_CALL.get()
-            if scope is None:
+            if scope is None or getattr(fn, "_agentprov_t2_wrapped", False):
                 return _ORIG_TPE_SUBMIT(self, fn, *args, **kwargs)
             gen = next(_GEN_COUNTER)
             wrapped = _wrap_worker_fn(
@@ -188,10 +212,15 @@ def install_t2_hooks(sink_path: Optional[str] = None) -> bool:
         _ORIG_LOOP_RUN_IN_EXECUTOR = asyncio.BaseEventLoop.run_in_executor
 
         def _wrapped_run_in_executor(self, executor, func, *args):
-            # If executor is a ThreadPoolExecutor, _wrapped_submit already handles it;
-            # only wrap here when executor is None (default loop executor) or custom.
+            # ThreadPoolExecutor.submit (including CPython's default executor for
+            # executor=None / asyncio.to_thread) is handled by _wrapped_submit.
+            # Never wrap ProcessPoolExecutor because local closures cannot be pickled.
             scope = _ACTIVE_CALL.get()
-            if scope is None or isinstance(executor, ThreadPoolExecutor):
+            if (
+                scope is None
+                or getattr(func, "_agentprov_t2_wrapped", False)
+                or isinstance(executor, (ThreadPoolExecutor, ProcessPoolExecutor))
+            ):
                 return _ORIG_LOOP_RUN_IN_EXECUTOR(self, executor, func, *args)
             gen = next(_GEN_COUNTER)
             wrapped = _wrap_worker_fn(

@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - feature/v1.0-portable-evidence
+      - release/v*
   pull_request:
   workflow_dispatch:
 
@@ -289,6 +289,7 @@ jobs:
           python3 scripts/pack-sensor-bpf.py "$GOARCH" --check
           go build -o /dev/null ./cmd/agentprov
           go build -o /dev/null ./cmd/agentprov-sensor
+          go build -o /dev/null ./cmd/agentprov-codex-observer
 
   sensor-bindings-drift:
     name: eBPF sensor bindings drift check

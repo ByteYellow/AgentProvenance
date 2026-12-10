@@ -48,6 +48,7 @@ type Result struct {
 	Epoch                 string `json:"epoch"`
 	Registrations, Events []string
 	Status                string `json:"status"`
+	GapReason             string `json:"gap_reason,omitempty"`
 }
 
 func Execute(ctx context.Context, db *sql.DB, o Options) (Result, error) {
@@ -183,6 +184,7 @@ func persist(ctx context.Context, db *sql.DB, e epoch) (Result, error) {
 		}
 		res.Events = append(res.Events, id)
 		res.Status = "degraded"
+		res.GapReason = e.gap
 	}
 	return res, tx.Commit()
 }
