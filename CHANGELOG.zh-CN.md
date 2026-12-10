@@ -4,9 +4,10 @@
 
 按版本记录新增功能、调整和修复。使用方法见 [README](README.zh-CN.md)。
 
+<a id="v110"></a>
 <a id="未发布"></a>
 
-## 未发布：执行归因与工作区读取
+## v1.1.0：执行归因与工作区读取
 
 - 将 Claude 的受控 Bash 尝试绑定到实际观测到的子进程，并在原生会话调查中分别展示调用归属和启动证据。
 - 分别查看常驻执行器、外部 MCP、远端交付与服务商声明的每一跳证据；选择性导出按包内证据重算等级。通过 `local_imported_runs` 隔离跨仓导入包的未定向绑定查询，远端交付接收端拒收夹带的 `execution_source_admission`/`execution_provider_statement` 行，并在 `file-artifact` 图谱透镜中透出 `UVEdge` 与 `ResidentFileEdge`。
@@ -15,7 +16,7 @@
 - 新增第 10 个只读内置 AI/MCP 工具 `get_attribution`、OpenAPI 3.1 执行归因 Schema、Linux 发行包内置 `agentprov-codex-observer`、v1.1 `deploy/` 参考模板以及 `examples/v1.1-attribution/` 可运行示例。
 - 在保持 16 MiB 普通读 + 4 MiB `ENOENT` 字节预算不变的前提下，将默认每通道工作区记录上限由 `16,384` 提升至 `32,768`，并将流式关联事件输入上限提升至 256 MiB（`maxCorrelationEventBytes`），覆盖超大仓采集（`P32`、`P37`）。
 - 多个进程交错读取工作区时，成功打开的记录可分别在四个有界槽中积累。含 2 至 4 条成功打开记录的短批使用已有 v1 编码；路径不存在（`ENOENT`）的查找继续使用独立槽和预算。
-- 在固定 Linux ARM64 扫描中，每版各跑两轮：成功打开留存数从 66,111/73,728（原单槽）升至 68,982/73,728（短批），再升至 73,728/73,728（四槽）。三个版本各自留存 24,576/24,576 次路径不存在的查找。全量 40 场 ARM64 开封后回归（`d0e76598`）工具调用归因达 98.47%（Codex 98.97%、Claude Code 95.61%，错绑 0）；30 席复测（`19a483e`）已采集事件归因精度达 Claude Code 96.97% / Codex 96.59%，错绑 0、外部误入 0/10,024。在 Linux `x86_64`（KVM 6.8 + WSL2，完成双架构 `open_scratch` BPF 栈修复同步后）实机验收中，四槽工作区读取留存 36,864/36,864（100%，157.15 B/条）、1 MiB 洪泛 600/600 关键写 0 丢、KVM 实机 eBPF/TLS/审计与 A2–A5 链路全过，Claude Code + Codex CLI 2 场真实抽查均 `CLEAN` 且 0 错配（[x86_64 验收汇总](docs/benchmarks/v1.1-x86-acceptance/README.zh-CN.md)；60 场研究级矩阵按计划延后）。[发行草案和待验项](docs/zh-CN/releases/v1.1.0.md)。
+- 在固定 Linux ARM64 扫描中，每版各跑两轮：成功打开留存数从 66,111/73,728（原单槽）升至 68,982/73,728（短批），再升至 73,728/73,728（四槽）。三个版本各自留存 24,576/24,576 次路径不存在的查找。全量 40 场 ARM64 开封后回归（`d0e76598`）工具调用归因达 98.47%（Codex 98.97%、Claude Code 95.61%，错绑 0）；30 席复测（`19a483e`）已采集事件归因精度达 Claude Code 96.97% / Codex 96.59%，错绑 0、外部误入 0/10,024。在 Linux `x86_64`（KVM 6.8 + WSL2，完成双架构 `open_scratch` BPF 栈修复同步后）实机验收中，四槽工作区读取留存 36,864/36,864（100%，157.15 B/条）、1 MiB 洪泛 600/600 关键写 0 丢、KVM 实机 eBPF/TLS/审计与 A2–A5 链路全过，Claude Code + Codex CLI 2 场真实抽查均 `CLEAN` 且 0 错配（[x86_64 验收汇总](docs/benchmarks/v1.1-x86-acceptance/README.zh-CN.md)；60 场研究级矩阵按计划延后）。[v1.1.0 发行说明](docs/zh-CN/releases/v1.1.0.md)。
 
 ## v1.0.0
 

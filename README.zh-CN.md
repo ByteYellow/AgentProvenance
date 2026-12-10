@@ -427,7 +427,7 @@ CLI 内置 12 份签名回放，可离线查看。每组修复案例的前后两
 Pod 元数据用于识别工作负载；事件先于绑定到达时，通过磁盘缓冲和补关联保留证据。
 能力报告逐项说明当前环境可用的系统调用、DNS 和 TLS 采集路径。
 
-**并发读取工作区（未发布）**：在 Linux ARM64 上，四个进程按固定负载扫描 512 个生成的 Python 包。
+**并发读取工作区（v1.1.0）**：在 Linux ARM64 上，四个进程按固定负载扫描 512 个生成的 Python 包。
 在相同预算下，四槽版本（`b7c798b`）两轮各留存全部 36,864 次成功打开；原单槽版本两轮合计留存 89.67%。
 这里衡量的是事件留存率，真实 Agent 的工具调用归因另行验收。[查看对照结果与分母](docs/zh-CN/releases/v1.1.0.md)。
 
@@ -591,7 +591,7 @@ Dashboard 与离线导出共用工作区、Browser 和 Notebook 阅读器。
 升级前请备份数据目录；升级后的数据库不支持直接用旧版程序打开。
 macOS 包尚未经过 Apple 公证；下载校验和用于检查压缩包完整性。
 
-[发行说明](docs/zh-CN/releases/v1.0.0.md) · [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md) · [变更记录](CHANGELOG.zh-CN.md#v100) ·
+[v1.1.0 发行说明](docs/zh-CN/releases/v1.1.0.md) · [v1.0.0](docs/zh-CN/releases/v1.0.0.md) · [变更记录](CHANGELOG.zh-CN.md#v110) ·
 [后续方向](docs/zh-CN/capabilities.md#后续方向)
 
 从早于 v0.10.1 的版本升级时，请阅读 [v0.10.1 升级指南](docs/zh-CN/upgrading-v0.10.1.md)，

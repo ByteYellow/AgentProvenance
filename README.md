@@ -461,7 +461,7 @@ Kubernetes/K3s. Pod metadata connects events to workloads; disk buffering and
 late attribution handle events that arrive before their workload binding.
 Probe reports show the syscalls, DNS and TLS paths available in that environment.
 
-**Concurrent workspace reads (unreleased).** In a fixed Linux ARM64 scan of 512 generated
+**Concurrent workspace reads (v1.1.0).** In a fixed Linux ARM64 scan of 512 generated
 Python packages by four processes, the four-slot sensor (`b7c798b`) retained all
 36,864 successful opens in each of two runs under the existing budget. The
 single-slot baseline retained 89.67% across its two runs. This measures event
@@ -647,7 +647,7 @@ For upgrades, back up your data directory before opening it with a newer version
 An upgraded database should not be reopened with an older binary. macOS archives
 are not Apple notarized; download checksums verify archive integrity.
 
-[Release notes](docs/releases/v1.0.0.md) · [v1.1 draft notes](docs/releases/v1.1.0.md) · [Changelog](CHANGELOG.md#v100) ·
+[v1.1.0 release notes](docs/releases/v1.1.0.md) · [v1.0.0](docs/releases/v1.0.0.md) · [Changelog](CHANGELOG.md#v110) ·
 [Future work](docs/capabilities.md#future-work)
 
 When upgrading from before v0.10.1, read the [v0.10.1 upgrade guide](docs/upgrading-v0.10.1.md)
