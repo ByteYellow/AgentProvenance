@@ -83,6 +83,9 @@ var workbenchCSS []byte
 //go:embed workbench.js
 var workbenchJS []byte
 
+//go:embed favicon.svg
+var faviconSVG []byte
+
 // ReplayScript returns the browser reader used by exported public demos.
 func ReplayScript() []byte { return replayJS }
 
@@ -124,11 +127,14 @@ func (s Server) Handler() http.Handler {
 		"/assets/workbench.css":     workbenchCSS,
 		"/assets/search-engine.js":  searchEngineJS,
 		"/assets/compare-engine.js": compareEngineJS,
+		"/assets/favicon.svg":       faviconSVG,
 	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			mime := "application/javascript; charset=utf-8"
 			if strings.HasSuffix(path, ".css") {
 				mime = "text/css; charset=utf-8"
+			} else if strings.HasSuffix(path, ".svg") {
+				mime = "image/svg+xml"
 			}
 			w.Header().Set("Content-Type", mime)
 			_, _ = w.Write(asset)

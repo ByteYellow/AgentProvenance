@@ -51,7 +51,7 @@ button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: 0.42; cursor: not-allowed; }
 button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-.wb-topbar svg, .wb-btn svg, .wb-back svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.wb-topbar svg:not(.ap-mark), .wb-btn svg, .wb-back svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* App Shell & Delivery Banner Integration */
 body { display: flex; flex-direction: column; }
@@ -85,10 +85,12 @@ body { display: flex; flex-direction: column; }
 .wb-back:hover { text-decoration: none; background: var(--subtle-hover); color: var(--ink); }
 .wb-back svg { width: 13px; height: 13px; }
 .wb-brand {
+  display: inline-flex; align-items: center; gap: 7px;
   font-family: var(--display); font-size: 15.5px; font-weight: 600;
-  letter-spacing: -0.022em; white-space: nowrap; color: var(--ink);
+  letter-spacing: -0.022em; white-space: nowrap; color: #1a1a1c;
 }
-.wb-brand b { color: var(--acc); font-weight: 600; }
+.wb-brand svg.ap-mark { fill: none; stroke: none; stroke-width: 0; width: auto; height: 20px; display: block; flex-shrink: 0; }
+.wb-brand b { color: #3e84f3; font-weight: 650; }
 .wb-div { width: 1px; height: 18px; background: rgba(0, 0, 0, 0.1); flex-shrink: 0; }
 .wb-runsel {
   max-width: 280px; min-width: 0;

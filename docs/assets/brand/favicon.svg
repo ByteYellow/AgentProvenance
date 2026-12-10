@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="272 210 480 480" role="img" aria-label="AgentProvenance">
+  <style>
+    .p-arm { fill: #1a1a1c; }
+    @media (prefers-color-scheme: dark) {
+      .p-arm { fill: #f5f5f7; }
+    }
+  </style>
+  <path fill="#3e84f3"
+        d="M 453.9 284 L 472.9 284 L 545.8 434.4 A 46.2 46.2 0 0 0 496.2 478.2 L 463.5 408 L 422.5 496.5 L 467 496.5 L 496 558.5 L 393.7 558.5 L 366.8 616 L 292.7 616 Z"/>
+  <path class="p-arm"
+        d="M 497.8 284 L 616 284 A 113.8 113.75 0 0 1 616 511.5 L 576.6 511.5 A 46.2 46.2 0 0 0 576.6 449.5 L 611 449.5 A 53.2 52 0 0 0 611 345.5 L 527.8 345.5 Z M 512 515.4 A 46.2 46.2 0 0 0 576.6 511.5 L 578 511.5 L 578 616 L 512 616 Z"/>
+  <circle cx="542.3" cy="480.5" r="31.2" fill="#3e84f3"/>
+</svg>

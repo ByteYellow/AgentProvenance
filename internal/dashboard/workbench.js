@@ -462,7 +462,7 @@
             <svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
             <span>${L('示例库', 'Demos')}</span>
           </a>` : ''}
-          <span class="wb-brand"><b>Agent</b>Provenance</span>
+          <span class="wb-brand"><svg class="ap-mark" viewBox="287 276 450 348" width="26" height="20" aria-hidden="true"><path fill="#3e84f3" d="M 453.9 284 L 472.9 284 L 545.8 434.4 A 46.2 46.2 0 0 0 496.2 478.2 L 463.5 408 L 422.5 496.5 L 467 496.5 L 496 558.5 L 393.7 558.5 L 366.8 616 L 292.7 616 Z"/><path fill="#1a1a1c" d="M 497.8 284 L 616 284 A 113.8 113.75 0 0 1 616 511.5 L 576.6 511.5 A 46.2 46.2 0 0 0 576.6 449.5 L 611 449.5 A 53.2 52 0 0 0 611 345.5 L 527.8 345.5 Z M 512 515.4 A 46.2 46.2 0 0 0 576.6 511.5 L 578 511.5 L 578 616 L 512 616 Z"/><circle cx="542.3" cy="480.5" r="31.2" fill="#3e84f3"/></svg><span><b>Agent</b>Provenance</span></span>
           <span class="wb-div"></span>
           <select id="wb-runsel" class="wb-runsel" aria-label="${esc(L('选择执行记录', 'Select run'))}"></select>
           <span class="wb-spacer"></span>

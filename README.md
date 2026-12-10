@@ -7,6 +7,8 @@
 **Replay an agent run in your browser: explore its graph, read the session, and inspect access decisions and saved files.**
 No installation, account or API key required.
 
+<p align="center"><img src="docs/assets/brand/ap-mark-readme.svg" alt="AgentProvenance" width="96"></p>
+
 # AgentProvenance
 
 ### What did your agent actually do? Follow the evidence.

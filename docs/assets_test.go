@@ -30,3 +30,15 @@ func TestReleaseAndAttributionGuidesAreEmbedded(t *testing.T) {
 		t.Fatalf("missing guide entries: %v", want)
 	}
 }
+
+func TestBrandAssetsAreEmbedded(t *testing.T) {
+	for _, path := range []string{
+		"assets/brand/ap-mark.svg",
+		"assets/brand/ap-mark-readme.svg",
+		"assets/brand/favicon.svg",
+	} {
+		if body, err := Files.ReadFile(path); err != nil || len(body) == 0 {
+			t.Fatalf("missing embedded brand asset %s: %v", path, err)
+		}
+	}
+}

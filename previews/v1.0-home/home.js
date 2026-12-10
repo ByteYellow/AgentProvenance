@@ -29,6 +29,7 @@
     cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3m6-3v3M9 20v3m6-3v3M20 9h3m-3 6h3M1 9h3m-3 6h3"/>'
   };
   const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+  const apMark = h => `<svg class="ap-mark" viewBox="287 276 450 348" height="${h}" aria-hidden="true"><path fill="#3e84f3" d="M 453.9 284 L 472.9 284 L 545.8 434.4 A 46.2 46.2 0 0 0 496.2 478.2 L 463.5 408 L 422.5 496.5 L 467 496.5 L 496 558.5 L 393.7 558.5 L 366.8 616 L 292.7 616 Z"/><path fill="#1a1a1c" d="M 497.8 284 L 616 284 A 113.8 113.75 0 0 1 616 511.5 L 576.6 511.5 A 46.2 46.2 0 0 0 576.6 449.5 L 611 449.5 A 53.2 52 0 0 0 611 345.5 L 527.8 345.5 Z M 512 515.4 A 46.2 46.2 0 0 0 576.6 511.5 L 578 511.5 L 578 616 L 512 616 Z"/><circle cx="542.3" cy="480.5" r="31.2" fill="#3e84f3"/></svg>`;
 
   const catalogBase = document.body.dataset.catalogBase;
   const catalog = file => `${catalogBase}${lang}/${file}`;
@@ -259,7 +260,7 @@
 
     root.innerHTML = `
       <header class="topbar">
-        <a class="brand" href="?lang=${lang}"><span><b>Agent</b>Provenance</span><span class="version-pill">v1.1</span></a>
+        <a class="brand" href="?lang=${lang}">${apMark(22)}<span><b>Agent</b>Provenance</span><span class="version-pill">v1.1</span></a>
         <nav class="top-nav" aria-label="${esc(t('主导航', 'Main navigation'))}">
           <a href="#v11-highlights">${t('v1.1 实测与原理', 'v1.1 Accuracy')}</a>
           <a href="#featured" aria-current="page">${t('精选实录', 'Featured')}</a>
@@ -597,7 +598,7 @@
         </section>
 
         <footer class="page-footer">
-          <span>AgentProvenance · ${t('交互示例库', 'Interactive demo library')}</span>
+          <span class="footer-brand">${apMark(20)}<span><b>Agent</b>Provenance · ${t('交互示例库', 'Interactive demo library')}</span></span>
           <nav>
             <a href="${esc(catalog(catalogBase ? 'index.html' : 'library.html'))}">${t('全部命令行示例', 'CLI demo catalog')}</a>
             <a href="${esc(guide('demo-library'))}">${t('案例指南', 'Demo guide')}</a>

@@ -7,6 +7,8 @@
 **在浏览器中回放 Agent 的执行，查看图谱、会话、访问控制决策和保存的文件正文。**
 无需安装、注册或 API Key。
 
+<p align="center"><img src="docs/assets/brand/ap-mark-readme.svg" alt="AgentProvenance" width="96"></p>
+
 # AgentProvenance
 
 ### Agent 实际做了什么？从任务到文件和网络，一路追溯。

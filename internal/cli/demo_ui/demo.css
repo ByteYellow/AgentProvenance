@@ -10,6 +10,8 @@
   --line: rgba(0, 0, 0, 0.075);
   --line2: rgba(0, 0, 0, 0.12);
   --acc: #0071e3;
+  --brand-blue: #3e84f3;
+  --brand-ink: #1a1a1c;
   --acc-hover: #0077ed;
   --acc-soft: rgba(0, 113, 227, 0.085);
   --ok: #1d8c3e;
@@ -51,15 +53,18 @@ header.demo-header {
   border-bottom: 1px solid rgba(0, 0, 0, 0.065);
 }
 .demo-header .brand {
-  color: var(--tx); white-space: nowrap; text-decoration: none;
-  display: inline-flex; align-items: center;
+  color: var(--brand-ink); white-space: nowrap; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 8px;
 }
 .demo-header .brand:hover { text-decoration: none; }
+.demo-header .brand svg.ap-mark {
+  display: block; width: auto; height: 22px; flex-shrink: 0;
+}
 .demo-header .brand h1 {
   margin: 0; font-family: var(--display); font-size: 17px; font-weight: 600;
   letter-spacing: -0.022em; line-height: 1;
 }
-.demo-header .brand b { color: var(--acc); font-weight: 600; }
+.demo-header .brand b { color: var(--brand-blue); font-weight: 650; }
 .demo-header .tag.header-description {
   font-size: 11px; font-weight: 500; color: var(--mut);
   background: rgba(0, 0, 0, 0.045); border: 0; border-radius: 999px;
@@ -227,6 +232,10 @@ header.demo-header {
   border-radius: 14px; margin: 14px 0;
   background: var(--panel2);
   box-shadow: 0 4px 16px -8px rgba(0, 0, 0, 0.1);
+}
+.document img[src$="ap-mark-readme.svg"] {
+  border: 0; border-radius: 0; background: transparent;
+  box-shadow: none; margin: 16px auto 8px; display: block;
 }
 
 /* Inline & Block Code */

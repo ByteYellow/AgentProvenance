@@ -94,6 +94,10 @@ def build_home_pages(target, archive_root):
 
     shutil.copy2(BASE / "home.css", target / "home.css")
     shutil.copy2(BASE / "home.js", target / "home.js")
+    brand_dir = target / "brand"
+    brand_dir.mkdir(exist_ok=True)
+    for name in ("favicon.svg", "favicon-32.png", "apple-touch-icon-180.png"):
+        shutil.copy2(REPO / "docs/assets/brand" / name, brand_dir / name)
     data = json.dumps(cards, separators=(",", ":")).replace("<", "\\u003c")
     catalog_dir = archive_root.relative_to(target)
     catalog_base = catalog_dir.as_posix() + "/" if catalog_dir.parts else ""
