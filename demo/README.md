@@ -15,9 +15,11 @@ identifies historical captures, mixed sources, synthetic examples and optional i
 Download the matching Linux/macOS amd64/arm64 archive from
 [Releases](https://github.com/ByteYellow/AgentProvenance/releases),
 verify its checksum and extract it as shown in the [Quickstart](../README.md#quickstart).
-Go is needed only if you choose to build from source. These instructions describe
-v0.10.1. For changed defaults, see the
-[v0.10.1 upgrade guide](../docs/upgrading-v0.10.1.md).
+Go is needed only if you choose to build from source. In v1.1 builds, the local
+and online demo guide navigation also includes the [Execution attribution](../docs/execution-attribution.md),
+[Harness integration](../docs/harness-attribution.md), [AI tools (`get_attribution`)](../docs/ai-tools.md),
+and [v1.1 draft release notes](../docs/releases/v1.1.0.md) guides (for older v0.10.1
+default changes, see the [v0.10.1 upgrade guide](../docs/upgrading-v0.10.1.md)).
 The CLI embeds twelve signed examples and two optional evaluator examples:
 
 ```sh

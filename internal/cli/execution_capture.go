@@ -47,7 +47,8 @@ func startExecutionCapture(ctx context.Context, db *sql.DB, paths store.Paths, c
 		ingest.ExcludeCgroupIDs = []string{own}
 	}
 	stream, err := telemetry.NewNativeStream(db, paths, telemetry.NativeStreamOptions{
-		Ingest: ingest, PolicyEnabled: !config.NoPolicy, OnCapture: observability.NativeCaptureObserver(db, paths)})
+		Ingest: ingest, PolicyEnabled: !config.NoPolicy, OnCapture: observability.NativeCaptureObserver(db, paths),
+		WorkspaceReadProfile: sensor.WorkspaceBalanced})
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +59,8 @@ func startExecutionCapture(ctx context.Context, db *sql.DB, paths store.Paths, c
 	var capsMu sync.Mutex
 	var caps sensor.CapabilityReport
 	checkpointer := sensor.NewCheckpointer()
-	r.Controller = &handoff.NativeCapture{Checkpointer: checkpointer, Stream: stream,
+	workspaceScopes := &sensor.WorkspaceReadScopes{}
+	r.Controller = &handoff.NativeCapture{Checkpointer: checkpointer, Stream: stream, WorkspaceScopes: workspaceScopes,
 		Timeout: time.Duration(config.CloseTimeoutSeconds) * time.Second, Capabilities: func() sensor.CapabilityReport {
 			capsMu.Lock()
 			defer capsMu.Unlock()
@@ -103,9 +105,10 @@ func startExecutionCapture(ctx context.Context, db *sql.DB, paths store.Paths, c
 	enabled := func(value *bool) bool { return value == nil || *value }
 	start("sensor", func() error {
 		return runSensor(stream, sensor.Options{Context: captureCtx, ContextOnly: true,
-			Placement:     config.Placement,
-			Checkpointer:  checkpointer,
-			RingBufferMiB: config.RingBufferMiB, TLSTargets: config.TLSTargets,
+			Placement:       config.Placement,
+			Checkpointer:    checkpointer,
+			WorkspaceScopes: workspaceScopes,
+			RingBufferMiB:   config.RingBufferMiB, TLSTargets: config.TLSTargets,
 			SSLLib: os.Getenv("AGENTPROV_SSL_LIB"), LibcLib: os.Getenv("AGENTPROV_LIBC_LIB"), GoTLSBin: os.Getenv("AGENTPROV_GO_TLS_BIN"),
 			AutoTLS: enabled(config.AutoTLS), AppArmorState: enabled(config.AppArmorState), SeccompState: enabled(config.SeccompState),
 			Diagnostics: diagnostics, Language: lang,

@@ -16,7 +16,7 @@ func TestCapturedTimestampPrecedesDrain(t *testing.T) {
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &monotonic); err != nil {
 		t.Fatal(err)
 	}
-	at, err := time.Parse(time.RFC3339Nano, eventTimestamp(sensorbpfSensorEvent{KtimeNs: uint64(monotonic.Nano() - int64(2*time.Second))}))
+	at, err := time.Parse(time.RFC3339Nano, captureWallSample(sensorbpfSensorEvent{KtimeNs: uint64(monotonic.Nano() - int64(2*time.Second))}).timestamp())
 	if err != nil || time.Since(at) < time.Second || time.Since(at) > 3*time.Second {
 		t.Fatalf("lost kernel timestamp: %s %v", at, err)
 	}
@@ -35,7 +35,7 @@ func TestEventTimestampSurvivesClockReadPreemption(t *testing.T) {
 				}
 				return int64(elapsed), nil
 			})
-			if !got.Equal(base.Add(7 * time.Second)) {
+			if !got.at.Equal(base.Add(7 * time.Second)) {
 				t.Fatalf("scheduler delay shifted the event: got %v want %v", got, base.Add(7*time.Second))
 			}
 		})
@@ -50,9 +50,57 @@ func TestEventTimestampMissingClockFallsBackToObservation(t *testing.T) {
 			reads++
 			return 0, errors.New("clock unavailable")
 		})
-		if !got.Equal(now) || (ktime == 0 && reads != 0) {
+		ev := map[string]any{}
+		got.writeTo(ev)
+		if !got.at.Equal(now) || ev["timestamp_source"] != "userspace_observation" || ev["clock_sample_span_ns"] != nil || (ktime == 0 && reads != 0) {
 			t.Fatalf("clock fallback: %v reads=%d", got, reads)
 		}
+	}
+}
+
+func TestEventTimestampRejectsBriefAsymmetricPreemption(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	for _, delayBeforeWall := range []bool{false, true} {
+		elapsed := 10 * time.Second
+		reads := 0
+		wall := func() time.Time {
+			if reads == 1 && delayBeforeWall {
+				elapsed += 48 * time.Microsecond
+			}
+			return base.Add(elapsed)
+		}
+		mono := func() (int64, error) {
+			reads++
+			if reads == 2 && !delayBeforeWall {
+				elapsed += 48 * time.Microsecond
+			}
+			return int64(elapsed), nil
+		}
+		got := eventWallTime(uint64(time.Second), wall, mono)
+		if want := base.Add(time.Second); !got.at.Equal(want) || reads != 4 {
+			t.Fatalf("delay before wall=%t: event shifted by %v; mono reads=%d", delayBeforeWall, got.at.Sub(want), reads)
+		}
+	}
+}
+
+func TestEventTimestampReportsNarrowestWideSample(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	samples := []int64{10000, 18000, 20000, 24000, 30000, 35000, 40000, 50000, 60000, 71000}
+	reads := 0
+	got := eventWallTime(1, func() time.Time { return base.Add(time.Duration(samples[reads-1])) }, func() (int64, error) {
+		reads++
+		return samples[reads-1], nil
+	})
+	ev := map[string]any{}
+	got.writeTo(ev)
+	if reads != 10 || got.span != 4000 || !got.at.Equal(base.Add(-1999*time.Nanosecond)) ||
+		ev["timestamp_source"] != "kernel_monotonic_wide_sample" || ev["clock_sample_span_ns"] != got.span {
+		t.Fatalf("wrong selected clock sample: reads=%d sample=%+v fields=%v", reads, got, ev)
+	}
+	ev = map[string]any{}
+	wallSample{base, clockSampleTarget}.writeTo(ev)
+	if len(ev) != 1 || ev["timestamp"] == nil {
+		t.Fatalf("unexpected normal timestamp fields: %v", ev)
 	}
 }
 

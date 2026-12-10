@@ -1,0 +1,399 @@
+{
+  "field": {
+    "codex": {
+      "arms": {
+        "reread": {
+          "counts": {
+            "call_n": 6663,
+            "call_yes": 4322,
+            "call_abstain": 242,
+            "call_alignment_unknown": 557,
+            "call_unobserved": 1542
+          }
+        }
+      }
+    },
+    "claude_code": {
+      "arms": {
+        "reread": {
+          "counts": {
+            "call_n": 5585,
+            "call_yes": 469,
+            "call_abstain": 191,
+            "call_alignment_unknown": 16,
+            "call_unobserved": 4909
+          }
+        }
+      }
+    },
+    "all": {
+      "arms": {
+        "reread": {
+          "counts": {
+            "call_n": 12248,
+            "call_yes": 4791,
+            "call_abstain": 433,
+            "call_alignment_unknown": 573,
+            "call_unobserved": 6451
+          }
+        }
+      }
+    }
+  },
+  "node24open01": {
+    "levels": {
+      "-1": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 0
+        },
+        "ratios": {
+          "cpu": 1.0
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "0": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 0
+        },
+        "ratios": {
+          "cpu": 1.4924579669223899
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "1": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 241
+        },
+        "ratios": {
+          "cpu": 1.658570943550864
+        },
+        "by_kind": {
+          "same": {
+            "correct": 2
+          }
+        }
+      },
+      "2": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 259
+        },
+        "ratios": {
+          "cpu": 1.6611641306641411
+        },
+        "by_kind": {
+          "same": {
+            "correct": 12
+          }
+        }
+      },
+      "3": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 528
+        },
+        "ratios": {
+          "cpu": 1.7804806610279944
+        },
+        "by_kind": {
+          "same": {
+            "correct": 96
+          }
+        }
+      },
+      "4": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 528
+        },
+        "ratios": {
+          "cpu": 33.54510775004324
+        },
+        "by_kind": {
+          "same": {
+            "correct": 96
+          }
+        }
+      }
+    }
+  },
+  "node26open02": {
+    "levels": {
+      "-1": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 0
+        },
+        "ratios": {
+          "cpu": 1.0
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "0": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 0
+        },
+        "ratios": {
+          "cpu": 1.4158036712403304
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "1": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 242
+        },
+        "ratios": {
+          "cpu": 1.5366982408088405
+        },
+        "by_kind": {
+          "same": {
+            "correct": 2
+          }
+        }
+      },
+      "2": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 250
+        },
+        "ratios": {
+          "cpu": 1.6760940728613059
+        },
+        "by_kind": {
+          "same": {
+            "correct": 6
+          }
+        }
+      },
+      "3": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 528
+        },
+        "ratios": {
+          "cpu": 1.7584078587495502
+        },
+        "by_kind": {
+          "same": {
+            "correct": 96
+          }
+        }
+      },
+      "4": {
+        "tally": {
+          "opportunities": 528,
+          "correct": 528
+        },
+        "ratios": {
+          "cpu": 33.78755251711388
+        },
+        "by_kind": {
+          "same": {
+            "correct": 96
+          }
+        }
+      }
+    }
+  },
+  "resident01": {
+    "levels": {
+      "-1": {
+        "tally": {
+          "opportunities": 960,
+          "correct": 0
+        },
+        "ratios": {
+          "cpu": 1.0
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "0": {
+        "tally": {
+          "opportunities": 960,
+          "correct": 0
+        },
+        "ratios": {
+          "cpu": 1.2957312859937098
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "1": {
+        "tally": {
+          "opportunities": 960,
+          "correct": 12
+        },
+        "ratios": {
+          "cpu": 1.4966018539799828
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "2": {
+        "tally": {
+          "opportunities": 960,
+          "correct": 42
+        },
+        "ratios": {
+          "cpu": 1.5800398962968731
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      },
+      "3": {
+        "tally": {
+          "opportunities": 960,
+          "correct": 960
+        },
+        "ratios": {
+          "cpu": 1.5940396192172281
+        },
+        "by_kind": {
+          "same": {
+            "correct": 0
+          }
+        }
+      }
+    }
+  },
+  "trial02": {
+    "C0": {
+      "counts": {
+        "workspace_bytes": 83880242
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 56964
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    },
+    "C0-tight": {
+      "counts": {
+        "workspace_bytes": 53035546
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 36058
+        },
+        "critical": {
+          "seen": 331
+        }
+      }
+    },
+    "C1": {
+      "counts": {
+        "workspace_bytes": 83881403
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 56987
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    },
+    "C1-tight": {
+      "counts": {
+        "workspace_bytes": 63412672
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 43104
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    },
+    "C2": {
+      "counts": {
+        "workspace_bytes": 52034841
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 96366
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    },
+    "C2-tight": {
+      "counts": {
+        "workspace_bytes": 23878770
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 44312
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    },
+    "C3": {
+      "counts": {
+        "workspace_bytes": 12905
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 24
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    },
+    "C3-tight": {
+      "counts": {
+        "workspace_bytes": 12945
+      },
+      "groups": {
+        "ordinary": {
+          "seen": 24
+        },
+        "critical": {
+          "seen": 600
+        }
+      }
+    }
+  }
+}

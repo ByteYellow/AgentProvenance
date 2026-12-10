@@ -3,9 +3,13 @@
 package sensor
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
 )
 
@@ -49,8 +53,8 @@ func decodeSensorEvent(data []byte) (e sensorbpfSensorEvent, err error) {
 
 // There is one producer and one consumer, preserving TLS chunk and syscall
 // order. ReadInto reuses the sample allocation; queued structs own their bytes.
-func readSensorEvents(rd *ringbuf.Reader) (<-chan sensorbpfSensorEvent, <-chan error, func()) {
-	records := make(chan sensorbpfSensorEvent, sensorQueueCapacity)
+func readSensorEvents(rd *ringbuf.Reader, capacity int) (<-chan sensorbpfSensorEvent, <-chan error, func()) {
+	records := make(chan sensorbpfSensorEvent, capacity)
 	result := make(chan error, 1)
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -77,4 +81,167 @@ func readSensorEvents(rd *ringbuf.Reader) (<-chan sensorbpfSensorEvent, <-chan e
 		}
 	}()
 	return records, result, func() { close(stop); _ = rd.Close(); <-done }
+}
+
+// Each lane has its own kernel reservation space and bounded FIFO. A marker
+// commits only after both FIFO prefixes have been consumed, even after a
+// canceled injection left an unmatched marker in one lane.
+type sensorLane struct {
+	reader *ringbuf.Reader
+	events <-chan sensorbpfSensorEvent
+	result <-chan error
+	stop   func()
+	marker *kernelCheckpointer
+	peak   int
+}
+
+type sensorInput struct {
+	batchDeadline   <-chan time.Time
+	lanes           [2]sensorLane
+	count, hotBurst int
+	fence           [2]sensorbpfSensorEvent
+	watermark, late uint64
+}
+
+func newSensorInput(objs *sensorbpfObjects, split, mark bool) (*sensorInput, error) {
+	maps := []*ebpf.Map{objs.Events}
+	if split {
+		maps = append(maps, objs.OrdinaryEvents)
+	}
+	s := &sensorInput{count: len(maps)}
+	for i, m := range maps {
+		l := &s.lanes[i]
+		var err error
+		if l.reader, err = ringbuf.NewReader(m); err != nil {
+			s.stop()
+			return nil, err
+		}
+		l.events, l.result, l.stop = readSensorEvents(l.reader, sensorQueueCapacity/s.count)
+		if mark {
+			if l.marker, err = newKernelCheckpointer(m); err != nil {
+				s.stop()
+				return nil, err
+			}
+		}
+	}
+	return s, nil
+}
+
+func (s *sensorInput) closeReaders() {
+	for i := 0; i < s.count; i++ {
+		_ = s.lanes[i].reader.Close()
+	}
+}
+
+func (s *sensorInput) flush() error {
+	var err error
+	for i := 0; i < s.count; i++ {
+		err = errors.Join(err, s.lanes[i].reader.Flush())
+	}
+	return err
+}
+
+func (s *sensorInput) stop() {
+	for i := range s.lanes {
+		l := &s.lanes[i]
+		if l.stop != nil {
+			l.stop()
+		}
+		if l.marker != nil {
+			l.marker.close()
+		}
+	}
+}
+
+func (s *sensorInput) inject(ctx context.Context, seq uint64) error {
+	for i := 0; i < s.count; i++ {
+		if err := s.lanes[i].marker.inject(ctx, seq); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *sensorInput) markerReady(i int, e sensorbpfSensorEvent) bool {
+	s.fence[i] = e
+	return s.count == 1 || s.fence[0].Conn == s.fence[1].Conn
+}
+
+func (s *sensorInput) receive() (int, sensorbpfSensorEvent, bool) {
+	a, b := s.lanes[0].events, s.lanes[1].events
+	if b == nil && s.batchDeadline == nil {
+		e, ok := <-a
+		return 0, e, ok
+	}
+	if s.batchDeadline != nil {
+		select {
+		case <-s.batchDeadline:
+			return -1, sensorbpfSensorEvent{}, false
+		default:
+		}
+	}
+	// Favor protected events, but service an available read at least once
+	// per sixteen protected records. Capture time stays independent of order.
+	if s.hotBurst >= 16 {
+		select {
+		case e, ok := <-b:
+			return 1, e, ok
+		default:
+		}
+	} else {
+		select {
+		case e, ok := <-a:
+			return 0, e, ok
+		default:
+		}
+	}
+	select {
+	case e, ok := <-a:
+		return 0, e, ok
+	case e, ok := <-b:
+		return 1, e, ok
+	case <-s.batchDeadline:
+		return -1, sensorbpfSensorEvent{}, false
+	}
+}
+
+var errBatchDue = errors.New("ordinary read batch due")
+
+func (s *sensorInput) next() (sensorbpfSensorEvent, error) {
+	for {
+		i, e, ok := s.receive()
+		if i < 0 {
+			s.batchDeadline = nil
+			return e, errBatchDue
+		}
+		l := &s.lanes[i]
+		if !ok {
+			err := <-l.result
+			l.events = nil
+			if (errors.Is(err, ringbuf.ErrFlushed) || errors.Is(err, ringbuf.ErrClosed)) && s.lanes[1-i].events != nil {
+				continue
+			}
+			return e, err
+		}
+		if s.count == 1 {
+			return e, nil
+		}
+		if i == 0 {
+			s.hotBurst++
+		} else {
+			s.hotBurst = 0
+		}
+		l.peak = max(l.peak, 1+len(l.events))
+		if e.Kind == eventCaptureBoundary {
+			if !s.markerReady(i, e) {
+				continue
+			}
+			return s.fence[0], nil
+		}
+		if e.KtimeNs < s.watermark {
+			s.late++
+		}
+		s.watermark = max(s.watermark, e.KtimeNs)
+		return e, nil
+	}
 }

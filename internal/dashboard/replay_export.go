@@ -14,7 +14,6 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/provenance"
 	"github.com/byteyellow/agentprovenance/internal/staticdata"
-	"github.com/byteyellow/agentprovenance/internal/telemetry"
 )
 
 type ReplayPages struct {
@@ -150,6 +149,10 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 	if err != nil {
 		return result, err
 	}
+	s.replayVersions, err = indexArtifactVersions(ctx, s.DB, run)
+	if err != nil {
+		return result, err
+	}
 	h := s.Handler()
 	get := func(route string, query url.Values) (json.RawMessage, error) {
 		if err := ctx.Err(); err != nil {
@@ -210,7 +213,11 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 	if err != nil {
 		return result, err
 	}
-	lenses, err := provenance.BuildSessionReplayLensesWithBrowserCustody(s.DB, run, nil, custody)
+	graph, err := provenance.NewFrozenReplayGraph(s.DB, run, custody)
+	if err != nil {
+		return result, err
+	}
+	lenses, err := graph.Build(nil)
 	if err != nil {
 		return result, err
 	}
@@ -236,7 +243,7 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 		if err != nil {
 			return result, err
 		}
-		views, err := provenance.BuildSessionReplayLensesWithBrowserCustody(s.DB, run, scope, custody)
+		views, err := graph.Build(scope)
 		if err != nil {
 			return result, err
 		}
@@ -287,14 +294,6 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 			return result, err
 		}
 	}
-	timeline, err := telemetry.ListEventsFiltered(s.DB, telemetry.Filter{RunID: run})
-	if err != nil {
-		return result, err
-	}
-	result.Timeline, err = w.JSON(timeline)
-	if err != nil {
-		return result, err
-	}
 	events, eventCount, err := s.queryEventsPage(run, eventQuery{}, 1000000, 0)
 	if err != nil {
 		return result, err
@@ -302,7 +301,9 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 	if eventCount != len(events) {
 		return result, fmt.Errorf("public replay exceeds the event export limit")
 	}
+	// Same frozen set, ordering and attribution, shared by both readers.
 	result.Events, err = w.JSON(events)
+	result.Timeline = result.Events
 	if err != nil {
 		return result, err
 	}
@@ -485,6 +486,7 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 		}
 		return out, nil
 	}
+	compareSnapshots := service.FrozenSnapshotComparer(ctx, run)
 	for _, entry := range contextData.Entries {
 		links, err := service.Links(ctx, run, entry.ID)
 		if err != nil {
@@ -535,7 +537,7 @@ func (s Server) exportReplaySet(ctx context.Context, run string, w *staticdata.W
 				Status: "unknown", Left: entry, Right: right, Changes: []agentcontext.SnapshotChange{}, Reason: "excluded"}
 			var err error
 			if entry.Content.State != "excluded" && right.Content.State != "excluded" {
-				comparison, err = service.CompareSnapshots(ctx, run, entry.ID, "", right.ID)
+				comparison, err = compareSnapshots(entry.ID, right.ID)
 			}
 			if err != nil {
 				return result, err

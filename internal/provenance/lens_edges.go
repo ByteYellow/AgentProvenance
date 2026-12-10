@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
@@ -12,7 +14,15 @@ import (
 
 func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	rows, err := db.Query(`SELECT e.id, e.from_id, e.to_id, e.edge_type, COALESCE(e.source_event_id,''), e.created_at,
-		COALESCE(d.rule_version,''), COALESCE(d.confidence,0), COALESCE(d.association,'{}'), COALESCE(ep.payload,'{}')
+		COALESCE(d.rule_version,''), COALESCE(d.confidence,0), COALESCE(d.association,'{}'), COALESCE(ep.payload,'{}'),
+		CASE WHEN e.edge_type='native_terminal_receipt' THEN EXISTS(SELECT 1 FROM provenance_objects o WHERE o.hash=e.to_id AND o.run_id=e.run_id AND o.object_type='agent_context') ELSE 0 END,
+		CASE WHEN e.edge_type='native_shell_launch_proof' AND e.id LIKE '`+correlation.ClaudeSequenceEdgePrefix+`proof-%' THEN
+			COALESCE((SELECT s.event_type FROM events s
+				JOIN events parent ON parent.run_id=s.run_id AND parent.id=substr(e.from_id,15) AND parent.source=s.source AND parent.event_type='execve'
+				JOIN events child ON child.run_id=s.run_id AND child.id=substr(e.to_id,15) AND child.source=s.source AND child.event_type='execve'
+				WHERE s.run_id=e.run_id AND s.id=e.source_event_id AND s.source='agentprov_ebpf'
+				AND s.cgroup_id=parent.cgroup_id AND s.cgroup_id=child.cgroup_id AND (s.event_type!='process_exit' OR s.pid=parent.pid)), '')
+		ELSE '' END
 		FROM graph_edges e LEFT JOIN intent_diffs d ON d.run_id=e.run_id AND d.id=CASE e.edge_type
 			WHEN 'intent_contract' THEN e.to_id WHEN 'intent_diff_effect' THEN e.from_id ELSE '' END
 		LEFT JOIN events ep ON ep.run_id=e.run_id AND ep.id=e.source_event_id AND ep.source='endpoint_capture'
@@ -22,11 +32,17 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 	}
 	defer rows.Close()
 	var edges []GraphLensEdge
+	proofs := make(map[string][]GraphLensEdge)
+	sequenceSources := map[string]string{}
+	type terminalKey struct{ call, exec string }
+	receipts := map[terminalKey]map[string]bool{}
 	for rows.Next() {
 		var edge GraphLensEdge
 		var intentRule, associationJSON, endpointPayload string
 		var intentConfidence float64
-		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID, &edge.EdgeType, &edge.SourceEventID, &edge.CreatedAt, &intentRule, &intentConfidence, &associationJSON, &endpointPayload); err != nil {
+		var indexed bool
+		var sourceType string
+		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID, &edge.EdgeType, &edge.SourceEventID, &edge.CreatedAt, &intentRule, &intentConfidence, &associationJSON, &endpointPayload, &indexed, &sourceType); err != nil {
 			return nil, err
 		}
 		if err := endpointEdgeMetadata(&edge, endpointPayload); err != nil {
@@ -52,14 +68,56 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				}
 			}
 		}
-		if edge.EdgeType == "agent_syscall" && (strings.HasPrefix(edge.ID, correlation.AppProcessEdgePrefix) || strings.HasPrefix(edge.ID, "agent-correlation-v2-")) {
-			edge.Derived, edge.DerivationRule = true, correlation.AppProcessMethod
-			if strings.HasPrefix(edge.ID, "agent-correlation-v2-") {
-				edge.DerivationRule = "agentprov.command_time_process/v2"
+		if edge.EdgeType == correlation.NativeShellProofType && correlation.IsClaudeShellProof(edge.ID) {
+			edge.Derived, edge.DerivationRule = true, correlation.AppProcessRule(edge.ID)
+			edge.EvidenceRefs = []string{edge.FromID, edge.ToID, "runtime_event/" + edge.SourceEventID}
+			if edge.DerivationRule == correlation.ClaudeSequenceMethod {
+				sequenceSources[edge.ID] = sourceType
 			}
+			if edge.SourceEventID != "" && strings.HasPrefix(edge.FromID, "runtime_event/") && strings.HasPrefix(edge.ToID, "runtime_event/") {
+				proofs[edge.ToID] = append(proofs[edge.ToID], edge)
+			}
+		}
+		switch edge.EdgeType {
+		case correlation.LaunchEffect, correlation.LaunchDeclaration, correlation.LaunchInput, correlation.LaunchParent:
+			if strings.HasPrefix(edge.ID, correlation.NativeLaunchPrefix) {
+				edge.Derived, edge.DerivationRule = true, correlation.NativeLaunchRule
+			}
+		case correlation.LaunchChildEffect:
+			if strings.HasPrefix(edge.ID, correlation.NativeChildLaunchPrefix) {
+				edge.Derived, edge.DerivationRule = true, correlation.NativeChildLaunchRule
+			} else if strings.HasPrefix(edge.ID, correlation.LegacyChildLaunchPrefix) {
+				edge.Derived, edge.DerivationRule = true, correlation.LegacyChildLaunchRule
+			}
+		}
+		if edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule || edge.DerivationRule == correlation.LegacyChildLaunchRule {
+			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
+			ref := "runtime_event/" + edge.SourceEventID
+			if edge.SourceEventID != "" && !slices.Contains(edge.EvidenceRefs, ref) {
+				edge.EvidenceRefs = append(edge.EvidenceRefs, ref)
+			}
+		}
+		if edge.EdgeType == correlation.TerminalProofType && strings.HasPrefix(edge.ID, correlation.TerminalEdgePrefix+"ref-") {
+			edge.Derived, edge.DerivationRule = true, correlation.TerminalMethod
+			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
+			if edge.SourceEventID != "" {
+				edge.EvidenceRefs = append(edge.EvidenceRefs, "runtime_event/"+edge.SourceEventID)
+			}
+			if indexed {
+				k := terminalKey{edge.FromID, edge.SourceEventID}
+				if receipts[k] == nil {
+					receipts[k] = map[string]bool{}
+				}
+				receipts[k][edge.ToID] = true
+			}
+		}
+		if rule := correlation.AppProcessRule(edge.ID); edge.EdgeType == "agent_syscall" && rule != "" {
+			edge.Derived, edge.DerivationRule = true, rule
 			edge.Confidence = graphConfidence(correlation.AppProcessConfidence)
 			edge.EvidenceRefs = []string{edge.FromID, edge.ToID}
-			if edge.SourceEventID != "" && edge.ToID != "runtime_event/"+edge.SourceEventID {
+			if strings.HasPrefix(edge.ID, correlation.ResidentExecutorEdgePrefix) && edge.SourceEventID != "" {
+				edge.EvidenceRefs = append(edge.EvidenceRefs, edge.SourceEventID)
+			} else if edge.SourceEventID != "" && edge.ToID != "runtime_event/"+edge.SourceEventID {
 				edge.EvidenceRefs = append(edge.EvidenceRefs, "runtime_event/"+edge.SourceEventID)
 			}
 		}
@@ -74,9 +132,12 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 				edge.EvidenceRefs = append(edge.EvidenceRefs, "runtime_event/"+edge.SourceEventID)
 			}
 		}
-		if edge.EdgeType == "llm_call" && (strings.HasPrefix(edge.ID, tlsPairEdgePrefix) || strings.HasPrefix(edge.ID, "tls-pair-v2-") || strings.HasPrefix(edge.ID, "tls-pair-v1-")) {
+		if edge.EdgeType == "llm_call" && (strings.HasPrefix(edge.ID, tlsPairEdgePrefix) || strings.HasPrefix(edge.ID, "tls-pair-v3-") || strings.HasPrefix(edge.ID, "tls-pair-v2-") || strings.HasPrefix(edge.ID, "tls-pair-v1-")) {
 			edge.Derived, edge.DerivationRule = true, tlsPairRule
 			prefix := tlsPairEdgePrefix
+			if strings.HasPrefix(edge.ID, "tls-pair-v3-") {
+				prefix, edge.DerivationRule = "tls-pair-v3-", "agentprov.tls_connection_exchange/v3"
+			}
 			if strings.HasPrefix(edge.ID, "tls-pair-v2-") {
 				prefix, edge.DerivationRule = "tls-pair-v2-", "agentprov.tls_connection_exchange/v2"
 			}
@@ -91,7 +152,95 @@ func graphLensEdges(db *sql.DB, runID string) ([]GraphLensEdge, error) {
 		}
 		edges = append(edges, edge)
 	}
-	return edges, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	edges = checkedUVEdges(db, runID, edges)
+	edges = checkedRuntimeHandoffEdges(db, runID, edges)
+	selected := edges[:0]
+	for _, e := range edges {
+		switch e.EdgeType {
+		case correlation.ResidentFileEdge:
+			id := strings.TrimPrefix(e.ToID, "runtime_event/")
+			a := correlation.VerifyResidentFile(db, runID, id)
+			if a.Grade != correlation.Bound || a.Hops[0].From != "tool/"+e.FromID || e.ID != "edge-"+id || e.ToID != "runtime_event/"+id {
+				continue
+			}
+			e.Derived, e.DerivationRule = true, a.Hops[len(a.Hops)-1].Rule
+			e.Data = map[string]any{"grade": a.Grade}
+			e.EvidenceRefs = []string{e.FromID, e.ToID, "runtime_event/" + e.SourceEventID}
+		case "agent_syscall":
+			if id, ok := strings.CutPrefix(e.ToID, "runtime_event/"); ok && correlation.IsResidentFile(id, "") {
+				continue
+			}
+			if strings.HasPrefix(e.ID, correlation.ResidentExecutorEdgePrefix) &&
+				(strings.HasPrefix(e.ID, correlation.ResidentDispatchPrefix) || correlation.ResidentWindow(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID).Grade != correlation.Inferred) {
+				continue
+			}
+		}
+		selected = append(selected, e)
+	}
+	edges = selected
+	for i := range edges {
+		e := &edges[i]
+		if e.EdgeType == correlation.ResidentIPCEdge {
+			budget := int64(2 * 65536)
+			a := correlation.VerifyResidentIPC(db, runID, strings.TrimPrefix(e.ToID, "runtime_event/"), e.FromID, e.SourceEventID, &budget)
+			if a.Grade == correlation.Bound {
+				e.Derived, e.DerivationRule = true, correlation.ResidentIPCRule
+				e.Data = map[string]any{"grade": a.Grade}
+				for _, h := range a.Hops {
+					for _, ref := range h.Refs {
+						if !slices.Contains(e.EvidenceRefs, ref) {
+							e.EvidenceRefs = append(e.EvidenceRefs, ref)
+						}
+					}
+				}
+			}
+		}
+		if e.EdgeType == "agent_syscall" && e.DerivationRule == correlation.TerminalMethod {
+			field, _, _ := strings.Cut(strings.TrimPrefix(e.ID, correlation.TerminalEdgePrefix), "-")
+			need, _ := strconv.Atoi(field)
+			have := len(receipts[terminalKey{e.FromID, e.SourceEventID}])
+			status := "receipt_chain_incomplete"
+			if need >= 4 && have == need {
+				status = "receipt_chain_indexed"
+			}
+			// The original call has one portable proof edge per retained record.
+			// Do not repeat all record hashes on every resulting syscall edge.
+			e.Data = map[string]any{"support_status": status, "expected_receipt_records": need, "indexed_receipt_records": have}
+		}
+		if e.EdgeType != "agent_syscall" || !correlation.IsClaudeShellMethod(e.DerivationRule) {
+			continue
+		}
+		matches := proofs["runtime_event/"+e.SourceEventID]
+		if len(matches) != 1 || matches[0].DerivationRule != e.DerivationRule {
+			e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
+			continue
+		}
+		refs := matches[0].EvidenceRefs
+		if e.DerivationRule == correlation.ClaudeSequenceMethod {
+			// The last exec is corroborated by the first exec's exit.
+			// The preceding proof supplies the shell and its client.
+			first := proofs[matches[0].FromID]
+			if len(first) != 1 || first[0].DerivationRule != e.DerivationRule || sequenceSources[matches[0].ID] != "process_exit" || sequenceSources[first[0].ID] != "execve" {
+				e.Data = map[string]any{"support_status": "launcher_proof_missing_or_ambiguous"}
+				continue
+			}
+			refs = append(refs, first[0].EvidenceRefs...)
+		}
+		for _, ref := range refs {
+			if !slices.Contains(e.EvidenceRefs, ref) {
+				e.EvidenceRefs = append(e.EvidenceRefs, ref)
+			}
+		}
+	}
+	return slices.DeleteFunc(edges, func(e GraphLensEdge) bool {
+		return e.EdgeType == correlation.ResidentIPCEdge && e.DerivationRule != correlation.ResidentIPCRule
+	}), nil
 }
 
 func filterGraphLensEdges(lens, focus, detail string, nodes map[string]GraphLensNode, events map[string]lensEvent, edges []GraphLensEdge) []GraphLensEdge {
@@ -137,6 +286,10 @@ func isSecurityChainEdge(edgeType string) bool {
 }
 
 func edgeMatchesLens(lens, detail string, edge GraphLensEdge, nodes map[string]GraphLensNode, events map[string]lensEvent) bool {
+	// The raw lens carries physical launch proof; keep summary lenses uncluttered.
+	if (edge.DerivationRule == correlation.NativeLaunchRule || edge.DerivationRule == correlation.NativeChildLaunchRule || edge.DerivationRule == correlation.LegacyChildLaunchRule) && detail != "raw" {
+		return false
+	}
 	from := nodes[edge.FromID]
 	to := nodes[edge.ToID]
 	fromEvent := events[edge.FromID]
@@ -160,7 +313,8 @@ func edgeMatchesLens(lens, detail string, edge GraphLensEdge, nodes map[string]G
 		return strings.Contains(edge.EdgeType, "process") || from.Kind == "process" || to.Kind == "process" || strings.HasPrefix(edge.FromID, "runtime_process/") || strings.HasPrefix(edge.ToID, "runtime_process/")
 	case "file-artifact":
 		return strings.Contains(edge.EdgeType, "file") || strings.Contains(edge.EdgeType, "artifact") || from.Kind == "file" || to.Kind == "file" || from.Kind == "artifact" || to.Kind == "artifact" ||
-			strings.HasPrefix(edge.FromID, "workspace_file/") || strings.HasPrefix(edge.ToID, "workspace_file/")
+			strings.HasPrefix(edge.FromID, "workspace_file/") || strings.HasPrefix(edge.ToID, "workspace_file/") ||
+			edge.EdgeType == correlation.UVEdge || edge.EdgeType == correlation.ResidentFileEdge
 	case "network-egress":
 		return isNetworkEvent(fromEvent.Type) || isNetworkEvent(toEvent.Type) || strings.Contains(edge.EdgeType, "network") || strings.Contains(edge.EdgeType, "egress") || strings.Contains(edge.EdgeType, "llm_call")
 	case "data-flow-taint":
@@ -234,7 +388,7 @@ func isStructuralEdge(edgeType string) bool {
 		// scoped command match; the old temporal edge supplies no causal anchor.
 		"llm_call", "llm_request", "llm_response", "llm_caused",
 		"attempt_snapshot", "snapshot_parent", "promotion_winner",
-		"agent_spawn", "agent_message", "agent_tool_call", "agent_syscall",
+		"agent_spawn", "agent_message", "agent_tool_call", "agent_syscall", correlation.ResidentIPCEdge, correlation.ResidentFileEdge,
 		"intent_contract", "intent_diff_effect", "endpoint_egress_payload", "sensitive_source_payload", "payload_egress_attempt", "confirmed_sensitive_data_flow", "candidate_sensitive_data_flow", "endpoint_execution_reference":
 		return true
 	default:
@@ -313,24 +467,6 @@ func egressGroupNode(edge GraphLensEdge) GraphLensNode {
 	}
 }
 
-// prioritizeLensEdges stably reorders edges so that edges touching semantically
-// important nodes come first and the runtime_event/runtime_process BULK comes
-// last. When splitAndLimitLensEdges truncates to the budget, the important
-// connections survive, so annotation nodes (policy/response/risk/file/artifact/
-// tool_call/...) stay wired to their lineage instead of floating.
-func prioritizeLensEdges(edges []GraphLensEdge, nodes map[string]GraphLensNode) {
-	// The graph's edge population is dominated by the STRUCTURAL SKELETON
-	// (runtime_process_event / runtime_tool_call_process / runtime_tool_call_event
-	// / runtime_attempt_event ... -- hundreds of them, connecting one tool_call /
-	// process to every event). The RARE, semantically critical edges are the
-	// lineage of the annotation nodes: file/artifact production, policy, risk,
-	// response, taint. Those must survive the edge-budget cut so the product and
-	// the security verdicts stay on the graph. Note we key on the RARE kinds and
-	// annotation edge_types only -- NOT "tool_call"/"process" substrings, which
-	// would (wrongly) promote the whole skeleton.
-	sort.SliceStable(edges, func(i, j int) bool { return lensEdgePriority(edges[i], nodes) < lensEdgePriority(edges[j], nodes) })
-}
-
 func lensEdgePriority(e GraphLensEdge, nodes map[string]GraphLensNode) int {
 	rare := map[string]bool{"file": true, "artifact": true, "policy_decision": true, "response_action": true, "risk_signal": true}
 
@@ -351,19 +487,25 @@ func lensEdgePriority(e GraphLensEdge, nodes map[string]GraphLensNode) int {
 	return 1
 }
 
-func splitAndLimitLensEdges(edges []GraphLensEdge, limit int) ([]GraphLensEdge, []GraphLensEdge, bool) {
-	truncated := false
-	if limit > 0 && len(edges) > limit {
-		edges = edges[:limit]
-		truncated = true
-	}
+// A stable pass for each of the two ranks gives the same prefix as a stable
+// sort, without reordering the focus list or sorting edges outside the limit.
+func splitAndLimitLensEdges(edges []GraphLensEdge, priorities []int, limit int) ([]GraphLensEdge, []GraphLensEdge, bool) {
+	truncated := limit > 0 && len(edges) > limit
 	canonical := []GraphLensEdge{}
 	derived := []GraphLensEdge{}
-	for _, edge := range edges {
-		if edge.Derived {
-			derived = append(derived, edge)
-		} else {
-			canonical = append(canonical, edge)
+	for rank := 0; rank <= 1; rank++ {
+		for i, priority := range priorities {
+			if priority != rank {
+				continue
+			}
+			if edges[i].Derived {
+				derived = append(derived, edges[i])
+			} else {
+				canonical = append(canonical, edges[i])
+			}
+			if truncated && len(canonical)+len(derived) == limit {
+				return canonical, derived, true
+			}
 		}
 	}
 	return canonical, derived, truncated

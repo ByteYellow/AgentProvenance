@@ -121,6 +121,13 @@ func (s *DeliveryReceiver) receiveNew(ctx context.Context, expected ExecutionIde
 	var receipt []byte
 	_, err = (forensics.Service{DB: s.DB, Paths: s.Paths}).ImportBundleStrictWithCommit(ctx, path, expected.LocalRunID,
 		func(tx *sql.Tx, archivePath string) error {
+			var forbidden int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provenance_objects WHERE run_id=? AND object_type IN ('execution_source_admission','execution_provider_statement')`, expected.LocalRunID).Scan(&forbidden); err != nil {
+				return err
+			}
+			if forbidden > 0 {
+				return fmt.Errorf("%w: delivery bundle must not include source admission or provider statement", ErrConflict)
+			}
 			if existing, _, err := s.saved(ctx, tx, m, manifestHash); err == nil {
 				receipt = existing
 				return s.saveDeliveryEvidence(ctx, tx, m, envelope, receipt)

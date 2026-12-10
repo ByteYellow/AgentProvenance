@@ -4,7 +4,9 @@ package sensor
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -12,6 +14,12 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
 )
+
+func TestMarkerInstructionEncoding(t *testing.T) {
+	if err := checkpointInstructions(12, 13).Marshal(io.Discard, binary.LittleEndian); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestLiveKernelCheckpointFullRingRetainsOrder(t *testing.T) {
 	if os.Getenv("AGENTPROV_TEST_SENSOR_BOUNDARY") != "1" {

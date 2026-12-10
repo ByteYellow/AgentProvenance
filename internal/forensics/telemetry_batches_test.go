@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/forensics"
 	"github.com/byteyellow/agentprovenance/internal/provenance"
 	"github.com/byteyellow/agentprovenance/internal/telemetry"
@@ -128,5 +129,47 @@ func TestSignedTelemetryBatchesRemainVerifiableAfterImport(t *testing.T) {
 	}
 	if countRows(t, dbC, "telemetry_batches", runID) != 0 {
 		t.Fatal("summary-only history acquired invented batch records")
+	}
+}
+
+func TestExportMixedBatchOmitsOtherEventIDs(t *testing.T) {
+	a := mustInit(t, filepath.Join(t.TempDir(), "source"))
+	db := mustOpen(t, a)
+	defer db.Close()
+	if _, err := correlation.RecordBinding(db, correlation.Binding{RunID: "kept", CgroupID: "target", StartedAt: "2026-09-28T06:44:00Z", BindingSource: correlation.BindingSourceK8sCgroup}); err != nil {
+		t.Fatal(err)
+	}
+	stream := "{\"event_type\":\"file_write\",\"cgroup_id\":\"target\",\"path\":\"/ok\",\"timestamp\":\"2026-09-28T06:45:00Z\"}\n" +
+		"{\"event_type\":\"file_write\",\"cgroup_id\":\"other\",\"path\":\"/unrelated-work\",\"timestamp\":\"2026-09-28T06:45:01Z\"}\n"
+	r, err := telemetry.IngestJSONLReader(db, telemetry.JSONLIngestOptions{Path: "-", Format: "native"}, strings.NewReader(stream))
+	if err != nil || r.Ingested != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	source := forensics.Service{DB: db, Paths: a}
+	bundle, err := source.ExportBundle("kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(bundle.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), r.EventIDs[1]) || strings.Contains(string(body), "/unrelated-work") {
+		t.Fatal("foreign event exported")
+	}
+	b := mustInit(t, filepath.Join(t.TempDir(), "receiver"))
+	recv := mustOpen(t, b)
+	defer recv.Close()
+	target := forensics.Service{DB: recv, Paths: b}
+	if _, err := target.ImportBundle(bundle.Path); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := telemetry.ListBatches(recv, "")
+	if err != nil || len(parts) != 1 || parts[0].SourceBatchID != r.BatchID || parts[0].Ingested != 1 {
+		t.Fatalf("restored membership %+v: %v", parts, err)
+	}
+	result, err := provenance.Verify(recv, "kept")
+	if err != nil || result.ErrorCount != 0 {
+		t.Fatalf("graph integrity: %+v %v", result, err)
 	}
 }

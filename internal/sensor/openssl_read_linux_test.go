@@ -166,6 +166,12 @@ func loadReadProbeObjectsWithRingSize(t *testing.T, size uint32) *sensorbpfObjec
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := configureProbeLoops(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSensorVariable(spec, "split_reads", (Options{}).splitReadMode()); err != nil {
+		t.Fatal(err)
+	}
 	if size > 0 {
 		spec.Maps["events"].MaxEntries = size
 	}

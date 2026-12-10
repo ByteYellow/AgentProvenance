@@ -95,16 +95,22 @@ The current MVP validates these minimum event-specific fields:
 | --- | --- |
 | `execve` | `argv` as a non-empty string array, or `command` |
 | `process_exit` / `thread_exit` | numeric `exit_code`, or an integer `exit_signal` from 1 to 64 |
-| `syscall_result` | `operation` and numeric `syscall_result` |
+| `syscall_result` | `operation` and numeric `syscall_result`. A scoped `agentprov.workspace_missing_lookup/v1` requires `ENOENT`, a verified parent inode and the requested final name. |
 | `access_control` | audit schema version, `mechanism` (`apparmor` or `seccomp`), `audit_id` and `decision` |
 | `access_control_state` | `agentprovenance.access_control_state/v1`, observation interval, task identity and independent `apparmor` / `seccomp` states |
 | `access_control_collection` | `agentprovenance.audit_collection/v1`, reader identity, source-only coverage, status, checkpoint and counters |
 | `process_observed` | numeric `pid` |
+| `workspace_read_coverage` | Capture Run, pinned cgroup, root inode, mount ID and counters. v2 adds the time-spread budget; v3 adds the independent failed-lookup budget. [Collection scope and limits](native-capture-spool.md#record-ordinary-opens-in-one-workspace). |
 | `file_open` / `file_write` / `secret_path` | nonempty `path` or `file` without NUL; absolute host paths are accepted |
 | `network_connect` / `metadata_ip` / `private_cidr` | `dst`, `dst_ip`, or `host` |
 | `abnormal_process_tree` | numeric `pid` or `command` |
 | `policy_verdict` | `decision` or `verdict` |
 | `resource_pressure` | `resource` or `signal` |
+
+For `workspace_capture_scope`, graph verification checks the native evidence,
+the receiver's Run, and the captured cgroup. The scope has no execution binding
+of its own. A stored Tool Call, attempt, or application process on this scope
+is a verification error, including after signed import.
 
 The following types carry these fields but currently have no strict
 required-body validation:
@@ -630,6 +636,14 @@ or application process ID disables bare-PID fallback. Container/cgroup matches
 retain the common run, session and attempt; tool-call and application-process
 IDs require more specific evidence.
 
+A launch in a shared cgroup or container describes that process. An unrelated
+native lifetime (or a different PID for an attempt-bound launch) retains the
+candidate IDs without joining its run. An observed child can inherit an explicit
+control-plane call through its active parent lifetime, unless a separate launch
+conflicts. Workload registrations such as a dedicated record cgroup and a
+Kubernetes mapping still cover the workload. Queries without a process and
+older producers without both a lifetime and an attempt keep scope-only lookup.
+
 Overlapping bindings are evaluated together. Conflicting candidates retain only
 their common execution scope; conflicting runs remain unresolved. The saved
 correlation envelope and `telemetry correlations` report include `scope_only`,
@@ -652,6 +666,92 @@ command/time match, subsequent events must retain the captured process lifetime.
 Native child inheritance checks the exact parent lifetime, boot, host and birth
 order. Missing or conflicting lifecycle evidence is not filled by a reused PID.
 Sources without native lifetimes retain the scoped, time-bounded heuristic.
+
+For the native Linux sensor, `agentprov.native_process_generation/v1` can
+follow a one-shot shell as it replaces itself with another program. The tool
+must have a unique recorded launch; the host, boot, cgroup, PID and birth
+identity must still agree. The graph links back to that launch, keeps the
+original v3 edges, and stops inheritance at a conflicting assignment, scope
+boundary, process exit or tool return. This is a derived **call** association,
+not an execution-attempt receipt.
+
+For a native Claude Code `Bash` call, `agentprov.claude_shell_launch/v1`
+can identify a short-lived shell even if its wrapper script was truncated.
+It uses a single saved call/session, the captured client and shell process
+lifetimes, and the complete argument vector of the shell's actual child.
+Open the relation to see the client, launcher and child exec records. A second
+plausible invocation, an intervening image or a reused PID interrupts this
+path. This inferred relation names the tool call, not a retry number.
+
+When the visible arguments are truncated, `agentprov.claude_shell_launch/v2`
+can check the original command against a commitment to the installed arguments.
+Version 3 handles a different case: a built-in `Read` overlaps `Bash`.
+Both original inputs must be verifiable in the same session and transcript.
+The child must have a complete, separately matched argument vector. A second
+shell command or an unknown tool remains a conflict.
+
+`agentprov.workspace_missing/v1` links a verified final-component
+`ENOENT` to a direct command only between two existing observations on
+the same thread, with closed parent and child lifetimes. It preserves the
+failed lookup as a separate result and does not create a launch or retry.
+
+For Codex, a command can yield a terminal handle before its process exits.
+`agentprov.codex_terminal_continuation/v1` keeps the original call as owner
+only when its unique shell generation and a complete native receipt chain
+agree. Every poll must send an explicitly empty input and the final poll must
+report an exit. A new input, handle reuse, missing reply or incomplete source
+leaves later activity unassigned by this rule. Both capture presets retain
+the numeric handle and result header fields as metadata, without copying the
+terminal input or output into them. From the call, follow
+`native_terminal_receipt` to the saved dispatch, replies and polls.
+
+### Execution attribution
+
+An observed write belongs to a process. Connecting that process to a tool can
+still require inference. Use the local data directory that holds the Run:
+
+```sh
+agentprov doctor --run "$RUN" --json
+agentprov telemetry correlations --event "$EVENT" --json
+```
+
+The first command reads saved events in pages. It counts reasons per affected
+record, not lost operations. Audit reasons have their own counts. An empty
+result means there were no matching records. A receiver can additionally use
+locally pinned executor receipts in the second command. A portable reader
+uses only evidence in the selected view.
+
+In `attribution` (rule `agentprov.execution_attribution/v1`), each hop records
+its endpoints, origin, verification state, rule and evidence references.
+Mechanism, invocation and location are independent: a remote command can use
+RPC for dispatch and a subprocess for execution. Missing coordinates stay
+absent. In the execution-links API, `attribution` stops at the target Run.
+An optional `launch_attribution` extends it to the controlled root lifetime
+using the signed checkpoint, saved start and independently observed fork.
+The optional `provider.attribution` describes a separately verified provider
+statement. Check exit status and capture coverage separately.
+
+The summary retains the weakest supported grade. In display order, a
+conflict overrides unknown, ambiguous, inferred, bound and verified. Read
+`hops` for all contributing grades, `match` for candidates and `native_launch`
+for the process witness. Origin distinguishes independent observation,
+executor receipt, harness report, provider receipt, agent claim and derived
+inference. A verified process lifetime can coexist with an inferred tool
+call. Verification concerns that particular hop, separately from Bundle
+signature trust. Reports derive this view from stored records, including
+older signed Bundles, without changing their bytes or assigning a later
+binding to an earlier event.
+
+| Reason | Check |
+| --- | --- |
+| `missing_execution_identity` | Check the process generation or missing side of the handoff. |
+| `shared_worker` | Check which calls share a process identity. |
+| `missing_dispatch_receipt` | Check the dispatch declaration and receiver evidence. |
+| `ambiguous_candidates` | Inspect competing bindings before choosing a call. |
+| `lifecycle_conflict` | Compare process generations and ownership claims. |
+| `clock_uncertainty` | Inspect source clock resolution and timestamp precision. |
+| `capture_budget_exhausted` | Inspect scoped file-read budget counters. |
+| `telemetry_degraded` | Inspect loss, codec, aggregation and queue counters. |
 
 ### Runtime Process Graph Identity
 
@@ -714,6 +814,17 @@ agentprov telemetry correlations --event <event_id> --json
 
 Runnable fixtures live in `examples/telemetry/`.
 
+When one input stream contains events from several Runs or from an unrelated
+process, the node keeps the complete input receipt. Each participating Run gets
+an ordered receipt for its own stored event IDs. In `telemetry batches --run`,
+`source_batch_id` identifies the input receipt, `file_sha256` identifies the
+original stream, and `event_ids_sha256` covers only this Run's ordered IDs.
+The Run's counts cover its own stored members. Unassigned input failures remain
+on the node receipt. A single-Run export includes the Run's receipt, not the
+other events or their IDs.
+Only newly ingested streams get these receipts. Existing signed bundles retain
+their original membership and verification results.
+
 `telemetry ingest-jsonl --json` returns both batch-level and row-level receiver
 evidence. `receiver_summary` aggregates detected formats, normalized event
 types, identity keys, resolved/unresolved rows, skipped rows, and failed rows.
@@ -752,10 +863,13 @@ emits JSONL that the native mapper converts into the shared ingest schema,
 so native telemetry drives the same correlation → policy → risk path as other
 receivers. Ingestion preserves TLS observations. `launch` at sealing time, or
 `graph materialize-llm --run <id>`, derives exchanges over the saved messages
-using `agentprov.tls_connection_exchange/v2`:
+using `agentprov.tls_connection_exchange/v4`:
 
 - HTTP/2 pairs a unique request and final response by `connection_id` and
   `stream_id`. Concurrent streams and reversed ingestion order stay separate.
+  A saved body limit or binary encoding preserves a decoded stream identity.
+  A framing or header decoding gap leaves it unknown. Only a complete text
+  response can supply a tool command. Existing edges retain their original rule.
 - HTTP/1.x accepts only complete, strictly alternating request/response records
   on one capture generation, ordered by capture time. Pipelining, equal times,
   duplicate responses or a broken sequence remain ambiguous. Truncation or a
@@ -873,3 +987,45 @@ The source realtime/monotonic pair must agree with the native observations;
 processes born after receipt are excluded and PID reuse remains ambiguous.
 The nominal audit time window is preserved; process basis is
 `host_boot_lifetime_to_journal_receipt` when the receipt is used.
+
+## v1.1 execution attribution records and trust boundaries
+
+### In-process T2 handoff receipts (`agentprov.runtime_t2_handoff/v1`)
+
+Python (`agentprov.t2_handoff` / `agentprov.preload`) and Go (`pkg/runtimehandoff`)
+emit `agentprov.runtime_t2_handoff/v1` JSONL receipts recording thread-level
+execution windows (`run_id`, `tool_call_id`, optional `attempt_id`, `runtime`,
+`pid`, `tid`, `monotonic_start_ns`, `monotonic_end_ns`, `operation`, optional
+`path` / `result`).
+
+- Importing with `agentprov telemetry import-runtime-handoff --local-pin` stores
+  the receipt SHA-256 in the non-exported local table `local_runtime_t2_pins`,
+  allowing Hop 1 to assert `bound / executor_attested` while Hop 2 requires an
+  independent eBPF event (`source` in `agentprov_ebpf`, `ebpf`) for
+  `verified / independently_witnessed`.
+- External or unpinned imports cap at `inferred / harness_reported` with
+  diagnostic code `missing_dispatch_receipt`.
+- Tampered, missing, or selectively stripped receipts fail closed to `unknown`
+  across query, provenance lens, and selective replay exports.
+
+### Node worker observation (`worker_observation`)
+
+Queries and `get_attribution` expose `worker_observation` on events observed by
+the scoped libuv worker probe (`internal/sensor/uvhandoff`), reporting `tid`,
+`thread_start_ticks`, `syscall_monotonic_ns`, `fd`, `open_flags`,
+`write_intent`, `operation` (`openat` or `openat_write`), `generation`, and
+`in_worker`.
+
+### Cross-run binding isolation and provenance lens edges
+
+- **Imported run isolation (`local_imported_runs`)**: Forensics bundle imports
+  record each imported `run_id` in the non-exported local table
+  `local_imported_runs`. Untargeted binding lookups (`RawIdentity.RunID == ""`)
+  exclude imported runs so external forensic bundles never bleed into live local
+  attribution windows.
+- **Remote delivery trust isolation**: `DeliveryReceiver.Receive` rejects remote
+  target bundles that attempt to smuggle `execution_source_admission` or
+  `execution_provider_statement` rows into the local run store.
+- **File-artifact lens edges**: The `file-artifact` provenance lens surfaces
+  both `UVEdge` (libuv worker file opens) and `ResidentFileEdge` (resident
+  executor file writes/downloads) alongside standard filesystem edges.

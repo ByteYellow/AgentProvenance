@@ -27,25 +27,40 @@ func cgroupRecoveryAnchor(dir *os.File) *ScopeRecoveryAnchor {
 }
 
 func OpenRecoveredScope(scope ExecutionScope) (*RecoveredScope, error) {
+	f, info, err := openOwnedScopeCgroup(scope)
+	if err != nil {
+		return nil, err
+	}
+	return &RecoveredScope{scope: scope, cgroup: ownedScopeCgroup(f, info, f.Name())}, nil
+}
+
+// OpenOwnedScopeCgroup opens a separately owned descriptor for an execution's
+// original cgroup. Closing the file does not remove the cgroup.
+func OpenOwnedScopeCgroup(scope ExecutionScope) (*os.File, error) {
+	f, _, err := openOwnedScopeCgroup(scope)
+	return f, err
+}
+
+func openOwnedScopeCgroup(scope ExecutionScope) (*os.File, os.FileInfo, error) {
 	if scope.ScopeKind != "cgroup" || scope.AttemptID == "" || scope.AttemptID != sanitizeCgroupName(scope.AttemptID) || scope.RecoveryAnchor == nil {
-		return nil, fmt.Errorf("execution scope has no recoverable kernel anchor")
+		return nil, nil, fmt.Errorf("execution scope has no recoverable kernel anchor")
 	}
 	dir := filepath.Join(scopeCgroupParent, scope.AttemptID)
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("open execution scope: %w", err)
+		return nil, nil, fmt.Errorf("open execution scope: %w", err)
 	}
 	f := os.NewFile(uintptr(fd), dir)
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	anchor := cgroupRecoveryAnchor(f)
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || anchor == nil || *anchor != *scope.RecoveryAnchor || strconv.FormatUint(st.Ino, 10) != scope.CgroupID {
 		f.Close()
-		return nil, fmt.Errorf("execution scope recovery identity mismatch")
+		return nil, nil, fmt.Errorf("execution scope recovery identity mismatch")
 	}
-	return &RecoveredScope{scope: scope, cgroup: ownedScopeCgroup(f, info, dir)}, nil
+	return f, info, nil
 }

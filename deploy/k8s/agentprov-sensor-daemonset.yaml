@@ -47,9 +47,13 @@ spec:
       terminationGracePeriodSeconds: 10
       containers:
         - name: sensor
-          image: agentprov-sensor:latest
+          image: agentprov-sensor:v1.1.0
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/bin/agentprov-sensor"]
+          # v1.1 balanced workspace-read capture is enabled automatically when
+          # scoped flags (--workspace-read-run/--workspace-read-cgroup/
+          # --workspace-read-root) are passed (16 MiB ordinary + 4 MiB ENOENT,
+          # 32,768 operations per stream).
           args: ["--placement", "host_kernel"]
           securityContext:
             privileged: true    # CAP_BPF/CAP_PERFMON + attach uprobes/tracepoints
@@ -59,8 +63,8 @@ spec:
             - { name: debug, mountPath: /sys/kernel/debug }
             - { name: cgroup, mountPath: /sys/fs/cgroup, readOnly: true }
           resources:
-            requests: { cpu: 50m, memory: 64Mi }
-            limits: { cpu: 500m, memory: 256Mi }
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
       volumes:
         - { name: btf, hostPath: { path: /sys/kernel/btf } }
         - { name: tracing, hostPath: { path: /sys/kernel/tracing } }

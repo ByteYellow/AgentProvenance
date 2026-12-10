@@ -61,6 +61,8 @@ func TestRuntimeOpenAPISchemasMatchJSONFields(t *testing.T) {
 		}
 	}
 	for name, value := range map[string]any{
+		"SpawnWindow":                 record.SpawnWindow{},
+		"RootLaunch":                  telemetry.RootLaunch{},
 		"PlatformBinding":             runtimeadapter.Binding{},
 		"RuntimeReport":               RuntimeReport{},
 		"RuntimeExecution":            runtimeadapter.Execution{},

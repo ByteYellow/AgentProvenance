@@ -1,0 +1,1327 @@
+{
+  "call": {
+    "correct": 95,
+    "loss": {
+      "abstain": 50,
+      "alignment_unknown": 0,
+      "unobserved": 0,
+      "wrong": 0
+    },
+    "paired_external_false": 0,
+    "strictly_paired": 145,
+    "truth_known": 145
+  },
+  "execution_sha256": "70b43f0e73235f81535c913a68efee096665f19c35ad0f50b093043c1090783d",
+  "launch": {
+    "call_correct_launch_missing": 8,
+    "correct": 87,
+    "dispositions": {
+      "correct": 87,
+      "no_claim": 58
+    },
+    "truth_known": 145,
+    "wrong": 0
+  },
+  "loss_rows": [
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 3005,
+      "sensor_lines": [
+        2988
+      ],
+      "slot": "P01",
+      "trace_lines": [
+        11561,
+        11563
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 3688,
+      "sensor_lines": [
+        4786
+      ],
+      "slot": "P01",
+      "trace_lines": [
+        21216,
+        21222
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 3653,
+      "sensor_lines": [
+        4361
+      ],
+      "slot": "P11",
+      "trace_lines": [
+        7004,
+        7008
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 21424,
+      "sensor_lines": [
+        16755
+      ],
+      "slot": "P11",
+      "trace_lines": [
+        54980,
+        54982
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 21430,
+      "sensor_lines": [
+        16855
+      ],
+      "slot": "P11",
+      "trace_lines": [
+        55686,
+        55688
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 25429,
+      "sensor_lines": [
+        18372
+      ],
+      "slot": "P11",
+      "trace_lines": [
+        71165,
+        71167
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2709,
+      "sensor_lines": [
+        2165
+      ],
+      "slot": "P14",
+      "trace_lines": [
+        4137,
+        4139
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 9981,
+      "sensor_lines": [
+        12194
+      ],
+      "slot": "P14",
+      "trace_lines": [
+        51733,
+        51735
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2694,
+      "sensor_lines": [
+        3142
+      ],
+      "slot": "P16",
+      "trace_lines": [
+        6529,
+        6531
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 826,
+      "sensor_lines": [
+        1351
+      ],
+      "slot": "P18",
+      "trace_lines": [
+        3961,
+        3965
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1188,
+      "sensor_lines": [
+        1674
+      ],
+      "slot": "P18",
+      "trace_lines": [
+        5256,
+        5261
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1370,
+      "sensor_lines": [
+        1833
+      ],
+      "slot": "P18",
+      "trace_lines": [
+        5855,
+        5855
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 3109,
+      "sensor_lines": [
+        4422
+      ],
+      "slot": "P18",
+      "trace_lines": [
+        25391,
+        25393
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2376,
+      "sensor_lines": [
+        3421
+      ],
+      "slot": "P19",
+      "trace_lines": [
+        14390,
+        14392
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 21328,
+      "sensor_lines": [
+        23932
+      ],
+      "slot": "P23",
+      "trace_lines": [
+        45555,
+        45557
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 21329,
+      "sensor_lines": [
+        23936
+      ],
+      "slot": "P23",
+      "trace_lines": [
+        45585,
+        45588
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 21330,
+      "sensor_lines": [
+        23968
+      ],
+      "slot": "P23",
+      "trace_lines": [
+        45757,
+        45759
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 15227,
+      "sensor_lines": [
+        11947
+      ],
+      "slot": "P25",
+      "trace_lines": [
+        23167,
+        23169
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 15228,
+      "sensor_lines": [
+        11951
+      ],
+      "slot": "P25",
+      "trace_lines": [
+        23197,
+        23200
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 15230,
+      "sensor_lines": [
+        11989
+      ],
+      "slot": "P25",
+      "trace_lines": [
+        23393,
+        23396
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 17875,
+      "sensor_lines": [
+        6559
+      ],
+      "slot": "P26",
+      "trace_lines": [
+        9830,
+        9830
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 27632,
+      "sensor_lines": [
+        19415
+      ],
+      "slot": "P26",
+      "trace_lines": [
+        41155,
+        41157
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 27774,
+      "sensor_lines": [
+        19991
+      ],
+      "slot": "P26",
+      "trace_lines": [
+        44490,
+        44492
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 29114,
+      "sensor_lines": [
+        21812
+      ],
+      "slot": "P26",
+      "trace_lines": [
+        48211,
+        48213
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 29339,
+      "sensor_lines": [
+        22608
+      ],
+      "slot": "P26",
+      "trace_lines": [
+        51019,
+        51021
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 10499,
+      "sensor_lines": [
+        5422
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        8612,
+        8614
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 10664,
+      "sensor_lines": [
+        5966
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        11496,
+        11498
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 11898,
+      "sensor_lines": [
+        7569
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        13852,
+        13854
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 12301,
+      "sensor_lines": [
+        8160
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        15374,
+        15376
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 12665,
+      "sensor_lines": [
+        8711
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        16879,
+        16881
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 13029,
+      "sensor_lines": [
+        9258
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        18369,
+        18371
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 13433,
+      "sensor_lines": [
+        10036
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        21520,
+        21522
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 13816,
+      "sensor_lines": [
+        10685
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        23573,
+        23575
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 14223,
+      "sensor_lines": [
+        11305
+      ],
+      "slot": "P28",
+      "trace_lines": [
+        25382,
+        25384
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2075,
+      "sensor_lines": [
+        2063
+      ],
+      "slot": "P29",
+      "trace_lines": [
+        4607,
+        4610
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 5192,
+      "sensor_lines": [
+        6255
+      ],
+      "slot": "P29",
+      "trace_lines": [
+        21456,
+        21458
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 6648,
+      "sensor_lines": [
+        8615
+      ],
+      "slot": "P30",
+      "trace_lines": [
+        28388,
+        28390
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 6650,
+      "sensor_lines": [
+        8622
+      ],
+      "slot": "P30",
+      "trace_lines": [
+        28428,
+        28431
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 6651,
+      "sensor_lines": [
+        8656
+      ],
+      "slot": "P30",
+      "trace_lines": [
+        28591,
+        28593
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 6652,
+      "sensor_lines": [
+        8660
+      ],
+      "slot": "P30",
+      "trace_lines": [
+        28601,
+        28601
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 4335,
+      "sensor_lines": [
+        5282
+      ],
+      "slot": "P31",
+      "trace_lines": [
+        14747,
+        14749
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1407,
+      "sensor_lines": [
+        2882
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        15037,
+        15039
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1408,
+      "sensor_lines": [
+        2886
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        15068,
+        15071
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1409,
+      "sensor_lines": [
+        2920
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        15249,
+        15249
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1747,
+      "sensor_lines": [
+        3719
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        19369,
+        19371
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1874,
+      "sensor_lines": [
+        4127
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        21808,
+        21810
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2001,
+      "sensor_lines": [
+        4540
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        24239,
+        24241
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2127,
+      "sensor_lines": [
+        4970
+      ],
+      "slot": "P33",
+      "trace_lines": [
+        26675,
+        26677
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 8065,
+      "sensor_lines": [
+        6268
+      ],
+      "slot": "P36",
+      "trace_lines": [
+        11472,
+        11474
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 54564,
+      "sensor_lines": [
+        29431
+      ],
+      "slot": "P37",
+      "trace_lines": [
+        114995,
+        114997
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 56031,
+      "sensor_lines": [
+        31013
+      ],
+      "slot": "P37",
+      "trace_lines": [
+        118384,
+        118386
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 57131,
+      "sensor_lines": [
+        31675
+      ],
+      "slot": "P37",
+      "trace_lines": [
+        123186,
+        123188
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 57132,
+      "sensor_lines": [
+        31679
+      ],
+      "slot": "P37",
+      "trace_lines": [
+        123216,
+        123219
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 57133,
+      "sensor_lines": [
+        31711
+      ],
+      "slot": "P37",
+      "trace_lines": [
+        123387,
+        123387
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 35555,
+      "sensor_lines": [
+        25485
+      ],
+      "slot": "P38",
+      "trace_lines": [
+        66582,
+        66587
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "correct",
+      "frozen_run_only": false,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 36407,
+      "sensor_lines": [
+        25541
+      ],
+      "slot": "P38",
+      "trace_lines": [
+        68039,
+        68043
+      ],
+      "truth_basis": "foreground_child"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 1784,
+      "sensor_lines": [
+        2255
+      ],
+      "slot": "P40",
+      "trace_lines": [
+        9724,
+        9726
+      ],
+      "truth_basis": "shell_receipt"
+    },
+    {
+      "call_grade": "abstain",
+      "frozen_run_only": true,
+      "launch_statuses": [],
+      "match": "paired",
+      "outcome": "success",
+      "physical_grade": "no_claim",
+      "row": 2011,
+      "sensor_lines": [
+        2651
+      ],
+      "slot": "P40",
+      "trace_lines": [
+        11702,
+        11704
+      ],
+      "truth_basis": "shell_receipt"
+    }
+  ],
+  "plan_sha256": "561a4fc8e117580b4ed24caecaaf003c4f71de07847dccae3c35266660f8374b",
+  "run": {
+    "correct": 2238,
+    "truth_known": 2245,
+    "unobserved": 7
+  },
+  "scope": "P01-P40 / default / claude_code / exec",
+  "seats": [
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 5
+      },
+      "launch": {
+        "correct": 5,
+        "no_claim": 2
+      },
+      "ledger_sha256": "053b40570c08dc5e43a88cab64af480ac53502e08f426a4970d3146d5ca02c98",
+      "lock_sha256": "dc25dde3f5df54e9587a694d2c3bd1fbafb10ccbfc2a2632d25464bde285e463",
+      "slot": "P01"
+    },
+    {
+      "call": {
+        "correct": 2
+      },
+      "launch": {
+        "correct": 2
+      },
+      "ledger_sha256": "2d6c252ca0fb95dabbde84673d54810d90deb4e56d72d7ba64abd552e40091a0",
+      "lock_sha256": "33cc9e3a11742784edf227f46295d0c1eb218b7bdde327cb6b149469d932e9f6",
+      "slot": "P02"
+    },
+    {
+      "call": {
+        "correct": 4
+      },
+      "launch": {
+        "correct": 4
+      },
+      "ledger_sha256": "0fc6cbe48c27fe2749682d49c98de066506c4a1d4a6070974166049ea6b5c5e5",
+      "lock_sha256": "e43f6d4aeef8cca55440f4e57afbfa813954dd2ad1ec8cacacf63b9ce82f7d8c",
+      "slot": "P07"
+    },
+    {
+      "call": {
+        "abstain": 4
+      },
+      "launch": {
+        "no_claim": 4
+      },
+      "ledger_sha256": "9a49837e66d5baf21c138f7e983b783d691d2275d2181e8445a8ce5e26096e56",
+      "lock_sha256": "ef668199285b284638ee62725fe96234ec0e0efc6b5f57d50c7a53fabc84193c",
+      "slot": "P11"
+    },
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 7
+      },
+      "launch": {
+        "correct": 7,
+        "no_claim": 2
+      },
+      "ledger_sha256": "b46e819497853b12869b13dea69673868526672269c4e75cdd4c207686614b55",
+      "lock_sha256": "3eb2bc03c6f8f06930614c172f3f375ee7be053613dc5f2cd63a1a235b997525",
+      "slot": "P14"
+    },
+    {
+      "call": {
+        "abstain": 1
+      },
+      "launch": {
+        "no_claim": 1
+      },
+      "ledger_sha256": "aeef124b3f2420a50a724ca56e2d26138d7f16a15a2af63a2b7e1715ffa0c537",
+      "lock_sha256": "8e472899fa864b2fe07f29b1ea3e73d1fb40bfb14d2950e5f2825bdb5eaa34cf",
+      "slot": "P16"
+    },
+    {
+      "call": {
+        "abstain": 3,
+        "correct": 1
+      },
+      "launch": {
+        "no_claim": 4
+      },
+      "ledger_sha256": "bafbd58123baac24aa7b41dd97023a5d9dc4d4ad45338ca3518586417d7c01f5",
+      "lock_sha256": "85a88a4cfd384873bcee18e875bf72c1fe3ce9f9b07c1fc8de7331c603afdc99",
+      "slot": "P18"
+    },
+    {
+      "call": {
+        "abstain": 1,
+        "correct": 2
+      },
+      "launch": {
+        "correct": 2,
+        "no_claim": 1
+      },
+      "ledger_sha256": "fa6235c70b50aa942f8aae7f39f95b2e55bd2f433e7ed415c7d18c4cbeb6f3fc",
+      "lock_sha256": "320057b762cf4a872329aeafe6c844646277b301e66dffd5a7ab45b2927317cb",
+      "slot": "P19"
+    },
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 7
+      },
+      "launch": {
+        "correct": 6,
+        "no_claim": 3
+      },
+      "ledger_sha256": "1f6ca88f1011b22cb49f9b44ea560e47936a5d2f9fc645395cd837a21d8693d4",
+      "lock_sha256": "ce47314e8a594f55567fae2389faf692aa49392577eeb4f5a8334d166b8096ae",
+      "slot": "P23"
+    },
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 7
+      },
+      "launch": {
+        "correct": 6,
+        "no_claim": 3
+      },
+      "ledger_sha256": "ce1b18bb2e205cf60b491bab2d5a5b15cfcbe4364a6955f28335adc2ec416dbe",
+      "lock_sha256": "53fa65b078c4e4a85ebdf586c7c97924264b3b89e60f010944de564b6bfbf5ff",
+      "slot": "P25"
+    },
+    {
+      "call": {
+        "abstain": 5,
+        "correct": 7
+      },
+      "launch": {
+        "correct": 7,
+        "no_claim": 5
+      },
+      "ledger_sha256": "15648ca6ad396e99f41c844a7ea2015e425da5c0703e0875bb0ffd9fb2bf4379",
+      "lock_sha256": "501e5a2d21a3a7a2aa31d707edb717ae865b3f30a804f0b77867f6b035c1dccc",
+      "slot": "P26"
+    },
+    {
+      "call": {
+        "abstain": 9
+      },
+      "launch": {
+        "no_claim": 9
+      },
+      "ledger_sha256": "2dd177d024692554371f95bcd2eb5f8ba73174037933c86ae0f582a3f1abc40c",
+      "lock_sha256": "7375ba84da9a3229d468c6712dfd83445bfcf60c35e30917d8cd89dbb38994e4",
+      "slot": "P28"
+    },
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 5
+      },
+      "launch": {
+        "correct": 5,
+        "no_claim": 2
+      },
+      "ledger_sha256": "f5ed3da2d082ee13d612a44f1a8af345233ccc46f0f31b8216b1794417511aac",
+      "lock_sha256": "793af32418ebe486d4dbfd196fc0861258b51d6e473822350c11420f06e1b85f",
+      "slot": "P29"
+    },
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 10
+      },
+      "launch": {
+        "correct": 8,
+        "no_claim": 4
+      },
+      "ledger_sha256": "a66deb51f790f31353960b46cf8089dc69f7b06e0230a856d77552b4a7dcda7d",
+      "lock_sha256": "94aeea6bed0d249bbb571ac0ee727337081ff28e0d7f927dd26ef02b92f4b071",
+      "slot": "P30"
+    },
+    {
+      "call": {
+        "abstain": 1
+      },
+      "launch": {
+        "no_claim": 1
+      },
+      "ledger_sha256": "5a86689bd9ebb454c2af9e20e7a7f2f5c20fd3f911b615ebaaa2cef1c62e5b99",
+      "lock_sha256": "987af61f9906121df000f7090408e65fb743602f8f2db63873379c970e41b6e0",
+      "slot": "P31"
+    },
+    {
+      "call": {
+        "abstain": 6,
+        "correct": 15
+      },
+      "launch": {
+        "correct": 14,
+        "no_claim": 7
+      },
+      "ledger_sha256": "43fc95e5b60cbfafb762b25a20476f461b806c478deba1f962aef8b08102a0f2",
+      "lock_sha256": "3226c45a1390f0e983617931907b2d912122809573a92ec2f28a1ef3230b0c36",
+      "slot": "P33"
+    },
+    {
+      "call": {
+        "abstain": 1,
+        "correct": 8
+      },
+      "launch": {
+        "correct": 8,
+        "no_claim": 1
+      },
+      "ledger_sha256": "f2b796a000273557c8ce6a6fe6baf803ae644ec00e451b215bec4337d3360320",
+      "lock_sha256": "97088c8b850f4d4fc6ddf0c6d63a9900c256d13c90395259f029dc9d24c624ae",
+      "slot": "P36"
+    },
+    {
+      "call": {
+        "abstain": 4,
+        "correct": 7
+      },
+      "launch": {
+        "correct": 6,
+        "no_claim": 5
+      },
+      "ledger_sha256": "76b07430587b84dbdb90ade440a73c5c0e30797277fc2443b205e8c7e5fb4a84",
+      "lock_sha256": "be8cd103beab9080fc5722d28d7f2d6612bb8f143df0747f5c077427994ee111",
+      "slot": "P37"
+    },
+    {
+      "call": {
+        "abstain": 1,
+        "correct": 2
+      },
+      "launch": {
+        "correct": 1,
+        "no_claim": 2
+      },
+      "ledger_sha256": "78c836db833b96e58d3e698897173b7dd9878e3dd8d6821d173101a8e858a5bb",
+      "lock_sha256": "e3046b04bb6e4b83238d04dd3d63b1639e0f38e617caaca539dde58ad75ec380",
+      "slot": "P38"
+    },
+    {
+      "call": {
+        "abstain": 2,
+        "correct": 6
+      },
+      "launch": {
+        "correct": 6,
+        "no_claim": 2
+      },
+      "ledger_sha256": "36e63a86b2da4f6a3d76f793ee6c8f00ccbb2de0f56d65df6f41bc85be498444",
+      "lock_sha256": "46b8428cf3ca85f90c35b1cd3bb422b624ee5afdbbeb27d07037a70f99fc725e",
+      "slot": "P40"
+    }
+  ]
+}

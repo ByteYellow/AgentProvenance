@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	tlsPairRule       = "agentprov.tls_connection_exchange/v3"
-	tlsPairEdgePrefix = "tls-pair-v3-"
+	tlsPairRule       = "agentprov.tls_connection_exchange/v4"
+	tlsPairEdgePrefix = "tls-pair-v4-"
 )
 
 type tlsEvent struct {
@@ -25,6 +25,7 @@ type tlsEvent struct {
 	pid                           int64
 	http                          tlsHTTPIdentity
 	truncated                     bool
+	identityGap                   bool
 	capture                       *tlsintent.CaptureIntegrity
 	contentEncoding               string
 }
@@ -49,6 +50,10 @@ type tlsPairing struct {
 
 type tlsPair struct{ request, response int }
 
+func (e tlsEvent) readableBody() bool {
+	return !e.truncated && (e.contentEncoding == "" || e.contentEncoding == "utf-8")
+}
+
 func readTLSIdentity(r *tlsEvent) {
 	data := []byte(r.payload)
 	for depth := 0; depth < 4; depth++ {
@@ -65,14 +70,17 @@ func readTLSIdentity(r *tlsEvent) {
 		}
 		r.truncated = r.truncated || body.Truncated
 		if body.Capture != nil {
-			if r.capture == nil || body.Capture.Incomplete() {
+			// A saved body limit does not erase already decoded HTTP/2
+			// headers. Framing, HPACK and unattributed gaps still veto pairing.
+			gap := body.Capture.Incomplete() && (body.Capture.DataKind != tlsintent.DataHTTPBody || body.Capture.Reason != tlsintent.GapCaptureLimit)
+			if r.capture == nil || (body.Capture.Incomplete() && !r.identityGap) {
 				r.capture = body.Capture
 			}
+			r.identityGap = r.identityGap || gap
 			r.truncated = r.truncated || body.Capture.Incomplete()
 		}
-		if body.ContentEncoding != "" {
+		if body.ContentEncoding != "" && (r.contentEncoding == "" || r.contentEncoding == "utf-8") {
 			r.contentEncoding = body.ContentEncoding
-			r.truncated = r.truncated || body.ContentEncoding != "utf-8"
 		}
 		switch {
 		case len(body.Payload) > 0:
@@ -207,7 +215,7 @@ func pairTLSMessages(events []tlsEvent, captureGap bool) ([]tlsPair, map[string]
 			incomplete := false
 			for _, i := range indices {
 				e := events[i]
-				if e.truncated || !e.http.HeadersDecoded ||
+				if e.identityGap || (protocol != "h2" && !e.readableBody()) || !e.http.HeadersDecoded ||
 					(e.etype == "tls_write" && e.http.Method == "") ||
 					(e.etype == "tls_read" && (e.http.Status < 100 || e.http.Status > 599 || e.http.Status == 101)) {
 					incomplete = true

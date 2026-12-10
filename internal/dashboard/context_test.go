@@ -64,6 +64,7 @@ func TestContextDashboardLayoutAndAssets(t *testing.T) {
 		"/assets/theme.css":         "text/css",
 		"/assets/search-engine.js":  "application/javascript",
 		"/assets/compare-engine.js": "application/javascript",
+		"/assets/favicon.svg":       "image/svg+xml",
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))

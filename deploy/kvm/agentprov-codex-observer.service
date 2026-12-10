@@ -1,0 +1,39 @@
+[Unit]
+Description=AgentProvenance Codex observer host receipt receiver (v1.1)
+After=local-fs.target
+
+[Service]
+Type=simple
+# Run as an operator account outside the workload's file access.
+# Start this unit per Codex app-server session after populating
+# /etc/default/agentprov-codex-observer with the live session's PID/ticks.
+User=agentprov-operator
+Group=agentprov-operator
+AmbientCapabilities=CAP_CHOWN CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RuntimeDirectory=agentprov-codex-observer
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+StateDirectory=agentprov-codex-observer
+StateDirectoryMode=0700
+UMask=0077
+# Supply CODEX_PEER_UID, CODEX_CLIENT_PID, CODEX_CLIENT_TICKS, CODEX_CGROUP_ID,
+# CODEX_CLIENT_SHA256, and CODEX_OBSERVER_SHA256 via drop-in or env file.
+EnvironmentFile=/etc/default/agentprov-codex-observer
+ExecStart=/usr/local/bin/agentprov-codex-observer receive \
+  --socket /run/agentprov-codex-observer/receipts.sock \
+  --output-dir /var/lib/agentprov-codex-observer \
+  --peer-uid ${CODEX_PEER_UID} \
+  --client-pid ${CODEX_CLIENT_PID} \
+  --client-start-ticks ${CODEX_CLIENT_TICKS} \
+  --cgroup-id ${CODEX_CGROUP_ID} \
+  --client-sha256 ${CODEX_CLIENT_SHA256} \
+  --observer-sha256 ${CODEX_OBSERVER_SHA256} \
+  --timeout 0
+Restart=on-failure
+RestartSec=2

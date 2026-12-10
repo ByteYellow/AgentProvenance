@@ -177,10 +177,10 @@ func TestCompleteDocumentationKeepsOverviewAndReference(t *testing.T) {
 		{"/demos/guide/upgrade-v0.10.1?lang=zh-CN", []string{"升级到 v0.10.1", "record-timeout", "/demos/guide/release-v0.10.1?lang=zh-CN"}},
 		{"/demos/guide/release-v0.10.1?lang=en", []string{"Released on November 9, 2026", "/demos/guide/upgrade-v0.10.1?lang=en", "Explore the updated examples", "/demos/docs/evidence-attribution?lang=en"}},
 		{"/demos/guide/release-v0.10.1?lang=zh-CN", []string{"发布日期：2026 年 11 月 9 日", "/demos/guide/upgrade-v0.10.1?lang=zh-CN", "/demos/docs/endpoint-attribution?lang=zh-CN"}},
-		{"/demos/guide/release-notes?lang=en", []string{"v1.0.0", "Install or upgrade", "/demos/guide/workspace?lang=en"}},
-		{"/demos/guide/release-notes?lang=zh-CN", []string{"v1.0.0", "安装与升级", "/demos/guide/workspace?lang=zh-CN"}},
-		{"/demos/guide/release-v1.0.0?lang=en", []string{"v1.0.0", "Install or upgrade"}},
-		{"/demos/guide/release-v1.0.0?lang=zh-CN", []string{"v1.0.0", "安装与升级"}},
+		{"/demos/guide/release-notes?lang=en", []string{"v1.1.0 release notes", "Execution attribution", "/demos/guide/release-v1.0.0?lang=en", "/demos/guide/execution-attribution?lang=en"}},
+		{"/demos/guide/release-notes?lang=zh-CN", []string{"v1.1.0 发行说明", "执行归因", "/demos/guide/release-v1.0.0?lang=zh-CN", "/demos/guide/execution-attribution?lang=zh-CN"}},
+		{"/demos/guide/release-v1.0.0?lang=en", []string{"v1.0.0", "Install or upgrade", "/demos/guide/workspace?lang=en"}},
+		{"/demos/guide/release-v1.0.0?lang=zh-CN", []string{"v1.0.0", "安装与升级", "/demos/guide/workspace?lang=zh-CN"}},
 		{"/demos/guide/release-v0.10.0?lang=en", []string{"v0.10.0"}},
 	} {
 		w := httptest.NewRecorder()

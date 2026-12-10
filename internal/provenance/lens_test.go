@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/security"
 	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
@@ -39,6 +41,7 @@ func TestPriorCorrelationVersionsRemainDerived(t *testing.T) {
 	db := newLensTestDB(t)
 	for _, tc := range []struct{ prefix, kind, rule string }{
 		{"agent-correlation-v2-", "agent_syscall", "agentprov.command_time_process/v2"},
+		{"agent-generation-v1-", "agent_syscall", "agentprov.native_process_generation/v1"},
 		{"llm-command-v2-", "llm_caused", "agentprov.intent_command_scope/v2"},
 		{"tls-pair-v1-http1_serial-", "llm_call", "agentprov.tls_connection_exchange/v1"},
 	} {
@@ -112,6 +115,59 @@ func TestGraphLensDataFlowDerivesSecretToNetworkEdge(t *testing.T) {
 	destinations, _ := edge.Data["destinations"].([]string)
 	if len(destinations) != 1 || destinations[0] != "169.254.169.254" {
 		t.Fatalf("destinations=%v, want metadata IP only", destinations)
+	}
+}
+
+func TestGraphLensNativeOPathKeepsPathEvidenceOnly(t *testing.T) {
+	db := newLensTestDB(t)
+	const now = "2026-11-06T00:00:00Z"
+	insertLensFixture(t, db, now) // same PID and path, one real read before egress
+	const entry = `{"path":"/root/.aws/credentials","mode":"metadata","operation":"file_lookup","open_flags":"2621440","observation_stage":"attempt"}`
+	const retry = `{"payload":{"raw":{"path":"/root/.aws/credentials","mode":"metadata","operation":"file_lookup","open_flags":"2097152","observation_stage":"attempt_and_result","path_observation":"syscall_exit_retry","syscall_result":-2},"correlation":{}}}`
+	insertLensEvent(t, db, "lookup", "file_open", entry, now)
+	insertLensEvent(t, db, "retry", "file_open", retry, now)
+	rec, matched, err := security.EvaluateRuntimeEvent(db, "lookup")
+	if err != nil || !matched || rec.RuleID != "secret_path_access" {
+		t.Fatalf("lost path alert: %+v, %v", rec, err)
+	}
+	nodes, events, err := graphLensNodes(db, "run-lens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, payload := range map[string]string{"runtime_event/lookup": entry, "runtime_event/retry": retry} {
+		ev := events[id]
+		if nodes[id].Subtype != "file_open" || ev.Payload != payload || ev.Path != "/root/.aws/credentials" {
+			t.Fatalf("lost original lookup: %+v", ev)
+		}
+	}
+	for _, detail := range []string{"raw", "summary"} {
+		edges := deriveGraphLensEdges(events, detail)
+		if len(edges) != 1 || !slices.Equal(edges[0].EvidenceRefs, []string{"runtime_event/evt-secret", "runtime_event/evt-egress"}) {
+			t.Errorf("%s: expected only the real read as source, got %+v", detail, edges)
+		}
+	}
+}
+
+func TestGraphLensOPathRequiresNativeEvidence(t *testing.T) {
+	const lookup = `{"path":"/work/secret","mode":"metadata","operation":"file_lookup","observation_stage":"attempt","open_flags":"2097152"}`
+	for _, tc := range []struct{ name, source, kind, body string }{
+		{"other_source", "record", "file_open", lookup},
+		{"secret_path", "agentprov_ebpf", "secret_path", lookup},
+		{"legacy", "agentprov_ebpf", "file_open", `{"path":"/work/secret"}`},
+		{"read", "agentprov_ebpf", "file_open", `{"path":"/work/secret","mode":"read","operation":"file_lookup","observation_stage":"attempt","open_flags":"2097152"}`},
+		{"wrong_operation", "agentprov_ebpf", "file_open", `{"path":"/work/secret","mode":"metadata","operation":"file_open","observation_stage":"attempt","open_flags":"2097152"}`},
+		{"wrong_stage", "agentprov_ebpf", "file_open", `{"path":"/work/secret","mode":"metadata","operation":"file_lookup","observation_stage":"result","open_flags":"2097152"}`},
+		{"incomplete_retry", "agentprov_ebpf", "file_open", `{"path":"/work/secret","mode":"metadata","operation":"file_lookup","observation_stage":"attempt_and_result","path_observation":"syscall_exit_retry","open_flags":"2097152"}`},
+		{"conflicting_type", "agentprov_ebpf", "file_open", `{"type":"secret_path","path":"/work/secret","mode":"metadata","operation":"file_lookup","observation_stage":"attempt","open_flags":"2097152"}`},
+		{"wrapper_read", "agentprov_ebpf", "file_open", `{"path":"/work/secret","mode":"read","raw":` + lookup + `}`},
+		{"mixed_fields", "agentprov_ebpf", "file_open", `{"mode":"metadata","operation":"file_lookup","raw":{"path":"/work/secret","mode":"read","open_flags":"2097152","observation_stage":"attempt"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := lensEvent{Source: tc.source, Type: tc.kind, Payload: tc.body, Path: "/work/secret", PID: 7}
+			if _, _, _, conf := taintFlowScope(src, lensEvent{PID: 7}, true); conf == 0 {
+				t.Fatal("suppressed a source without verified native O_PATH evidence")
+			}
+		})
 	}
 }
 

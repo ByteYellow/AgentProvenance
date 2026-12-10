@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -337,6 +338,38 @@ func artifactRange(value string, fallback int64) (int64, error) {
 
 // Object hashes are exact; source IDs can have immutable revisions. Do not
 // silently select the first or newest revision, nor match unrelated basenames.
+type frozenArtifactVersions struct {
+	run     string
+	sources map[string][]artifactVersion
+}
+
+// Source lookup on old stores scans all objects. Index just the frozen run
+// once for both locales and modes. Fall back to SQL, never a partial index.
+func indexArtifactVersions(ctx context.Context, db *sql.DB, run string) (*frozenArtifactVersions, error) {
+	rows, err := db.QueryContext(ctx, "SELECT hash, source_id FROM provenance_objects WHERE run_id = ? ORDER BY hash", run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	index := &frozenArtifactVersions{run: run, sources: make(map[string][]artifactVersion)}
+	bytesLeft := 8 << 20
+	for n := 0; rows.Next(); n++ {
+		var v artifactVersion
+		if err := rows.Scan(&v.Ref, &v.SourceID); err != nil {
+			return nil, err
+		}
+		bytesLeft -= len(v.Ref) + len(v.SourceID)
+		if n >= 65536 || bytesLeft < 0 {
+			return nil, nil
+		}
+		versions := index.sources[v.SourceID]
+		if len(versions) <= artifactVersionLimit {
+			index.sources[v.SourceID] = append(versions, v)
+		}
+	}
+	return index, rows.Err()
+}
+
 func (s Server) artifactVersions(run, node string) ([]artifactVersion, bool, error) {
 	rows, err := s.DB.Query(`SELECT hash, source_id FROM provenance_objects WHERE run_id = ? AND hash = ?`, run, node)
 	if err != nil {
@@ -359,6 +392,10 @@ func (s Server) artifactVersions(run, node string) ([]artifactVersion, bool, err
 	source := node
 	if strings.HasPrefix(node, "runtime_event/") {
 		source = strings.TrimPrefix(node, "runtime_event/")
+	}
+	if index := s.replayVersions; index != nil && index.run == run {
+		vs := index.sources[source]
+		return vs[:min(len(vs), artifactVersionLimit)], len(vs) > artifactVersionLimit, nil
 	}
 	rows, err = s.DB.Query(`SELECT hash, source_id FROM provenance_objects WHERE run_id = ? AND source_id = ? ORDER BY hash LIMIT ?`, run, source, artifactVersionLimit+1)
 	if err != nil {

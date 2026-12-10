@@ -14,7 +14,7 @@ import (
 )
 
 const DefaultDataDir = ".agentprov"
-const SchemaVersion = 27
+const SchemaVersion = 30
 
 type Paths struct {
 	Root       string
@@ -482,6 +482,7 @@ func ensureSchemaTx(db *sql.Tx) error {
 		`CREATE TABLE IF NOT EXISTS telemetry_batches (
 			id TEXT PRIMARY KEY,
 			run_id TEXT NOT NULL DEFAULT '',
+			source_batch_id TEXT NOT NULL DEFAULT '',
 			format TEXT NOT NULL,
 			path TEXT NOT NULL,
 			file_sha256 TEXT NOT NULL,
@@ -766,6 +767,47 @@ func ensureSchemaTx(db *sql.Tx) error {
 			size_bytes INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL
 		);`,
+		// Receiver authority is local. This table is never part of a portable
+		// forensics bundle or of a selective reading projection.
+		`CREATE TABLE IF NOT EXISTS local_codex_executor_pins (
+			host_id TEXT NOT NULL, observer_instance TEXT NOT NULL,
+			run_id TEXT NOT NULL, object_ref TEXT NOT NULL UNIQUE,
+			PRIMARY KEY(host_id, observer_instance)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_local_codex_executor_run ON local_codex_executor_pins(run_id);`,
+		// Only a locally approved transport observation creates a pin. The
+		// portable event and its content-addressed frames carry no authority.
+		`CREATE TABLE IF NOT EXISTS local_resident_ipc_pins (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, call_node TEXT NOT NULL,
+			executor TEXT NOT NULL, request_id TEXT NOT NULL,
+			request_ref TEXT NOT NULL, reply_ref TEXT NOT NULL,
+			PRIMARY KEY(run_id,event_id), UNIQUE(run_id,executor,request_id),
+			UNIQUE(run_id,call_node)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_runtime_t2_pins (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, sha256 TEXT NOT NULL,
+			PRIMARY KEY(run_id, event_id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_uv_pins (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, sha256 TEXT NOT NULL,
+			PRIMARY KEY(run_id, event_id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_uv_rows (
+			run_id TEXT NOT NULL, event_id TEXT NOT NULL, body TEXT NOT NULL,
+			PRIMARY KEY(run_id, event_id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS local_uv_batches (
+			run_id TEXT NOT NULL, epoch TEXT NOT NULL, sha256 TEXT NOT NULL, body TEXT NOT NULL,
+			PRIMARY KEY(run_id, epoch)
+		);`,
+		// Imported runs stay available for query and replay, but their context
+		// bindings must never hijack live local host sensor correlation.
+		`CREATE TABLE IF NOT EXISTS local_imported_runs (
+			run_id TEXT PRIMARY KEY,
+			imported_at TEXT NOT NULL
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_codex_executor_registration_run ON provenance_objects(run_id,hash)
+			WHERE object_type='codex_executor_registration';`,
 		// Unified graph-attached signal model (the infra contract).
 		// Every observability dimension - behavior, quality, security, and the
 		// cross-cutting cost dimension - lands here as one row type keyed to the
@@ -855,6 +897,9 @@ func ensureSchemaTx(db *sql.Tx) error {
 		}
 	}
 	alterStmts := []string{
+		`ALTER TABLE telemetry_batches ADD COLUMN source_batch_id TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE telemetry_batches ADD COLUMN native_spool_id TEXT NOT NULL DEFAULT '';`,
+		`CREATE INDEX IF NOT EXISTS idx_native_receipt_spool ON telemetry_batches(native_spool_id,run_id) WHERE native_spool_id!='';`,
 		`ALTER TABLE intent_diffs ADD COLUMN rule_version TEXT NOT NULL DEFAULT 'agentprov.intent_scope/v1';`,
 		`ALTER TABLE intent_diffs ADD COLUMN association TEXT NOT NULL DEFAULT '{}';`,
 		`ALTER TABLE agent_context_entries ADD COLUMN source_ordinal INTEGER NOT NULL DEFAULT 0;`,

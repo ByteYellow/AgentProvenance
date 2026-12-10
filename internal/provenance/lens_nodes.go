@@ -412,7 +412,7 @@ func llmMessageMeta(path string) llmMessageSummary {
 	}
 	if obj.Payload.Truncated || obj.Payload.Capture.Incomplete() || (obj.Payload.ContentEncoding != "" && obj.Payload.ContentEncoding != "utf-8") {
 		out := llmMessageSummary{Correlation: obj.Payload.Correlation, Capture: obj.Payload.Capture,
-			Truncated: true, ContentEncoding: obj.Payload.ContentEncoding}
+			Truncated: obj.Payload.Truncated || obj.Payload.Capture.Incomplete(), ContentEncoding: obj.Payload.ContentEncoding}
 		llmMetaCache.Store(path, out)
 		return out
 	}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/byteyellow/agentprovenance/internal/store"
@@ -111,6 +112,12 @@ func (s Service) ImportBundleStrictWithCommit(ctx context.Context, path, expecte
 				return err
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS local_imported_runs (run_id TEXT PRIMARY KEY, imported_at TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO local_imported_runs(run_id, imported_at) VALUES(?, ?)`, expectedRun, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
 		if commit != nil {
 			return commit(tx, filepath.Join(archive, "bundle.json"))
 		}
@@ -205,6 +212,28 @@ func bundleComponent(value string) bool {
 		!strings.ContainsAny(value, "/\\\x00") && filepath.Base(value) == value
 }
 
+var runScopedBundleTables = map[string]bool{
+	"leases":                     true,
+	"sessions":                   true,
+	"execution_context_bindings": true,
+	"rollouts":                   true,
+	"tool_calls":                 true,
+	"agents":                     true,
+	"events":                     true,
+	"telemetry_batch_records":    true,
+	"policy_decisions":           true,
+	"risk_signals":               true,
+	"signals":                    true,
+	"intent_diffs":               true,
+	"response_actions":           true,
+	"external_effects":           true,
+	"evidence_events":            true,
+	"graph_edges":                true,
+	"cost_samples":               true,
+	"agent_context_entries":      true,
+	"agent_context_reports":      true,
+}
+
 func validateStrictBundle(ctx context.Context, raw []byte, run string) error {
 	var bundle map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &bundle); err != nil {
@@ -235,7 +264,13 @@ func validateStrictBundle(ctx context.Context, raw []byte, run string) error {
 			if len(row) == 0 {
 				return fmt.Errorf("empty row in bundle table %s", key)
 			}
-			if value, ok := row["run_id"]; ok && key != "snapshots" {
+			if key != "snapshots" && runScopedBundleTables[key] {
+				value, ok := row["run_id"]
+				var rowRun string
+				if !ok || json.Unmarshal(value, &rowRun) != nil || rowRun != run {
+					return fmt.Errorf("bundle table %s has missing or foreign run", key)
+				}
+			} else if value, ok := row["run_id"]; ok && key != "snapshots" {
 				var rowRun string
 				if json.Unmarshal(value, &rowRun) != nil || rowRun != run {
 					return fmt.Errorf("bundle table %s has foreign run", key)

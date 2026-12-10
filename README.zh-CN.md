@@ -7,6 +7,8 @@
 **在浏览器中回放 Agent 的执行，查看图谱、会话、访问控制决策和保存的文件正文。**
 无需安装、注册或 API Key。
 
+<p align="center"><img src="docs/assets/brand/ap-mark-readme.svg" alt="AgentProvenance" width="96"></p>
+
 # AgentProvenance
 
 ### Agent 实际做了什么？从任务到文件和网络，一路追溯。
@@ -58,10 +60,41 @@ AgentProvenance 把任务要求、工具返回结果和操作系统中的实际�
 
 可以用它调试 Coding Agent、审查生成的产物、调查异常行为，也可以为评测和审计提供执行依据。
 
-**本页内容：**[快速开始](#快速开始) · [证据模型](#核心模型) ·
+**本页内容：**[归因准确率与框架扩展](#归因准确率与框架扩展) · [快速开始](#快速开始) · [证据模型](#核心模型) ·
 [Agent 会话](#agent-会话) · [可视化界面](#可视化界面) · [演示](#演示) ·
 [运行时采集](#运行时采集) · [安全分析与外部评估](#安全分析与外部评估) ·
 [架构](#架构) · [文档导航](#功能与文档)
+
+## 归因准确率与框架扩展
+
+### 实测归因准确率与留存（v1.1）
+
+Agent 同时并发跑多个工具时，AgentProvenance 会从系统内核独立记录实际发生了什么（进程、文件、网络），再和工具调用记录对齐：能对上的标清“已核验 / 已绑定”，证据不够就诚实标成“推断 / 有歧义 / 未知”，**绝不靠时间凑合硬猜**。以下 40 场完整真实任务基准测自 Linux ARM64；Linux `x86_64` 完整工程验收（四槽 100% 留存、1 MiB 洪泛 600/600、KVM 实机 eBPF/TLS/审计、A2–A5 归因链路及 Claude Code + Codex 2 场实跑抽查）已归档于 [v1.1.0 x86_64 验收汇总](docs/benchmarks/v1.1-x86-acceptance/README.zh-CN.md)：
+
+| 测试场景 | Linux ARM64 实测结果 |
+| --- | --- |
+| **全量 40 场真实编程任务**（32 道公开题，Linux ARM64） | 总工具调用归因 **`98.47%`**（`38,782 / 39,385`）· 错绑 **`0`** |
+| **Codex**（40 场全量回归） | 工具调用归因 **`98.97%`**（`33,141 / 33,485`，场次等权 `98.46%`）· 错绑 **`0`** |
+| **Claude Code**（40 场全量回归） | 工具调用归因 **`95.61%`**（`5,641 / 5,900`）· 错绑 **`0`** |
+| **已采集事件归因精度与宿主机噪音**（30 场复测） | Claude Code **`96.97%`** · Codex **`96.59%`** · 宿主机外部操作误入 **`0 / 10,024`** |
+| **并发读写同一文件**（Node.js） | **`32 / 32`** 分得清清楚楚、**`0`** 错配（读和写均在 Linux 6.8 实机验证）；未标注调用诚实保持 `unknown` |
+| **并发调用同一工具**（Pydantic AI） | 带子进程绑定 **`2 / 2`** 准确归属 · 去掉绑定后 **`2 / 2`** 诚实标为 `ambiguous`（不乱猜） |
+| **大仓库密集扫盘**（512 个包，沿用 16 MiB + 4 MiB 默认配额） | 文件读取 **`100%`** 留存（`73,728 / 73,728`，旧版 `89.67%`）· 缺失文件查找 **`100%`** 留存（`24,576 / 24,576`）· 1 MiB 洪泛下进程/网络/改文件等关键事件 **`600 / 600`** 一个不丢（CPU 开销 `0.97×`） |
+| **Linux `x86_64` 实机验收与客户端抽查**（KVM 6.8 + WSL2） | 四槽读留存 **`100%`**（`36,864 / 36,864`，`157.15 B/条`）· 1 MiB 洪泛 **`600 / 600`** · **`2 / 2`** 真实客户端抽查 `CLEAN`（Claude Code `15/15`、Codex `10/10`，`0` 错配；见[报告](docs/benchmarks/v1.1-x86-acceptance/README.zh-CN.md)） |
+
+可以随时通过 `agentprov doctor --attribution`、OpenAPI 接口或内置只读 MCP 工具 `get_attribution` 查看归因等级和原因说明。
+
+### 支持哪些 Agent？怎么接入你自己的框架？
+
+AgentProvenance 不绑死某一家编程工具。不管你用现成的 AI 编程客户端，还是自己写的 Agent 框架，都可以按三档接入：
+
+| 接入方式 | 已支持 | 你需要做什么 |
+| --- | --- | --- |
+| **1. 主流 AI 编程工具（开箱即用）** | **Claude Code**、**Codex**、**DeepSeek**、**Kimi**（以及 Grok 历史包） | 不用改工具源码，直接用 `agentprov` 启动或导入会话日志即可 |
+| **2. 任意自研 / 第三方 Agent 框架（吐两条日志就能接）** | 已在 **Pydantic AI** 真机跑通；同样适用于 LangGraph、CrewAI、OpenAI Agents SDK 或内部编排器 | 在工具调用开始/结束时记两条简单 JSON 交给 `agentprov hooks bridge`；顺手记下启动的子进程 PID 就能把并发调用 100% 分清 |
+| **3. 线程池、浏览器、Jupyter 与外部 MCP（按需挂轻量插件）** | **Node.js / Python / Go** 进程内并发、**Jupyter**、**Chromium**、**外部 MCP**（`stdio` / `SSE` / `streamable-http`）与远端执行 | 挂上零改码预加载脚本或轻量包装器，同一进程或外部服务里并发干的活也能分清 |
+
+详细说明与可运行示例：[执行归因说明](docs/zh-CN/execution-attribution.md) · [接入自定义框架](docs/zh-CN/harness-attribution.md) · [v1.1 示例](examples/v1.1-attribution/README.zh-CN.md) · [v1.1 发行草案](docs/zh-CN/releases/v1.1.0.md)。
 
 ## 快速开始
 
@@ -138,6 +171,10 @@ go build -tags agentprov_tools -o agentprov ./cmd/agentprov
 `doctor` 检查本机的采集环境。`launch` 启动 Agent 和可视化界面，
 在 Agent 退出后整理会话记录。`--file-diff` 同时保存工作区变化和变更文件的最终正文。
 Claude 使用仅对本次运行生效的 Hooks 配置，保留你的日常设置。
+
+运行结束后，用 `./agentprov doctor --run <run_id>` 查看哪些环节缺少归因证据。
+要查某次操作的归属，用 `./agentprov telemetry correlations --event <event_id> --json`
+查看[每一跳的依据](docs/zh-CN/telemetry-schema.md#执行归因)和其他候选。
 
 Codex 和 DeepSeek Harness 使用同样的入口：
 
@@ -390,6 +427,10 @@ CLI 内置 12 份签名回放，可离线查看。每组修复案例的前后两
 Pod 元数据用于识别工作负载；事件先于绑定到达时，通过磁盘缓冲和补关联保留证据。
 能力报告逐项说明当前环境可用的系统调用、DNS 和 TLS 采集路径。
 
+**并发读取工作区（v1.1.0）**：在 Linux ARM64 上，四个进程按固定负载扫描 512 个生成的 Python 包。
+在相同预算下，四槽版本（`b7c798b`）两轮各留存全部 36,864 次成功打开；原单槽版本两轮合计留存 89.67%。
+这里衡量的是事件留存率，真实 Agent 的工具调用归因另行验收。[查看对照结果与分母](docs/zh-CN/releases/v1.1.0.md)。
+
 | 环境 | 支持的用法 |
 | --- | --- |
 | Linux amd64 / arm64 | Agent 会话、命令记录、原生 eBPF 采集、查询与回放 |
@@ -470,6 +511,10 @@ LLM Judge 和 Jev 提供了这种接入示例；具体评分与奖励规则由�
 其他工具可通过 CLI/JSON、HTTP API、Python SDK 或 MCP 使用证据。
 MCP 还提供动作预检和显式上下文写入；写入 Agent 上下文不会执行动作或生成内核遥测。
 
+要**调用外部 MCP 工具**，使用 `agentprov ai mcp-call`。客户端支持指定的 stdio 子进程、
+本机回环 SSE 和 Streamable HTTP；[调用与裁剪回放示例](docs/zh-CN/validation/a3-transport-attribution.md)
+给出了如何从本地调用查到对应的协议回执。
+
 [安全命令](docs/zh-CN/security-commands.md) · [合规映射](docs/zh-CN/compliance.md) ·
 [AI 工具与 MCP](docs/zh-CN/ai-tools.md) · [Python SDK](docs/zh-CN/python-sdk.md)
 
@@ -515,6 +560,8 @@ MCP 还提供动作预检和显式上下文写入；写入 Agent 上下文不会
 | 想做什么 | 对应指南 |
 | --- | --- |
 | 追踪工具、文件来源和执行差异 | [证据图命令](docs/zh-CN/graph-commands.md) |
+| 了解归因等级与多段证据链 | [执行归因说明](docs/zh-CN/execution-attribution.md) |
+| 接入自定义 Agent 框架或运行时 | [框架接入指南](docs/zh-CN/harness-attribution.md)、[v1.1 示例](examples/v1.1-attribution/README.zh-CN.md) |
 | 采集会话、比较历史配置 | [Agent 会话](docs/zh-CN/agent-context.md) |
 | 排查风险、应用策略、查看阻断决策 | [安全命令](docs/zh-CN/security-commands.md) |
 | 查看控制项映射与规则覆盖 | [合规映射](docs/zh-CN/compliance.md) |
@@ -544,7 +591,7 @@ Dashboard 与离线导出共用工作区、Browser 和 Notebook 阅读器。
 升级前请备份数据目录；升级后的数据库不支持直接用旧版程序打开。
 macOS 包尚未经过 Apple 公证；下载校验和用于检查压缩包完整性。
 
-[发行说明](docs/zh-CN/releases/v1.0.0.md) · [变更记录](CHANGELOG.zh-CN.md#v100) ·
+[v1.1.0 发行说明](docs/zh-CN/releases/v1.1.0.md) · [v1.0.0](docs/zh-CN/releases/v1.0.0.md) · [变更记录](CHANGELOG.zh-CN.md#v110) ·
 [后续方向](docs/zh-CN/capabilities.md#后续方向)
 
 从早于 v0.10.1 的版本升级时，请阅读 [v0.10.1 升级指南](docs/zh-CN/upgrading-v0.10.1.md)，

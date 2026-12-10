@@ -26,13 +26,14 @@
       }
     }
     if (kind() === 'library') {
-      add('.hero-actions a', '先看一次修复前后对比', 'Start with a before/after comparison', '这里直接打开两次执行的文件差异，先看发生了什么变化。', 'This opens both runs on their file differences. Start with what changed.');
-      add('[data-case="investigation"] .actions-row', '从故事进入证据', 'From a case to its evidence', '主按钮进入实录；“案例经过”介绍任务背景、调查顺序和相关记录。', 'The main button opens the recording. Case details gives you the task, investigation path and related records.');
-      add('[data-case="remote"] .sub-links', '查看相关实录和指南', 'Find related recordings and guides', '每张卡片下方都有与该案例相关的文档或实录。这里可以打开 Claude 或 Kata 的工作区记录。', 'Each card links to relevant guides and runs. Here you can open the Claude or Kata workspace recording.');
-      add('#topics .section-head', '按问题找专题', 'Explore by topic', '从这里找安全调查、关联方法和 AI 研判的实录与接入说明。', 'Find recordings and guides for security investigations, evidence relationships and AI evaluation.');
-      add('#archive .chapter-btn', '查找其他案例', 'Browse the archive', '按分类查看 Linux x86、历史调查和采集档位，打开具体记录或下载可用的离线包。', 'Browse Linux x86, historical cases and capture presets. Open a recording or download an available offline copy.');
-      add('#capture h2', '录一次自己的任务', 'Record your own task', '快速开始给出本地命令。录制完成后可以用相同的工作台查看自己的证据。', 'The quick start shows the local commands. Then use the workbench to explore your own evidence.');
-      add(matchMedia('(max-width:600px)').matches ? '#capture a[href*="/guides/quickstart."]' : '.top-nav a[href*="/guides/start."]', '从这里看文档', 'Find the documentation', '从快速开始、部署到接入指南，文档按任务组织。随时可以从页首重新打开导览。', 'Find setup, deployment and integration guides by task. Reopen the tour from the header anytime.');
+      add('#heroOpenBtn', '进入真实证据工作台', 'Open the Evidence Workbench', '点击即可在新窗口打开 Kubernetes 跨 Pod A2A 真实签名证据图。', 'Open the interactive Kubernetes cross-Pod A2A provenance graph.');
+      add('#stageWindow', '3D 滚动链路拆解', 'Scroll-driven provenance walkthrough', '向下滚动逐跳展开：Pod A 协作指令、跨 Pod 网络调用、Pod B 进程与凭据外联实证。', 'Scroll through Pod A dispatch, cross-Pod HTTP, Pod B execve, credential read and metadata exfiltration.');
+      add('#results .res-grid', '实测覆盖与零错绑', 'Verified attribution coverage', '40 场 Linux ARM64 任务实现 98.47% 调用归因、大仓 100% 留存且外部误入为 0。', '40 Linux ARM64 tasks: 98.47% attribution, 100% repo-scan retention, zero wrong bindings.');
+      add('#ledgerCard', '双账本逐跳核对', 'Dual-ledger reconciliation', '执行器登记与内核独立记录逐行比对，缺证据自动降级绝不虚标。', 'Executor receipts and kernel witnesses reconcile hop by hop; thin evidence degrades explicitly.');
+      add('#live', '嵌入实时回放副本', 'Interactive replay window', '可直接在本页切换证据图、修复前后对比、工作区版本与 Browser 实录。', 'Switch live workbench tabs right on the page without installing anything.');
+      add('#harness', '免改码框架与运行时接入', 'Integrations without rewrites', '涵盖 Claude Code、Codex、Python、Node.js、Go 与 MCP 协议。', 'Covers Claude Code, Codex, Python, Node.js, Go and MCP with verifiable receipts.');
+      add('#install', '三行命令本地录制', 'Start recording locally', '在本地运行 doctor、launch 与归因诊断即可导出可离线核验的回放包。', 'Run doctor, launch and attribution diagnostics to capture offline-verifiable bundles.');
+      add(matchMedia('(max-width:980px)').matches ? '#install a[href*="guides/start.html"]' : '.capsule-nav a[href*="guides/start.html"]', '从这里看文档', 'Find the documentation', '从快速开始、部署到接入指南，文档按任务组织。随时可以从页首重新打开导览。', 'Find setup, deployment and integration guides by task. Reopen the tour from the header anytime.');
       return out;
     }
     add('#wb-runsel','先确认执行记录','Choose the run','切换这里会换掉整份证据。先核对任务和运行，再看具体事件。','This selects the whole evidence set. Check the run before investigating individual events.');
@@ -42,7 +43,7 @@
     add('.wb-graph-tools .wb-seg','选择图谱详细程度','Choose graph detail','摘要用于看全貌；展开或原始视图便于追踪节点和时间。','Start with the summary. Expanded and raw views help trace nodes and time.');
     add('#wb-inspector','点节点读证据','Inspect a graph node','选中节点后，在这里核对关联来源、事件和保存的内容。','Select a node to inspect its sources, events and retained content here.');
     add('#ws-list .wb-row-btn.on','选择一次工作区操作','Select a workspace operation','每一行是一条工具结果。冲突、成功回执和文件变更分别展示。','Each row is a tool result. Rejected operations, successful receipts and file changes are shown separately.');
-    add('#ws-detail h3','核对版本与实际产物','Check revisions and file changes','这里显示所选调用的回执；比较输入输出版本、文件哈希和原始结果。','Inspect this call’s receipt, its input and output revisions, file hashes and the saved result.');
+    add('#ws-detail h3','核对版本与实际产物','Check revisions and file changes','这里显示所选调用的回执；比较输入输出版本、文件哈希和原始结果。','Inspect this call\'s receipt, its input and output revisions, file hashes and the saved result.');
     add('#nat-list .wb-row-btn.on','选择原生记录','Choose a native record','从操作、导航或 Notebook 消息进入详情。附件数量是已保存的数量。','Select an operation, navigation or notebook message. The attachment count describes what was saved.');
     add('#nat-detail h3','读取正文和附件','Read content and attachments','读取附件时会核对 SHA-256；当前记录保留的正文也在这里。','SHA-256 is checked when an attachment is read. Retained content for the selected record appears here.');
     add('#handoff-body > :first-child','追踪跨环境交接','Trace a handoff','分别核对来源调用、执行实例和证据交付状态。','Inspect the source call, execution instance and evidence delivery separately.');
@@ -67,7 +68,7 @@
     tip.style.marginLeft='0px';
     const slot=tip.parentElement.getBoundingClientRect(), btn=trigger.getBoundingClientRect();
     const center=(btn.left+btn.right)/2-slot.left, width=tip.offsetWidth;
-    const left=Math.max(8,Math.min(slot.width-width-8,center-width+28));
+    const left=Math.max(8,Math.min(slot.width-width-8,center-44));
     tip.style.marginLeft=left+'px';
     tip.style.setProperty('--tour-arrow', Math.max(12, Math.min(width-16,center-left))+'px');
   }

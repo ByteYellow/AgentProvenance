@@ -137,6 +137,109 @@ components:
           type: object
           additionalProperties: true
       additionalProperties: true
+    AttributionGrade:
+      type: string
+      enum: [verified, bound, inferred, ambiguous, unknown, conflict]
+    AttributionOrigin:
+      type: string
+      enum: [independently_witnessed, executor_attested, harness_reported, provider_attested, agent_asserted, derived]
+    AttributionDiagnostic:
+      type: string
+      enum:
+        - missing_execution_identity
+        - shared_worker
+        - missing_dispatch_receipt
+        - ambiguous_candidates
+        - lifecycle_conflict
+        - clock_uncertainty
+        - capture_budget_exhausted
+        - telemetry_degraded
+    AttributionHop:
+      type: object
+      required: [from, to, grade, origin, rule_version, verification]
+      properties:
+        mechanism: { type: string, description: "观测到的执行机制，例如 subprocess、in_process、resident_executor、external_mcp。" }
+        invocation: { type: string, description: "调用通道，例如 direct、ipc、remote。" }
+        location: { type: string, description: "执行位置，例如 local、remote。" }
+        from: { type: string }
+        to: { type: string }
+        grade: { $ref: "#/components/schemas/AttributionGrade" }
+        origin: { $ref: "#/components/schemas/AttributionOrigin" }
+        rule_version: { type: string }
+        verification: { type: string }
+        evidence_refs: { type: array, items: { type: string } }
+        reasons: { type: array, items: { $ref: "#/components/schemas/AttributionDiagnostic" } }
+    ExecutionAttribution:
+      type: object
+      required: [rule_version, grade]
+      properties:
+        rule_version: { type: string, enum: [agentprov.execution_attribution/v1] }
+        grade: { $ref: "#/components/schemas/AttributionGrade" }
+        mechanism: { type: string }
+        reasons: { type: array, items: { $ref: "#/components/schemas/AttributionDiagnostic" } }
+        hops: { type: array, items: { $ref: "#/components/schemas/AttributionHop" } }
+    WorkerObservation:
+      type: object
+      properties:
+        operation: { type: string, description: "例如只读 openat 或写入意向打开 openat_write。" }
+        write_intent: { type: boolean }
+        open_flags: { type: integer, minimum: 0 }
+        thread_id: { type: integer }
+        thread_birth_ns: { type: integer }
+        open_start_ns: { type: integer }
+        fd: { type: integer }
+        in_worker: { type: boolean }
+        generation: { type: integer }
+        token: { type: integer }
+    RuntimeHandoffReceipt:
+      type: object
+      required: [schema, runtime, mode, run_id, call_id, generation, pid, worker_tid, worker_enter_ns, worker_exit_ns]
+      properties:
+        schema: { type: string, enum: [agentprov.runtime_t2_handoff/v1] }
+        runtime: { type: string, enum: [python, go] }
+        mode: { type: string, enum: [asyncio_inline, thread_pool_executor, go_locked_thread, go_unbound] }
+        run_id: { type: string }
+        session_id: { type: string }
+        call_id: { type: string }
+        request_id: { type: string }
+        generation: { type: integer, minimum: 1 }
+        process_id: { type: string }
+        pid: { type: integer, minimum: 1 }
+        submit_tid: { type: integer }
+        worker_tid: { type: integer }
+        locked_os_thread: { type: boolean }
+        goroutine_label: { type: string }
+        operation: { type: string }
+        target: { type: string }
+        submit_ns: { type: integer }
+        worker_enter_ns: { type: integer }
+        worker_exit_ns: { type: integer }
+        receipt_id: { type: string }
+    CorrelationEvidenceItem:
+      type: object
+      required: [attribution, event, match]
+      properties:
+        attribution: { $ref: "#/components/schemas/ExecutionAttribution" }
+        worker_observation: { $ref: "#/components/schemas/WorkerObservation" }
+        event: { type: object, additionalProperties: true }
+        raw_identity: { type: object, additionalProperties: true }
+        resolved_context: { type: object, additionalProperties: true }
+        binding: { type: [object, "null"], additionalProperties: true }
+        match: { type: object, additionalProperties: true }
+        native_launch: { type: [object, "null"], additionalProperties: true }
+        drilldowns: { type: array, items: { type: string } }
+    CorrelationReport:
+      type: object
+      required: [schema_version, result_set_id, page_hash, count, correlations]
+      properties:
+        schema_version: { type: string, enum: [agentprovenance.telemetry_correlations/v1] }
+        run_id: { type: string }
+        event_id: { type: string }
+        result_set_id: { type: string }
+        page_hash: { type: string }
+        count: { type: integer, minimum: 0 }
+        correlations: { type: array, items: { $ref: "#/components/schemas/CorrelationEvidenceItem" } }
+        executor_registrations: { type: array, items: { type: object, additionalProperties: true } }
 paths:
   /v1/execution-readiness:
     $ref: '../execution-handoff-api.yaml#/paths/~1v1~1execution-readiness'
@@ -437,6 +540,7 @@ paths:
     get:
       operationId: explain_correlations
       summary: 运行时事件与 ToolCallScope 的关联依据（agentprovenance.telemetry_correlations/v1）
+      description: 每条记录的 attribution（agentprov.execution_attribution/v1）给出归因等级 grade、原因码 reasons 和逐跳依据 hops。各跳分别记录执行坐标、来源、规则版本、核验状态和证据引用。原始匹配和候选集合另行保留。查询时重建的绑定标为 match.reconstructed，无法据此确认当时的派单。可选的 native_launch 字段根据原生工具声明与内核事件关联一次实际的 shell 启动。状态为 inferred、ambiguous 或 support_incomplete。如果具体操作由已核实的直接子进程执行，performing_process_instance_id 指向该子进程，process_instance_id 仍指向外层 shell。已记录的执行范围单独保留，此字段不标注重试序号。
       parameters:
       - $ref: '#/components/parameters/run'
       - name: event
@@ -449,7 +553,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VersionedEnvelope'
+                $ref: '#/components/schemas/CorrelationReport'
   /v1/telemetry/producer-health:
     get:
       operationId: telemetry_producer_health

@@ -335,3 +335,14 @@ func TestStrictImportRealRecordedArtifact(t *testing.T) {
 		t.Fatalf("offline result content: %+v %v", page, err)
 	}
 }
+
+func TestStrictImportRejectsMissingRunIDOnRunScopedTables(t *testing.T) {
+	svc, path, run := strictFixture(t)
+	missingRun := alterBundle(t, path, func(bundle map[string]any) {
+		ev := bundle["events"].([]any)[0].(map[string]any)
+		delete(ev, "run_id")
+	})
+	if _, err := svc.ImportBundleStrict(context.Background(), missingRun, run); err == nil {
+		t.Fatal("expected strict import to reject row omitting run_id")
+	}
+}

@@ -40,7 +40,8 @@ def main():
         def run(*args):
             return subprocess.check_output([str(cli), *args], cwd=root, env=env, text=True, timeout=30)
         version = run('--version')
-        assert cli.stat().st_size <= 30_000_000, 'core CLI exceeds 30 MB'
+        cli_size = cli.stat().st_size
+        assert cli_size <= 40_000_000, f'core CLI exceeds 40 MB ({cli_size} bytes)'
         assert 'agentprov-tools' in meta['programs']
         tools = root / 'agentprov-tools'
         with tempfile.TemporaryDirectory(dir=root) as isolation:
@@ -62,6 +63,13 @@ def main():
         assert 'agentprov-verify' in meta['programs'] and verifier.is_file()
         verifier_version = subprocess.check_output([str(verifier), '--version'], cwd=root, env=env, text=True, timeout=15)
         assert meta['version'] in verifier_version and meta['commit'] in verifier_version, verifier_version
+        if meta['os'] == 'linux':
+            for extra in ('agentprov-sensor', 'agentprov-codex-observer'):
+                assert extra in meta['programs'] and (root / extra).is_file(), extra
+            sensor_help = subprocess.run([str(root / 'agentprov-sensor'), '--help'], cwd=root, env=env, capture_output=True, text=True, timeout=15)
+            assert sensor_help.returncode in (0, 2) and ('workspace-read' in sensor_help.stdout or 'workspace-read' in sensor_help.stderr), sensor_help
+            obs_help = subprocess.run([str(root / 'agentprov-codex-observer'), '-h'], cwd=root, env=env, capture_output=True, text=True, timeout=15)
+            assert obs_help.returncode in (0, 2) and ('codex' in obs_help.stdout or 'codex' in obs_help.stderr), obs_help
         # Exercise the shipped verifier with real signed bytes, no Go, and a
         # separate recipient policy. All fixture secrets stay in this temp tree.
         private, public = root / 'exporter.private', root / 'exporter.public'

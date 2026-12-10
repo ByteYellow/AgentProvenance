@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - feature/v1.0-portable-evidence
+      - release/v*
   pull_request:
   workflow_dispatch:
 
@@ -211,6 +211,9 @@ jobs:
       - name: Check notebook capture adapter
         run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p 'test_notebook*.py' -v
 
+      - name: Check Python T2 runtime handoff adapter
+        run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p 'test_t2_handoff.py' -v
+
       - name: Run unit tests (race detector)
         run: GOTOOLCHAIN=local go test -race -p 2 -timeout 20m ./...
 
@@ -283,8 +286,10 @@ jobs:
           CGO_ENABLED: "0"
           GOTOOLCHAIN: local
         run: |
+          python3 scripts/pack-sensor-bpf.py "$GOARCH" --check
           go build -o /dev/null ./cmd/agentprov
           go build -o /dev/null ./cmd/agentprov-sensor
+          go build -o /dev/null ./cmd/agentprov-codex-observer
 
   sensor-bindings-drift:
     name: eBPF sensor bindings drift check

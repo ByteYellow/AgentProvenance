@@ -4,7 +4,6 @@
 package sensor
 
 import (
-	"bytes"
 	_ "embed"
 	"fmt"
 	"io"
@@ -14,14 +13,19 @@ import (
 )
 
 type sensorbpfArgvVal struct {
-	_       structs.HostLayout
-	Args    [512]uint8
-	Nr      int64
-	StartNs uint64
-	Dirfd   int32
-	Flags   uint32
-	At      uint8
-	_       [7]byte
+	_          structs.HostLayout
+	Args       [512]uint8
+	Requested  [256]int8
+	Scope      uint64
+	Nr         int64
+	StartNs    uint64
+	Dirfd      int32
+	Flags      uint32
+	At         uint8
+	Limited    uint8
+	Argc       uint8
+	Incomplete uint8
+	_          [4]byte
 }
 
 type sensorbpfCgroupIdentity struct {
@@ -96,6 +100,13 @@ type sensorbpfSslReadStack struct {
 	}
 }
 
+type sensorbpfStateHintKey struct {
+	_      structs.HostLayout
+	Task   uint64
+	Birth  uint64
+	Cgroup uint64
+}
+
 type sensorbpfSyscallCtx struct {
 	_           structs.HostLayout
 	TaskStartNs uint64
@@ -136,15 +147,19 @@ type sensorbpfTlsStreamKey struct {
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
 	sensorbpfMapArgvBuild             = "argv_build"
+	sensorbpfMapArgvScope             = "argv_scope"
 	sensorbpfMapArgvScratch           = "argv_scratch"
 	sensorbpfMapCgroupNameScratch     = "cgroup_name_scratch"
 	sensorbpfMapCgroupNames           = "cgroup_names"
 	sensorbpfMapDrops                 = "drops"
 	sensorbpfMapEvents                = "events"
 	sensorbpfMapExitedGroups          = "exited_groups"
+	sensorbpfMapOpenScratch           = "open_scratch"
+	sensorbpfMapOrdinaryEvents        = "ordinary_events"
 	sensorbpfMapSslEpochs             = "ssl_epochs"
 	sensorbpfMapSslReadBufs           = "ssl_read_bufs"
 	sensorbpfMapSslReadExBufs         = "ssl_read_ex_bufs"
+	sensorbpfMapStateHints            = "state_hints"
 	sensorbpfMapSyscallCalls          = "syscall_calls"
 	sensorbpfMapTlsDiscoverySeen      = "tls_discovery_seen"
 	sensorbpfMapTlsSequences          = "tls_sequences"
@@ -179,14 +194,15 @@ const (
 	sensorbpfProgHandleSslWrite       = "handle_ssl_write"
 	sensorbpfProgHandleSslWriteEx     = "handle_ssl_write_ex"
 	sensorbpfProgHandleUnlink         = "handle_unlink"
+	sensorbpfVarLoopHelpers           = "loop_helpers"
+	sensorbpfVarSplitReads            = "split_reads"
 	sensorbpfVarTlsAutoDiscovery      = "tls_auto_discovery"
 	sensorbpfVarUnusedSensorEvent     = "unused_sensor_event"
 )
 
 // loadSensorbpf returns the embedded CollectionSpec for sensorbpf.
 func loadSensorbpf() (*ebpf.CollectionSpec, error) {
-	reader := bytes.NewReader(_SensorbpfBytes)
-	spec, err := ebpf.LoadCollectionSpecFromReader(reader)
+	spec, err := loadCompressedSensorBPF(_SensorbpfBytes)
 	if err != nil {
 		return nil, fmt.Errorf("can't load sensorbpf: %w", err)
 	}
@@ -263,15 +279,19 @@ type sensorbpfProgramSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type sensorbpfMapSpecs struct {
 	ArgvBuild         *ebpf.MapSpec `ebpf:"argv_build"`
+	ArgvScope         *ebpf.MapSpec `ebpf:"argv_scope"`
 	ArgvScratch       *ebpf.MapSpec `ebpf:"argv_scratch"`
 	CgroupNameScratch *ebpf.MapSpec `ebpf:"cgroup_name_scratch"`
 	CgroupNames       *ebpf.MapSpec `ebpf:"cgroup_names"`
 	Drops             *ebpf.MapSpec `ebpf:"drops"`
 	Events            *ebpf.MapSpec `ebpf:"events"`
 	ExitedGroups      *ebpf.MapSpec `ebpf:"exited_groups"`
+	OpenScratch       *ebpf.MapSpec `ebpf:"open_scratch"`
+	OrdinaryEvents    *ebpf.MapSpec `ebpf:"ordinary_events"`
 	SslEpochs         *ebpf.MapSpec `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.MapSpec `ebpf:"ssl_read_bufs"`
 	SslReadExBufs     *ebpf.MapSpec `ebpf:"ssl_read_ex_bufs"`
+	StateHints        *ebpf.MapSpec `ebpf:"state_hints"`
 	SyscallCalls      *ebpf.MapSpec `ebpf:"syscall_calls"`
 	TlsDiscoverySeen  *ebpf.MapSpec `ebpf:"tls_discovery_seen"`
 	TlsSequences      *ebpf.MapSpec `ebpf:"tls_sequences"`
@@ -281,6 +301,8 @@ type sensorbpfMapSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type sensorbpfVariableSpecs struct {
+	LoopHelpers       *ebpf.VariableSpec `ebpf:"loop_helpers"`
+	SplitReads        *ebpf.VariableSpec `ebpf:"split_reads"`
 	TlsAutoDiscovery  *ebpf.VariableSpec `ebpf:"tls_auto_discovery"`
 	UnusedSensorEvent *ebpf.VariableSpec `ebpf:"unused_sensor_event"`
 }
@@ -306,15 +328,19 @@ func (o *sensorbpfObjects) Close() error {
 // It can be passed to loadSensorbpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type sensorbpfMaps struct {
 	ArgvBuild         *ebpf.Map `ebpf:"argv_build"`
+	ArgvScope         *ebpf.Map `ebpf:"argv_scope"`
 	ArgvScratch       *ebpf.Map `ebpf:"argv_scratch"`
 	CgroupNameScratch *ebpf.Map `ebpf:"cgroup_name_scratch"`
 	CgroupNames       *ebpf.Map `ebpf:"cgroup_names"`
 	Drops             *ebpf.Map `ebpf:"drops"`
 	Events            *ebpf.Map `ebpf:"events"`
 	ExitedGroups      *ebpf.Map `ebpf:"exited_groups"`
+	OpenScratch       *ebpf.Map `ebpf:"open_scratch"`
+	OrdinaryEvents    *ebpf.Map `ebpf:"ordinary_events"`
 	SslEpochs         *ebpf.Map `ebpf:"ssl_epochs"`
 	SslReadBufs       *ebpf.Map `ebpf:"ssl_read_bufs"`
 	SslReadExBufs     *ebpf.Map `ebpf:"ssl_read_ex_bufs"`
+	StateHints        *ebpf.Map `ebpf:"state_hints"`
 	SyscallCalls      *ebpf.Map `ebpf:"syscall_calls"`
 	TlsDiscoverySeen  *ebpf.Map `ebpf:"tls_discovery_seen"`
 	TlsSequences      *ebpf.Map `ebpf:"tls_sequences"`
@@ -323,15 +349,19 @@ type sensorbpfMaps struct {
 func (m *sensorbpfMaps) Close() error {
 	return _SensorbpfClose(
 		m.ArgvBuild,
+		m.ArgvScope,
 		m.ArgvScratch,
 		m.CgroupNameScratch,
 		m.CgroupNames,
 		m.Drops,
 		m.Events,
 		m.ExitedGroups,
+		m.OpenScratch,
+		m.OrdinaryEvents,
 		m.SslEpochs,
 		m.SslReadBufs,
 		m.SslReadExBufs,
+		m.StateHints,
 		m.SyscallCalls,
 		m.TlsDiscoverySeen,
 		m.TlsSequences,
@@ -342,6 +372,8 @@ func (m *sensorbpfMaps) Close() error {
 //
 // It can be passed to loadSensorbpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type sensorbpfVariables struct {
+	LoopHelpers       *ebpf.Variable `ebpf:"loop_helpers"`
+	SplitReads        *ebpf.Variable `ebpf:"split_reads"`
 	TlsAutoDiscovery  *ebpf.Variable `ebpf:"tls_auto_discovery"`
 	UnusedSensorEvent *ebpf.Variable `ebpf:"unused_sensor_event"`
 }
@@ -430,5 +462,5 @@ func _SensorbpfClose(closers ...io.Closer) error {
 
 // Do not access this directly.
 //
-//go:embed sensorbpf_arm64_bpfel.o
+//go:embed sensorbpf_arm64_bpfel.o.gz
 var _SensorbpfBytes []byte

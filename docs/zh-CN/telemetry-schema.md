@@ -57,9 +57,10 @@ AgentProvenance 将应用上下文与运行时遥测关联。两类信息必须�
 |---|---|
 | `execve` | 非空字符串数组 `argv`，或 `command` |
 | `process_exit` / `thread_exit` | 数值型 `exit_code`，或 1 到 64 之间的整数 `exit_signal` |
-| `syscall_result` | `operation` 和数值型 `syscall_result` |
+| `syscall_result` | `operation` 和数值型 `syscall_result`。工作区内的 `agentprov.workspace_missing_lookup/v1` 要求有 `ENOENT`、经核实的父目录 inode 和查找的最后一个名称。 |
 | `access_control` | 审计 schema 版本、`mechanism`（`apparmor` 或 `seccomp`）、`audit_id` 和 `decision` |
 | `access_control_state` | `agentprovenance.access_control_state/v1`、观测区间、任务身份及独立的 `apparmor`／`seccomp` 状态 |
+| `workspace_read_coverage` | 采集 Run、固定的 cgroup、根目录 inode、挂载 ID 及计数。v2 增加分期预算，v3 增加独立的失败查找预算。[采集范围与限额](native-capture-spool.md#记录一个工作区的普通文件打开操作)。 |
 | `access_control_collection` | `agentprovenance.audit_collection/v1`、采集器标识、来源范围、状态、断点和计数 |
 | `process_observed` | 数值型 `pid` |
 | `file_open` / `file_write` / `secret_path` | 非空且不含 NUL 的 `path` 或 `file`，允许主机绝对路径 |
@@ -67,6 +68,8 @@ AgentProvenance 将应用上下文与运行时遥测关联。两类信息必须�
 | `abnormal_process_tree` | 数值型 `pid`，或 `command` |
 | `policy_verdict` | `decision` 或 `verdict` |
 | `resource_pressure` | `resource` 或 `signal` |
+
+对 `workspace_capture_scope`，图谱校验会核对原生证据、接收方指定的 Run 和实际 cgroup。这类记录只归到 Run，不需要工具执行绑定。若记录额外声称属于某个工具调用、尝试或应用进程，校验会报错；签名导入后沿用同一规则。
 
 下列事件携带相应字段，但当前未实施上述严格的必填正文检查：
 
@@ -443,6 +446,8 @@ agentprov telemetry ingest \
 
 关联器依次检查应用进程 ID、内核进程生命周期 ID、作用域相容的 PID，最后回退到 cgroup／容器作用域。各层均使用事件的采集时间校验绑定窗口；提供了应用进程 ID 或生命周期 ID 时，跳过裸 PID 回退。cgroup／容器匹配保留共同的 Run、Session 和 Attempt，工具调用及应用进程身份通过更精确的证据关联。
 
+在共享 cgroup 或容器中登记一次进程启动，只覆盖该进程。其他原生进程，或与该次尝试不符的 PID，只保留候选绑定 ID，不归入该 Run。有内核父子身份记录的子进程可继承有效父进程的控制面调用，另有派单冲突时除外。专属的 `record` cgroup 和 Kubernetes 工作负载登记仍覆盖整个范围。纯范围查询及同时缺少生命周期和尝试标识的旧版输入保留原有范围查询语义。
+
 时间重叠的绑定一起参与判断。有冲突时只保留共同的执行作用域；Run 也冲突时保持未归属。事件保存的关联信息和 `telemetry correlations` 报告按需包含 `scope_only`、`ambiguous`、`candidate_count`，以及最多 32 个按 ID 排序的 `candidate_binding_ids`。即使诊断列表被缩短，全部有效候选仍参与判断。报告状态区分 `scope_only`（仅作用域）、`ambiguous`（有歧义）、`resolved`（已关联）、`provided`（直接提供）和 `unresolved`（未关联）。
 
 关联结果随事件保存，后续修改绑定不会在打开报告时替换当时的结果。已有事件和签名 Bundle 保留原来的关联信息。
@@ -450,6 +455,44 @@ agentprov telemetry ingest \
 原生生命周期绑定包含已记录的 `host_id`。父进程继承和退出使用同一主机及规范化的 boot／PID／启动时间身份；只有数字 PID 的退出记录不关闭原生生命周期绑定。旧采集缺少主机身份时继续使用 boot 身份，与带主机的绑定分开。
 
 Hook 到运行时的分析规则为 `agentprov.command_time_process/v3`。命令和时间匹配后，后续事件还须保持已采集的进程生命周期。原生子进程继承核对父进程的确切生命周期、主机、启动实例和出生先后。生命周期缺失或冲突时，不用复用的 PID 补齐。没有原生生命周期的来源继续使用受作用域和时间限制的启发式关联。
+
+原生 Linux 传感器使用 `agentprov.native_process_generation/v1` 跟踪一次性 shell：即使 shell 换成了另一个程序，只要启动记录唯一，且主机、内核启动批次、cgroup、PID 和进程出生身份一致，后续事件仍可追到原工具调用。图谱保留原有 v3 关系，并引用此次启动记录。遇到归属冲突、作用域变化、进程退出或工具返回时，停止继承。此规则给出调用级推断，执行尝试须有独立回执。
+
+Claude Code 的原生 `Bash` 调用还可通过 `agentprov.claude_shell_launch/v1` 找回：即使 shell 包装脚本被截断，只要会话和调用唯一，采集器记录了客户端、shell 和实际执行程序的父子关系，且子程序的完整参数与声明一致，就能追到这次调用。打开关系可查看三条进程启动记录。出现竞争调用、进程换代或 PID 复用时放弃这条推断。这里显示工具调用，重试次数另看尝试证据。
+
+参数被截断时，`agentprov.claude_shell_launch/v2` 可以用内核安装参数时留下的摘要核对完整命令。第 3 版处理另一种情况：内置的 `Read` 与 `Bash` 同时运行。两次调用的原始输入都须来自同一份会话记录且能核验，子程序参数还须完整并单独匹配命令。第二条命令或未知工具依然按冲突处理。
+
+`agentprov.workspace_missing/v1` 处理末级路径查找失败（`ENOENT`）。父子进程的生命周期须完整，查找前后还须有同一线程上已归属该命令的记录。关联后仍保留查找失败的结果，启动与重试次数另按各自的证据统计。
+
+Codex 命令首次返回时，进程有时还在运行。`agentprov.codex_terminal_continuation/v1` 用同一进程的出生身份及终端会话回执追踪后续操作：每次轮询都须明确发送空输入，最后一次须收到退出结果。归属记在原始启动调用上；用户输入新内容、会话号复用、回执缺失或采集不完整时停止这条推断。两档采集均保留会话号和结果头里的状态，不在这些字段里复制终端输入或输出。从调用上的 `native_terminal_receipt` 关系可查看对应的启动、轮询和返回记录。
+
+### 执行归因
+
+例如，采集器记录了哪个进程写入文件。要查出是哪次工具调用启动了这个进程，还需要核对派单和启动记录。在保存这次运行的本地数据目录中执行：
+
+```sh
+agentprov doctor --run "$RUN" --json
+agentprov telemetry correlations --event "$EVENT" --json
+```
+
+第一条命令分页检查已保存事件。各原因码按涉及的记录数统计，审计记录单独计数。要查实际丢失的操作数量，请看采集计数器。空结果表示没有匹配的记录。第二条命令还会检查接收方在本地信任的执行器回执。离线阅读时只使用选区内的证据。
+
+`attribution` 使用规则 `agentprov.execution_attribution/v1`。每一跳分别记录两端身份、来源、核验状态、规则和证据引用。执行机制、调用方式、执行位置相互独立。例如，远端命令可以通过 RPC 派发，由子进程执行。没有依据的字段留空。
+
+跨环境查询的 `attribution` 到目标 Run 为止。可选的 `launch_attribution` 根据签名检查点、启动记录和独立内核出生事件，连接到受控根进程。可选的 `provider.attribution` 单独记录服务商声明的归因。命令退出状态和采集覆盖另行查看。
+
+摘要采用整条链中证据最弱的一环。显示优先级从高到低为：证据冲突、未知、有歧义、推断、已绑定、已核验。查看 `hops` 可了解每一跳的依据，`match` 保留其他候选，`native_launch` 记录实际启动的进程。来源分为独立观测、执行器回执、运行框架报告、服务商回执、Agent 声明和规则推断。例如，进程生命周期已核验，工具归属仍可能是推断。每一跳的核验状态与证据包的签名信任分别判断。查询时使用已有记录生成摘要，旧签名包保持原样，后补的绑定不追认为当时的派单。
+
+| 原因码 | 建议核查 |
+| --- | --- |
+| `missing_execution_identity` | 进程实例身份或交接中缺失的一端 |
+| `shared_worker` | 哪些调用共用了同一执行器 |
+| `missing_dispatch_receipt` | 派单声明和接收方回执是否齐全 |
+| `ambiguous_candidates` | 哪些候选同时符合条件 |
+| `lifecycle_conflict` | 进程代次和归属声明是否冲突 |
+| `clock_uncertainty` | 来源时钟的分辨率和时间戳精度 |
+| `capture_budget_exhausted` | 工作区文件读取的各项预算计数 |
+| `telemetry_degraded` | 丢失、编码、聚合和队列计数 |
 
 ### 运行时进程图身份
 
@@ -487,6 +530,9 @@ agentprov telemetry correlations --event <event_id> --json
 
 `telemetry ingest-jsonl --json` 同时返回批次和逐行接收证据。`receiver_summary` 汇总检测到的格式、标准化事件类型、身份键、已关联与未关联行、跳过行和失败行。`row_results` 记录行号、格式、事件类型、来源、原始事件标识、身份键、关联方法，以及跳过或失败原因。
 
+同一份输入含有多个 Run 或外部进程的事件时，节点保存完整输入回执，每个 Run 只保存属于自己的有序事件清单。在 `telemetry batches --run` 中，`source_batch_id` 指向节点的输入回执，`file_sha256` 对应原始输入，`event_ids_sha256` 只覆盖当前 Run 的事件标识。Run 内的计数只统计已归属的成员；无法归属的输入错误保留在节点回执中。单 Run 导出只携带该 Run 的清单。
+这项处理适用于新入库的数据。已签名的历史包保留原始清单和校验结果。
+
 默认还会对写入事件运行策略评估。访问云元数据地址、私有网段和敏感路径等事件，可生成 `policy_decisions`、`risk_signals`、`response_actions`、图边和时间线记录。返回结果包含 `policy_decisions` 和 `policy_decision_ids`。使用 `--no-policy` 可关闭策略评估，保留标准化、关联和存储。
 
 `telemetry correlations --json` 解释标准化事件为何归属于某个执行作用域或工具调用，包括原始运行时身份、已解析的应用上下文、匹配绑定、使用的 `pid`、`container_id`、`cgroup_id`、`time` 等键、置信值、时间窗口及进一步查询的引用。
@@ -505,9 +551,10 @@ agentprov telemetry correlations --event <event_id> --json
 
 原生传感器位于 `internal/sensor` 和 `cmd/agentprov-sensor`，支持 Linux amd64、arm64。其 JSONL 经原生事件映射后，进入与其他来源共用的关联、策略和风险流程。
 
-接收流程保留 TLS 观察记录。`launch` 封存时，或执行 `graph materialize-llm --run <id>` 时，按 `agentprov.tls_connection_exchange/v2` 分析已保存消息：
+接收流程保留 TLS 观察记录。`launch` 封存时，或执行 `graph materialize-llm --run <id>` 时，按 `agentprov.tls_connection_exchange/v4` 分析已保存消息：
 
 - HTTP/2 按 `connection_id` 与 `stream_id` 配对唯一的请求和最终响应，支持并发流和乱序入库。
+  只截断正文或用二进制编码保存正文时，仍可按已解码的流身份配对。帧序列缺失或头部解码失败时，配对保持未知。只有完整的文本响应才用于提取工具命令。历史关系保留原规则版本。
 - HTTP/1.x 按采集时间检查同一采集代次内完整、严格交替的请求／响应序列。流水线重叠、相同时间、重复响应和序列缺口保留为歧义；消息截断，或已保存的 Run 采集报告记录丢失／积压时，停用串行推断。
 - 两条路径都检查采集来源、进程和作用域相容性、头部解码状态及请求响应时间。连接或流身份缺失时保持未知，不用最近 PID 事件或旧配对边填补身份。临时响应与最终响应分开保留。
 - 采集来源由最强的已记录主机身份与启动实例共同确定。明确的主机或启动身份冲突时不配对；相同 boot 不覆盖不同主机，包装层之间身份不一致时保持未知。
@@ -560,3 +607,23 @@ v4 规则也将已保存的 journal 接收时间用于进程生命周期候选�
 接收之后才启动的进程被排除，PID 重用产生多个候选时仍显示歧义。
 原审计时间窗口保留，使用接收时间的进程关联标记为
 `host_boot_lifetime_to_journal_receipt`。
+
+## v1.1 执行归因记录与信任边界
+
+### 进程内 T2 交接回执（`agentprov.runtime_t2_handoff/v1`）
+
+Python（`agentprov.t2_handoff` / `agentprov.preload`）与 Go（`pkg/runtimehandoff`）输出 `agentprov.runtime_t2_handoff/v1` JSONL 回执，记录线程级执行时间窗（`run_id`、`tool_call_id`、可选 `attempt_id`、`runtime`、`pid`、`tid`、`monotonic_start_ns`、`monotonic_end_ns`、`operation` 及可选 `path`/`result`）。
+
+- 使用 `agentprov telemetry import-runtime-handoff --local-pin` 导入时，会将回执 SHA-256 写入不导出的本地表 `local_runtime_t2_pins`：第 1 跳可断言 `bound / executor_attested`，第 2 跳须匹配独立 eBPF 事件（`source` 为 `agentprov_ebpf` 或 `ebpf`）方可断言 `verified / independently_witnessed`。
+- 未锚定的外部导入最高降级为 `inferred / harness_reported`（诊断码 `missing_dispatch_receipt`）。
+- 回执被篡改、缺失或选择性裁剪时，在查询、图谱透镜和选择性回放导出中均失败封闭降级为 `unknown`。
+
+### Node Worker 观测字段（`worker_observation`）
+
+查询接口及 `get_attribution` 在受限 libuv worker 探针（`internal/sensor/uvhandoff`）观测到的事件上返回 `worker_observation`，包含 `tid`、`thread_start_ticks`、`syscall_monotonic_ns`、`fd`、`open_flags`、`write_intent`、`operation`（`openat` 或 `openat_write`）、`generation` 与 `in_worker`。
+
+### 跨仓绑定隔离与图谱透镜边
+
+- **跨仓导入隔离（`local_imported_runs`）**：取证包导入时会将导入的 `run_id` 登记在不导出的本地表 `local_imported_runs` 中。未指定 `run_id` 的绑定查询（`RawIdentity.RunID == ""`）会自动排除已导入运行，防止外部取证包串入本机实时归因窗口。
+- **远端交付信任隔离**：`DeliveryReceiver.Receive` 在接收远端目标包时会直接拒收夹带的 `execution_source_admission` 或 `execution_provider_statement` 行。
+- **文件图谱透镜边**：`file-artifact` 溯源透镜除常规文件边外，还会透出 `UVEdge`（libuv worker 文件打开）与 `ResidentFileEdge`（常驻执行器文件写入/下载）。

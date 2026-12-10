@@ -1,0 +1,302 @@
+{
+  "encoding": {
+    "ordinary_mib": 16,
+    "enoent_mib": 4,
+    "before": "acd0077d",
+    "after": "d0e76598",
+    "trials": [
+      {
+        "trial": "1-A",
+        "truth": [
+          36864,
+          12288
+        ],
+        "retained": [
+          33165,
+          2353
+        ],
+        "byte_excluded": [
+          3699,
+          9935
+        ]
+      },
+      {
+        "trial": "2-B",
+        "truth": [
+          36864,
+          12288
+        ],
+        "retained": [
+          33186,
+          12288
+        ],
+        "byte_excluded": [
+          3678,
+          0
+        ]
+      },
+      {
+        "trial": "3-B",
+        "truth": [
+          36864,
+          12288
+        ],
+        "retained": [
+          33000,
+          12288
+        ],
+        "byte_excluded": [
+          3864,
+          0
+        ]
+      },
+      {
+        "trial": "4-A",
+        "truth": [
+          36864,
+          12288
+        ],
+        "retained": [
+          33053,
+          2353
+        ],
+        "byte_excluded": [
+          3811,
+          9935
+        ]
+      }
+    ]
+  },
+  "slots": {
+    "ordinary_mib": 16,
+    "enoent_mib": 4,
+    "workload": {
+      "blocks": 12288,
+      "missing": 12288,
+      "open": 36864,
+      "packages": 512,
+      "pause_us": 175,
+      "workers": 4
+    },
+    "order": [
+      "A",
+      "B",
+      "C",
+      "C",
+      "B",
+      "A"
+    ],
+    "builds": {
+      "A": "d0e76598",
+      "B": "70e2a47c",
+      "C": "b7c798b9"
+    },
+    "trials": [
+      {
+        "trial": 1,
+        "arm": "A",
+        "open": {
+          "truth": 36864,
+          "retained": 33057,
+          "byte_budget_excluded": 3807,
+          "monotonic_mismatches": 0,
+          "data_bytes": 14679712
+        },
+        "missing": {
+          "truth": 12288,
+          "retained": 12288,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 2557478
+        }
+      },
+      {
+        "trial": 2,
+        "arm": "B",
+        "open": {
+          "truth": 36864,
+          "retained": 34383,
+          "byte_budget_excluded": 2481,
+          "monotonic_mismatches": 0,
+          "data_bytes": 14679709
+        },
+        "missing": {
+          "truth": 12288,
+          "retained": 12288,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 2541140
+        }
+      },
+      {
+        "trial": 3,
+        "arm": "C",
+        "open": {
+          "truth": 36864,
+          "retained": 36864,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 9298430
+        },
+        "missing": {
+          "truth": 12288,
+          "retained": 12288,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 2528062
+        }
+      },
+      {
+        "trial": 4,
+        "arm": "C",
+        "open": {
+          "truth": 36864,
+          "retained": 36864,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 8892210
+        },
+        "missing": {
+          "truth": 12288,
+          "retained": 12288,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 2507324
+        }
+      },
+      {
+        "trial": 5,
+        "arm": "B",
+        "open": {
+          "truth": 36864,
+          "retained": 34599,
+          "byte_budget_excluded": 2265,
+          "monotonic_mismatches": 0,
+          "data_bytes": 14679519
+        },
+        "missing": {
+          "truth": 12288,
+          "retained": 12288,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 2508807
+        }
+      },
+      {
+        "trial": 6,
+        "arm": "A",
+        "open": {
+          "truth": 36864,
+          "retained": 33054,
+          "byte_budget_excluded": 3810,
+          "monotonic_mismatches": 0,
+          "data_bytes": 14679688
+        },
+        "missing": {
+          "truth": 12288,
+          "retained": 12288,
+          "byte_budget_excluded": 0,
+          "monotonic_mismatches": 0,
+          "data_bytes": 2499753
+        }
+      }
+    ]
+  },
+  "wire13": {
+    "candidate": "b7c798b9",
+    "baseline": "db07d69",
+    "pairs": [
+      {
+        "block": 0,
+        "release_cpu_s": 0.48484,
+        "default_cpu_s": 0.446585,
+        "release_bytes": 89015,
+        "default_bytes": 120414
+      },
+      {
+        "block": 1,
+        "release_cpu_s": 0.644508,
+        "default_cpu_s": 0.376177,
+        "release_bytes": 82237,
+        "default_bytes": 130090
+      },
+      {
+        "block": 2,
+        "release_cpu_s": 0.448605,
+        "default_cpu_s": 0.46162699999999995,
+        "release_bytes": 90950,
+        "default_bytes": 130087
+      },
+      {
+        "block": 3,
+        "release_cpu_s": 0.449754,
+        "default_cpu_s": 0.504267,
+        "release_bytes": 81276,
+        "default_bytes": 127193
+      },
+      {
+        "block": 4,
+        "release_cpu_s": 0.465514,
+        "default_cpu_s": 0.447073,
+        "release_bytes": 83206,
+        "default_bytes": 125259
+      },
+      {
+        "block": 5,
+        "release_cpu_s": 0.41486,
+        "default_cpu_s": 0.47629699999999997,
+        "release_bytes": 85140,
+        "default_bytes": 130091
+      },
+      {
+        "block": 6,
+        "release_cpu_s": 0.416944,
+        "default_cpu_s": 0.405738,
+        "release_bytes": 85132,
+        "default_bytes": 129126
+      },
+      {
+        "block": 7,
+        "release_cpu_s": 0.469587,
+        "default_cpu_s": 0.4544369999999999,
+        "release_bytes": 89017,
+        "default_bytes": 128151
+      },
+      {
+        "block": 8,
+        "release_cpu_s": 0.385588,
+        "default_cpu_s": 0.49105899999999997,
+        "release_bytes": 88045,
+        "default_bytes": 128150
+      },
+      {
+        "block": 9,
+        "release_cpu_s": 0.43666499999999997,
+        "default_cpu_s": 0.33594599999999997,
+        "release_bytes": 82238,
+        "default_bytes": 125255
+      },
+      {
+        "block": 10,
+        "release_cpu_s": 0.45976799999999995,
+        "default_cpu_s": 0.48154199999999997,
+        "release_bytes": 87079,
+        "default_bytes": 130091
+      },
+      {
+        "block": 11,
+        "release_cpu_s": 0.423521,
+        "default_cpu_s": 0.408158,
+        "release_bytes": 87073,
+        "default_bytes": 129122
+      }
+    ],
+    "flood": {
+      "truth": 600,
+      "seen": 600,
+      "duplicate": 0,
+      "identity_conflict": 0,
+      "wrong_result": 0
+    }
+  }
+}

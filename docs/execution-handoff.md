@@ -189,6 +189,16 @@ Buffered TLS is reported without flushing live connections. Probe limitations
 remain in the saved capabilities. Historical version-1 reports keep their
 original shared-prefix interpretation.
 
+For native controlled execution on Linux, `root_launch` in the capture report
+links the saved successful start to a kernel fork in that collector's interval
+and owned cgroup. Host, boot, PID and the kernel's monotonic birth time identify
+the root lifetime. The launch window records the executor's before/after
+observations, not an estimated birth. `launch_attribution` in the execution-links
+query adds this lifetime to the source call and target attempt. If the receiving
+store lacks either of the two event references, the launch is unknown, while
+the original target-Run attribution remains available. Historical deliveries,
+non-native backends and executions without a matched fork omit the receipt.
+
 Execution success and receipt acknowledgment remain separate from capture state.
 If the executor restarts during draining, it preserves the command result and
 saved boundary, marks capture incomplete, and does not repeat the command.

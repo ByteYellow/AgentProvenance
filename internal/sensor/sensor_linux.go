@@ -30,7 +30,9 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/i18n"
 	"github.com/byteyellow/agentprovenance/internal/tlsintent"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
+	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
@@ -56,11 +58,23 @@ const (
 	eventThreadExit    = 16
 	eventSSLCheckpoint = 17
 	eventTLSDiscovery  = 18
+	eventStateHint     = 20
 )
 
 type sensorTracepoint struct {
 	group, name string
 	prog        *ebpf.Program
+}
+
+func configureProbeLoops(spec *ebpf.CollectionSpec) error {
+	var helpers uint32
+	if features.HaveProgramHelper(ebpf.TracePoint, asm.FnLoop) == nil {
+		helpers |= 1
+	}
+	if features.HaveProgramHelper(ebpf.Kprobe, asm.FnLoop) == nil {
+		helpers |= 2
+	}
+	return setSensorVariable(spec, "loop_helpers", helpers)
 }
 
 // RunWithOptions loads the configured eBPF probes and writes normalized JSONL
@@ -69,6 +83,19 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	if err := ValidatePlacement(opts.Placement); err != nil {
 		return err
 	}
+	if err := opts.WorkspaceReads.Validate(); err != nil {
+		return err
+	}
+	managedWorkspace := opts.WorkspaceScopes != nil
+	if managedWorkspace {
+		if opts.WorkspaceReads.enabled() || opts.WorkspaceReads.Profile != "" {
+			return errors.New("cannot combine fixed and executor workspace read capture")
+		}
+		opts.WorkspaceReads = WorkspaceReadOptions{Profile: WorkspaceBalanced, MissingMaxBytes: workspaceMissingDefaultBytes, implicitMissing: true}
+	} else {
+		opts.WorkspaceReads = opts.WorkspaceReads.WithDefaults()
+	}
+	readMode := opts.splitReadMode()
 	if len(opts.TLSTargets) > 1024 {
 		return fmt.Errorf("at most 1024 known TLS targets are allowed")
 	}
@@ -85,10 +112,22 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	}
 
 	var objs sensorbpfObjects
+	// CO-RE relocations and fentry/fexit target lookup use the same vmlinux.
+	loadOptions := ebpf.CollectionOptions{Cache: btf.NewCache()}
 	var procfs *procfsResolver
 	spec, err := loadSensorbpf()
 	if err == nil {
+		err = configureProbeLoops(spec)
+	}
+	if err == nil {
 		spec.Maps["events"].MaxEntries = uint32(opts.RingBufferMiB << 20)
+		if readMode != 0 {
+			spec.Maps["events"].MaxEntries /= 2
+			spec.Maps["ordinary_events"].MaxEntries = spec.Maps["events"].MaxEntries
+			err = setSensorVariable(spec, "split_reads", readMode)
+		} else {
+			spec.Maps["ordinary_events"].MaxEntries = uint32(os.Getpagesize())
+		}
 	}
 	if err == nil {
 		procfs, err = configureProcfsNamespace(spec)
@@ -101,18 +140,6 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 		err = setSensorVariable(spec, "tls_auto_discovery", enabled)
 		if err == nil {
-			// Share the kernel BTF across CO-RE programs in this collection.
-			var loadOptions ebpf.CollectionOptions
-		programs:
-			for _, program := range spec.Programs {
-				iterator := program.Instructions.Iterate()
-				for iterator.Next() {
-					if btf.CORERelocationMetadata(iterator.Ins) != nil {
-						loadOptions.Programs.KernelTypes, _ = btf.LoadKernelSpec()
-						break programs
-					}
-				}
-			}
 			err = spec.LoadAndAssign(&objs, &loadOptions)
 		}
 	}
@@ -215,13 +242,44 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		dns.Reason = strings.Join(dnsErrors, "; ")
 	}
 	reporter.add(dns)
-	rd, err := ringbuf.NewReader(objs.Events)
+	// Some kernels inline open_last_lookups. Keep fd_install capture on
+	// these kernels, but never downgrade an expressly requested probe.
+	if opts.WorkspaceReads.implicitMissing {
+		kernel, err := loadOptions.Cache.Kernel()
+		if err != nil && !managedWorkspace {
+			return fmt.Errorf("resolve workspace lookup target: %w", err)
+		}
+		var lookup *btf.Func
+		if err != nil || errors.Is(kernel.TypeByName("open_last_lookups", &lookup), btf.ErrNotFound) {
+			opts.WorkspaceReads.MissingMaxBytes = 0
+			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Status: "unsupported", Reason: "open_last_lookups missing from kernel BTF"})
+		}
+	}
+	ws, err := startWorkspaceReads(opts.WorkspaceReads, managedWorkspace, &objs, loadOptions)
+	if err != nil {
+		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: !managedWorkspace, Status: "failed", Reason: capabilityFailure(err)})
+		if !managedWorkspace {
+			return err
+		}
+		reporter.workspace = &WorkspaceReadCapability{Mode: "executor_scope_unavailable"}
+	}
+	if ws != nil {
+		links = append(links, ws.links...)
+		defer func() { _ = detachProbes(); ws.close() }()
+		reporter.workspace = ws.capability()
+		if ws.pathLookup.Name != "" {
+			reporter.add(ws.pathLookup)
+		}
+		reporter.add(ProbeCapability{Name: "workspace_read_open", Category: "workspace", Required: !managedWorkspace, Status: "attached"})
+		if ws.config.MissingMaxBytes > 0 {
+			reporter.add(ProbeCapability{Name: "workspace_missing_lookup", Category: "workspace", Required: !opts.WorkspaceReads.implicitMissing, Status: "attached"})
+		}
+	}
+	input, err := newSensorInput(&objs, readMode != 0, opts.Checkpointer != nil)
 	if err != nil {
 		return i18n.Errorf("open ringbuf: %w", err)
 	}
-	defer rd.Close()
-	records, readResult, stopRecords := readSensorEvents(rd)
-	defer stopRecords()
+	defer input.stop()
 
 	ctx, stop := sensorContext(opts)
 	defer stop()
@@ -248,10 +306,10 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			// so shutdown drains a finite tail even on a continuously busy node.
 			shutdownErr = stopProducers()
 			if shutdownErr == nil {
-				shutdownErr = rd.Flush()
+				shutdownErr = input.flush()
 			}
 			if shutdownErr != nil {
-				_ = rd.Close()
+				input.closeReaders()
 			}
 		case <-stopReader:
 		}
@@ -284,7 +342,7 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 		if err := enc.Encode(v); err != nil {
 			writeErr = i18n.Errorf("write sensor event: %w", err)
-			_ = rd.Close()
+			input.closeReaders()
 		}
 	}
 	states := newStateSampler(opts, accesscontrol.ReadTask, emit)
@@ -297,6 +355,47 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		}
 	}()
 
+	if ws != nil && ws.fixed == nil {
+		ws.setEmit(emit)
+		defer ws.flush(0, emit)
+	}
+	if ws != nil && ws.fixed != nil {
+		fixed := ws.fixed
+		defer func() {
+			fixed.flushScan(emit)
+			if err := stopProducers(); err != nil {
+				return // the supervisor records the detach error
+			}
+			ref, err := ws.kernelScope(fixed)
+			if err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("read workspace capture accounting: %w", err))
+				return
+			}
+			m := fixed.coverage(ref)
+			if fixed.config.Split() {
+				var total, ordinary uint64
+				if err := errors.Join(objs.Drops.Lookup(uint32(0), &total), objs.Drops.Lookup(uint32(1), &ordinary)); err != nil {
+					runErr = errors.Join(runErr, fmt.Errorf("read capture lane losses: %w", err))
+					return
+				}
+				m["schema_version"] = WorkspaceLaneCoverageSchema
+				if fixed.config.Profile == WorkspaceBalanced {
+					m["schema_version"] = WorkspaceBalancedCoverageSchema
+					if fixed.batches > 0 {
+						m["schema_version"] = WorkspaceBatchCoverageSchema
+						m["open_wire_records"], m["open_batches"] = fixed.wireRecords, fixed.batches
+					}
+				}
+				m["capture_profile"] = fixed.config.Profile
+				m["protected_failures"], m["ordinary_failures"] = total-ordinary, ordinary
+				m["protected_queue_peak"], m["ordinary_queue_peak"] = input.lanes[0].peak, input.lanes[1].peak
+				m["out_of_order_records"], m["codec_errors"] = input.late, fixed.codecErrors
+				m["uncompressed_bytes"] = fixed.uncompressed
+				m["aggregate_groups"], m["aggregate_suppressed"] = fixed.groups, fixed.collapsed
+			}
+			emit(m)
+		}()
+	}
 	// Surface ring-buffer drops as a coverage-gap event so a loaded sensor is
 	// never silently blind.
 	done := make(chan struct{})
@@ -333,16 +432,17 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 	}
 	defer reportTLSLoss(true)
 	if opts.Checkpointer != nil {
-		marker, err := newKernelCheckpointer(objs.Events)
-		if err != nil {
-			return fmt.Errorf("prepare sensor checkpoint: %w", err)
-		}
-		if err := opts.Checkpointer.bind(marker.inject); err != nil {
-			marker.close()
+		if err := opts.Checkpointer.bind(input.inject); err != nil {
 			return err
 		}
-		defer func() { opts.Checkpointer.stop(); marker.close() }()
+		defer opts.Checkpointer.stop()
 		reporter.add(ProbeCapability{Name: "capture_checkpoint", Category: "buffer", Required: true, Status: "attached"})
+	}
+	if managedWorkspace && ws != nil {
+		if err := opts.WorkspaceScopes.bind(ws.enroll); err != nil {
+			return err
+		}
+		defer opts.WorkspaceScopes.unbind()
 	}
 	prepareBoundary := func(ctx context.Context, b *CaptureBoundary, callback func(CaptureBoundary) error) error {
 		if err := states.flush(ctx); err != nil {
@@ -373,12 +473,21 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 		opts.OnReady()
 	}
 	var decoded uint64
+	var scanTimer *time.Timer
+	defer func() {
+		if scanTimer != nil {
+			scanTimer.Stop()
+		}
+	}()
 	// Drain independently of JSON/procfs work. The queue is bounded and blocks
 	// when full: overload remains visible through the kernel drop counter.
 	for {
-		e, ok := <-records
-		if !ok {
-			err := <-readResult
+		e, err := input.next()
+		if err == errBatchDue {
+			ws.flush(0, emit)
+			continue
+		}
+		if err != nil {
 			if errors.Is(err, ringbuf.ErrClosed) || errors.Is(err, ringbuf.ErrFlushed) {
 				encMu.Lock()
 				err = writeErr
@@ -388,6 +497,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			return i18n.Errorf("read sensor ring buffer: %w", err)
 		}
 		if e.Kind == eventCaptureBoundary {
+			if ws != nil {
+				ws.flush(0, emit)
+			}
 			opts.Checkpointer.consume(e.Conn, CaptureBoundary{KernelTimeNS: e.KtimeNs, DecodedRecords: decoded}, prepareBoundary)
 			continue
 		}
@@ -395,13 +507,30 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 
 		task := procfs.resolve(e)
 		procfs.publish(reporter, false)
+		if e.Kind == eventWorkspaceOpen {
+			if ws != nil {
+				pending := ws.receive(e, resolver, task, emit)
+				// Arm once from the first pending read, never delay a
+				// checkpoint or reset the deadline on every arrival.
+				if input.batchDeadline == nil && pending {
+					const wait = 5 * time.Millisecond
+					if scanTimer == nil {
+						scanTimer = time.NewTimer(wait)
+					} else {
+						scanTimer.Reset(wait)
+					}
+					input.batchDeadline = scanTimer.C
+				}
+			}
+			continue
+		}
 		if states != nil && task.PID != 0 && task.PID != uint32(os.Getpid()) && e.Kind != eventExit && e.Kind != eventThreadExit {
-			states.offer(stateTarget{pid: task.PID, tid: task.TID, start: e.ThreadStartNs, cgroup: e.CgroupId, triggeredAt: eventTimestamp(e)}, time.Now())
+			states.offer(stateTarget{pid: task.PID, tid: task.TID, start: e.ThreadStartNs, cgroup: e.CgroupId, triggeredAt: captureWallSample(e).timestamp()}, time.Now())
 		}
 		if opts.AutoTLS && task.PID != 0 && task.PID != uint32(os.Getpid()) && tlsDiscoveryEvent(e) {
 			tlsWake.offer(task.PID, e.ProcessStartNs, e.Kind == eventExec, e.Kind == eventOpen || e.Kind == eventTLSDiscovery, time.Now())
 		}
-		if e.Kind == eventTLSDiscovery {
+		if e.Kind == eventTLSDiscovery || e.Kind == eventStateHint {
 			continue
 		}
 		if e.Kind == eventSSL || e.Kind == eventSSLRead || e.Kind == eventSSLCheckpoint {
@@ -428,6 +557,9 @@ func RunWithOptions(out io.Writer, opts Options) (runErr error) {
 			reportTLSLoss(false)
 		}
 		if e.Kind == eventExit {
+			if ws != nil && e.CgroupId != 0 {
+				ws.flush(e.CgroupId, emit)
+			}
 			for _, msg := range reasm.EndProcess(e.Pid, e.ProcessStartNs, false) {
 				emit(tlsMessageMap(msg, e, resolver, task))
 			}
@@ -486,7 +618,6 @@ func tlsMessageMap(msg tlsintent.Message, e sensorbpfSensorEvent, resolver *cgro
 		"ppid":            e.Ppid,
 		"cgroup_id":       strconv.FormatUint(e.CgroupId, 10),
 		"container_id":    containerID,
-		"timestamp":       eventTimestamp(e),
 		"comm":            cstr(e.Comm[:]),
 		"event_type":      etype,
 		"data":            string(msg.Body),
@@ -494,6 +625,7 @@ func tlsMessageMap(msg tlsintent.Message, e sensorbpfSensorEvent, resolver *cgro
 		"protocol":        msg.Protocol,
 		"headers_decoded": msg.DataKind == "" || msg.DataKind == tlsintent.DataHTTPBody,
 	}
+	captureWallSample(e).writeTo(ev)
 	if msg.CaptureGap != "" {
 		kind := msg.DataKind
 		if kind == "" {
@@ -799,9 +931,9 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 		"ppid":         e.Ppid,
 		"cgroup_id":    strconv.FormatUint(e.CgroupId, 10),
 		"container_id": containerID,
-		"timestamp":    eventTimestamp(e),
 		"comm":         cstr(e.Comm[:]),
 	}
+	captureWallSample(e).writeTo(ev)
 	addProcessIdentity(ev, e)
 	addSyscallIdentity(ev, e)
 	addProcfsIdentity(ev, task)
@@ -820,11 +952,7 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 	case eventExec:
 		ev["event_type"] = "execve"
 		ev["path"] = cstr(e.Path[:])
-		if argv, limited := capturedArgs(e.Args[:]); len(argv) > 0 {
-			ev["command"] = strings.Join(argv, " ")
-			ev["argv"] = argv
-			ev["argv_truncated"] = limited
-		}
+		addExecArgs(ev, &e.Args, e.Daddr, e.Dport)
 	case eventConnect:
 		ev["event_type"] = "network_connect"
 		ev["observation_stage"] = "attempt"
@@ -834,6 +962,13 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 			ev["event_type"] = "syscall_result"
 			if e.SyscallKind == eventConnect {
 				addSocketDestination(ev, e)
+			} else {
+				if e.SyscallNr == unix.SYS_EXECVE {
+					ev["syscall_name"] = "execve"
+				}
+				if requested := cstr(e.Path[:]); requested != "" && workspaceText(requested) {
+					ev["path"], ev["path_observation"] = requested, "requested_executable_at_entry"
+				}
 			}
 			addSyscallResult(ev, e)
 			break
@@ -849,6 +984,14 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 		if mode == "read" && !sensitiveReadPath(path) {
 			return nil
 		}
+		// The open probe's read bit also covers path-only descriptors. Keep
+		// their original attempt/result pairing without claiming byte access.
+		const accessMask = unix.O_ACCMODE | unix.O_CREAT | unix.O_TRUNC
+		if mode == "read" && e.OpFlags&(unix.O_PATH|accessMask) == unix.O_PATH {
+			mode = "metadata"
+			ev["operation"] = "file_lookup"
+			ev["open_flags"] = strconv.FormatUint(e.OpFlags, 10)
+		}
 		ev["event_type"] = "file_open"
 		ev["observation_stage"] = "attempt"
 		ev["path"] = path
@@ -858,6 +1001,8 @@ func normalize(e sensorbpfSensorEvent, resolver *cgroupResolver, proc ...procTas
 			ev["syscall_result"] = int64(e.Conn)
 			if e.SyscallStartNs != 0 {
 				addSyscallResult(ev, e)
+			}
+			if e.SyscallStartNs != 0 || mode == "metadata" {
 				ev["observation_stage"] = "attempt_and_result"
 			}
 		}
@@ -928,18 +1073,6 @@ func addSocketDestination(ev map[string]any, e sensorbpfSensorEvent) {
 // coarsely (noise prefixes dropped); this is the precise filter that decides
 // which reads reach the store. Mirrors the policy engine's secret patterns and
 // adds key/cred file markers.
-func sensitiveReadPath(p string) bool {
-	for _, s := range []string{
-		".ssh", ".aws", "id_rsa", "id_ed25519", "credentials", ".env",
-		"secret", "/etc/shadow", "/etc/passwd", ".pem", ".kube/config", "_token",
-	} {
-		if strings.Contains(p, s) {
-			return true
-		}
-	}
-	return false
-}
-
 // libcCandidates returns libc paths to try for the getaddrinfo uprobe: the
 // explicit override first, then the common multiarch/system locations.
 func libcCandidates(override string) []string {

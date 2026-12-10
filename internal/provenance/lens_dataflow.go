@@ -5,20 +5,8 @@ import (
 	"strings"
 )
 
-func buildDataFlowSummaryEdges(events map[string]lensEvent, edges []GraphLensEdge) []GraphLensEdge {
-	sources := make([]lensEvent, 0)
-	sinks := make([]lensEvent, 0)
-	for _, ev := range events {
-		if isSourceEvent(ev.Type, ev.Path) {
-			sources = append(sources, ev)
-		}
-		if isTaintSinkEvent(ev) {
-			sinks = append(sinks, ev)
-		}
-	}
-	sortLensEventsByTime(sources)
-	sortLensEventsByTime(sinks)
-	out := deriveAggregatedDataFlowEdges(sources, sinks)
+func buildDataFlowSummaryEdges(flows, edges []GraphLensEdge) []GraphLensEdge {
+	out := flows[:len(flows):len(flows)]
 	for _, edge := range edges {
 		switch edge.EdgeType {
 		case "sensitive_source_payload", "payload_egress_attempt", "confirmed_sensitive_data_flow", "candidate_sensitive_data_flow", "endpoint_execution_reference":
@@ -41,16 +29,20 @@ func dedupStrings(in []string) []string {
 	return out
 }
 
-// buildIntentDAGEdges renders the intent lifecycle as a causal DAG over the REAL
-// evidence nodes (no synthetic stage boxes): each node is the actual captured
-// object/event -- so clicking it shows its content -- and the ①②③④ stage is just a
-// label prefixed onto that real node. Flow: run → ① prompt → LLM call → ② response
-// → ③ caused exec(s) → ④ send msg.
+type lensEdgeSet struct {
+	all, flows []GraphLensEdge
+}
 
-func deriveGraphLensEdges(lens string, events map[string]lensEvent, detail string) []GraphLensEdge {
-	if lens != "data-flow-taint" && lens != "security" && lens != "default" {
-		return nil
-	}
+func withFlowEdges(edges []GraphLensEdge, events map[string]lensEvent, detail string) lensEdgeSet {
+	flows := deriveGraphLensEdges(events, detail)
+	return lensEdgeSet{all: append(edges[:len(edges):len(edges)], flows...), flows: flows}
+}
+
+func usesFlowEdges(lens string) bool {
+	return lens == "data-flow-taint" || lens == "security" || lens == "default"
+}
+
+func deriveGraphLensEdges(events map[string]lensEvent, detail string) []GraphLensEdge {
 	sources := make([]lensEvent, 0)
 	sinks := make([]lensEvent, 0)
 	for _, ev := range events {

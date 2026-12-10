@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{tr $.Lang .Entry.Title}} · AgentProvenance</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/demos/demo.css">
   <script src="/assets/i18n.js?lang={{.Lang}}" defer></script>
@@ -11,7 +12,7 @@
 </head>
 <body>
 <header class="demo-header">
-  <a class="brand" href="{{localURL "/demos/" .Lang}}" aria-label="{{tr $.Lang "AgentProvenance demo home"}}"><h1><b>Agent</b>Provenance</h1></a>
+  <a class="brand" href="{{localURL "/demos/" .Lang}}" aria-label="{{tr $.Lang "AgentProvenance demo home"}}"><svg class="ap-mark" viewBox="287 276 450 348" width="28" height="22" aria-hidden="true"><path fill="#3e84f3" d="M 453.9 284 L 472.9 284 L 545.8 434.4 A 46.2 46.2 0 0 0 496.2 478.2 L 463.5 408 L 422.5 496.5 L 467 496.5 L 496 558.5 L 393.7 558.5 L 366.8 616 L 292.7 616 Z"/><path fill="#1a1a1c" d="M 497.8 284 L 616 284 A 113.8 113.75 0 0 1 616 511.5 L 576.6 511.5 A 46.2 46.2 0 0 0 576.6 449.5 L 611 449.5 A 53.2 52 0 0 0 611 345.5 L 527.8 345.5 Z M 512 515.4 A 46.2 46.2 0 0 0 576.6 511.5 L 578 511.5 L 578 616 L 512 616 Z"/><circle cx="542.3" cy="480.5" r="31.2" fill="#3e84f3"/></svg><h1><b>Agent</b>Provenance</h1></a>
   <span class="tag header-description">{{tr $.Lang "verifiable agent observability"}}</span><span class="header-divider" aria-hidden="true"></span><a class="header-location" href="{{localURL "/demos/" .Lang}}">{{tr $.Lang "Demos"}}</a><span class="spacer"></span><span class="local-status"><i></i> {{tr $.Lang "Local guide"}}</span>
   <nav class="language-switch" aria-label="{{tr .Lang "Language"}}"><a href="{{.EnglishURL}}" lang="en" hreflang="en"{{if eq .Lang "en"}} aria-current="true"{{end}}>English</a><a href="{{.ChineseURL}}" lang="zh-CN" hreflang="zh-CN"{{if eq .Lang "zh-CN"}} aria-current="true"{{end}}>中文</a></nav>
 </header>

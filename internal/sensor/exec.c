@@ -1,7 +1,7 @@
 //go:build ignore
 
 // eBPF programs for the self-owned system-telemetry sensor (CO-RE, compiled by
-// bpf2go with clang). Process, file, network and TLS probes share a ring buffer.
+// bpf2go with clang). Ordinary file observations have a separate default ring.
 // Each event carries pid/tgid/ppid/comm + the kernel cgroup id; the userspace
 // loader (sensor_linux.go) enriches container_id from /proc/<pid>/cgroup and
 // maps to the normalized telemetry schema. Linux-only.
@@ -19,6 +19,8 @@
 
 char LICENSE[] SEC("license") = "GPL";
 const volatile __u32 tls_auto_discovery = 0;
+const volatile __u32 split_reads = 0;
+const volatile __u32 loop_helpers = 0;
 
 #define EVENT_EXEC 1
 #define EVENT_CONNECT 2
@@ -38,6 +40,7 @@ const volatile __u32 tls_auto_discovery = 0;
 #define EVENT_THREAD_EXIT 16
 #define EVENT_SSL_CHECKPOINT 17
 #define EVENT_TLS_DISCOVERY 18
+#define EVENT_STATE_HINT 20
 #define AF_INET 2
 #define AF_INET6 10
 
@@ -47,48 +50,21 @@ const volatile __u32 tls_auto_discovery = 0;
 #define ARG_SLOT 32
 #define MAX_ARGS 16
 #define ARGS_BUF (ARG_SLOT * MAX_ARGS)
+// EVENT_EXEC daddr: only a read fault permits recovery of missing slots.
+#define ARGV_READ_FAULT 1
+#define ARGV_EMPTY_ARG 2
+#define ARGV_ZERO_ARGS 3
+#define ARGV_NO_ENTRY 4
 #define SSL_CHUNK 256      // bytes captured per TLS chunk (= sizeof path[])
 #define SSL_MAX_CHUNKS 16  // cap: up to SSL_CHUNK*SSL_MAX_CHUNKS bytes per SSL call
 
-struct sensor_event {
-	__u32 kind;
-	__u32 pid;
-	__u32 tid;
-	__u32 ppid;
-	__u64 cgroup_id;
-	__u64 ktime_ns;  // capture time, independent of userspace/ingest backlog
-	__u64 process_start_ns;
-	__u64 parent_start_ns;
-	__u64 thread_start_ns;
-	__u64 syscall_start_ns;
-	__s64 syscall_nr;
-	__s64 syscall_result;
-	__u32 syscall_kind;
-	__u32 raw_exit_status;
-	__u64 conn;      // tls: the SSL* pointer identifying the connection (reassembly key)
-	__u64 conn_epoch; // OpenSSL capture generation; zero for untracked TLS stacks
-	__u64 tls_stream; // sequence-map generation, independent of TLS object lifetime
-	__u64 tls_call;   // incremented before emitting ANY chunk, including failed captures
-	__u32 tls_offset;
-	__u32 daddr;     // connect: dst IPv4 (net order); tls: valid bytes in this chunk
-	__u16 dport;     // connect: dst port (net order); tls: 1 if the message was truncated at the chunk cap
-	__s32 exit_code; // exit: process exit code; tls: total plaintext length of the call
-	__u8 comm[16];
-	__u8 path[256];      // exec filename / open path
-	__u8 args[ARGS_BUF]; // exec: MAX_ARGS fixed slots of argv
-	__u64 op_flags;
-	__u64 open_resolve;
-	__s32 dirfd;
-	__u32 scope_id;
-	__u8 addr6[16];
-	__u16 family;
-};
+#include "sensor_wire.h"
 
 // drops counts capture failures (including bounded read-context overflow), so
 // userspace can surface a coverage gap instead of going silently blind.
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, 1);
+	__uint(max_entries, 2); // all failures, ordinary read ring failures
 	__type(key, __u32);
 	__type(value, __u64);
 } drops SEC(".maps");
@@ -160,12 +136,25 @@ struct {
 // and start_time, it stays with the calling thread even through de_thread().
 struct argv_val {
 	__u8 args[ARGS_BUF];
+	char requested[256];
+	__u64 scope;
 	__s64 nr;
 	__u64 start_ns;
 	__s32 dirfd;
 	__u32 flags;
 	__u8 at;
+	__u8 limited;
+	__u8 argc;
+	__u8 incomplete;
 };
+
+// The loader sets this only after pinning a dedicated workspace cgroup.
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u64);
+} argv_scope SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -190,32 +179,27 @@ struct {
 	__uint(max_entries, 1 << 24);
 } events SEC(".maps");
 
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, 4096);
+} ordinary_events SEC(".maps");
+
 // One in-flight syscall per thread. Lifetime and syscall checks prevent a
 // missing return/exec/exit from pairing a later call with a stale entry.
-struct syscall_ctx {
-	__u64 task_start_ns;
-	__u64 start_ns;
-	__s64 nr;
-	__u64 path_ptr;
-	__u64 flags;
-	__u64 resolve;
-	__u32 kind;
-	__s32 dirfd;
-	__u32 daddr;
-	__u32 scope_id;
-	__u8 addr6[16];
-	__u16 family;
-	__u16 dport;
-	__u8 path_retry;
-	__u8 reserved;
-	char path[256];
-};
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 4096);
 	__type(key, __u64);
 	__type(value, struct syscall_ctx);
 } syscall_calls SEC(".maps");
+
+// Per-CPU scratch for open/openat/openat2 to keep struct syscall_ctx off the 512-byte BPF stack.
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct syscall_ctx);
+} open_scratch SEC(".maps");
 
 struct process_exit_key {
 	__u64 start_ns;
@@ -235,6 +219,14 @@ struct {
 	__type(key, struct process_exit_key);
 	__type(value, __u64);
 } tls_discovery_seen SEC(".maps");
+
+struct state_hint_key { __u64 task, birth, cgroup; };
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 2048);
+	__type(key, struct state_hint_key);
+	__type(value, __u64);
+} state_hints SEC(".maps");
 
 #if defined(__TARGET_ARCH_x86)
 // Resolve procfs addresses separately from the initial-namespace evidence IDs.
@@ -410,16 +402,66 @@ static __always_inline int capture_argv(struct named_sys_enter *ctx, int at) {
 	val->nr = (__s32)ctx->id;
 	val->start_ns = bpf_ktime_get_ns();
 	val->at = at;
+	val->limited = val->argc = val->incomplete = 0;
 	val->dirfd = at ? (__s32)ctx->args[0] : 0;
 	val->flags = at ? (__u32)ctx->args[4] : 0;
+	// Failed exec has no sched_process_exec. Save the entry spelling, not
+	// argv[0] or a second read of mutable caller memory at return.
+	val->scope = 0;
+	__builtin_memset(val->requested, 0, sizeof(val->requested));
+	if (split_reads >= 3) {
+		__u64 *scope = bpf_map_lookup_elem(&argv_scope, &zero);
+		if (scope && *scope && *scope == bpf_get_current_cgroup_id()) {
+			val->scope = *scope;
+			long len = bpf_probe_read_user_str(val->requested, sizeof(val->requested),
+				(const char *)ctx->args[at ? 1 : 0]);
+			if (len <= 1 || len >= sizeof(val->requested))
+				__builtin_memset(val->requested, 0, sizeof(val->requested));
+		}
+	}
 	const char *const *argv = (const char *const *)ctx->args[at ? 2 : 1];
 #pragma unroll
 	for (int i = 0; i < MAX_ARGS; i++) {
 		const char *argp = NULL;
-		if (bpf_probe_read_user(&argp, sizeof(argp), &argv[i]) || !argp)
+		if (argv && bpf_probe_read_user(&argp, sizeof(argp), &argv[i])) {
+			val->incomplete = ARGV_READ_FAULT;
+			// The pointer array itself was unreadable: no exact argc.
+			if (i <= MAX_ARGS/2)
+				val->argc = 0;
 			break;
+		}
+		if (!argp) {
+			if (i == 0)
+				val->incomplete = ARGV_ZERO_ARGS;
+			break;
+		}
+		val->argc = i + 1;
+		// After a fault, enforce the count cap and check for an empty
+		// argument that vetoes recovery. Never populate a later slot.
+		if (val->incomplete == ARGV_READ_FAULT) {
+			if (i >= MAX_ARGS/2)
+				break;
+			char first = 0;
+			if (!bpf_probe_read_user(&first, sizeof(first), argp) && !first) {
+				val->incomplete = ARGV_EMPTY_ARG;
+				break;
+			}
+			continue;
+		}
 		// Constant offset (i unrolled) and constant size -> verifier-safe.
-		bpf_probe_read_user_str(&val->args[i * ARG_SLOT], ARG_SLOT, argp);
+		long n = bpf_probe_read_user_str(&val->args[i * ARG_SLOT], ARG_SLOT, argp);
+		if (n == 1) {
+			val->incomplete = ARGV_EMPTY_ARG;
+			break;
+		}
+		if (n <= 0) {
+			__builtin_memset(&val->args[i * ARG_SLOT], 0, ARG_SLOT);
+			val->incomplete = ARGV_READ_FAULT;
+			if (i >= MAX_ARGS/2)
+				break;
+		}
+		if (n == ARG_SLOT)
+			val->limited = 1;
 	}
 	if (bpf_map_update_elem(&argv_scratch, &task, val, BPF_ANY))
 		count_drop();
@@ -432,12 +474,19 @@ int handle_execve(struct named_sys_enter *ctx) { return capture_argv(ctx, 0); }
 SEC("tp/syscalls/sys_enter_execveat")
 int handle_execveat(struct named_sys_enter *ctx) { return capture_argv(ctx, 1); }
 
-SEC("tp/syscalls/sys_exit_execveat")
-int handle_exec_return(struct trace_event_raw_sys_exit *ctx) {
+static __always_inline struct sensor_event *reserve_open(int ordinary);
+
+static __always_inline int finish_exec(struct trace_event_raw_sys_exit *ctx, int at) {
 	__u64 task = bpf_get_current_task();
 	struct argv_val *v = bpf_map_lookup_elem(&argv_scratch, &task);
-	if (v && v->at && v->nr == (__s32)ctx->id && ctx->ret < 0) {
-		struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (v && v->at == at && v->nr == (__s32)ctx->id && ctx->ret < 0) {
+		int enrolled = v->scope && v->scope == bpf_get_current_cgroup_id();
+		if (!at && !enrolled)
+			goto done;
+		// PATH search can issue many ENOENTs. Keep successful launches
+		// and permission failures independent of that channel.
+		int ordinary = !at && ctx->ret == -2;
+		struct sensor_event *e = reserve_open(ordinary);
 		if (!e) { count_drop(); }
 		else {
 			fill_common(e);
@@ -449,19 +498,27 @@ int handle_exec_return(struct trace_event_raw_sys_exit *ctx) {
 			e->dirfd = v->dirfd;
 			e->op_flags = v->flags;
 			e->exit_code = e->daddr = e->dport = 0;
-			e->path[0] = e->args[0] = 0;
+			__builtin_memset(e->args, 0, sizeof(e->args));
+			if (enrolled && v->scope == e->cgroup_id)
+				__builtin_memcpy(e->path, v->requested, sizeof(e->path));
+			else
+				__builtin_memset(e->path, 0, sizeof(e->path));
 			bpf_ringbuf_submit(e, 0);
 		}
 	}
+done:
 	bpf_map_delete_elem(&argv_scratch, &task);
 	return 0;
 }
 
+SEC("tp/syscalls/sys_exit_execveat")
+int handle_exec_return(struct trace_event_raw_sys_exit *ctx) {
+	return finish_exec(ctx, 1);
+}
+
 SEC("tp/syscalls/sys_exit_execve")
 int handle_execve_cleanup(struct trace_event_raw_sys_exit *ctx) {
-	__u64 task = bpf_get_current_task();
-	bpf_map_delete_elem(&argv_scratch, &task);
-	return 0;
+	return finish_exec(ctx, 0);
 }
 
 SEC("tp/sched/sched_process_exec")
@@ -495,12 +552,34 @@ int handle_exec(struct trace_event_raw_sched_process_exec *ctx) {
 	struct argv_val *val = bpf_map_lookup_elem(&argv_scratch, &task);
 	if (val) {
 		__builtin_memcpy(e->args, val->args, sizeof(e->args));
+		// Keep the original eight slots. Use the unused half only when the
+		// installed vector fits in full. Never read past arg_end into env.
+		e->daddr = val->incomplete;
+		if ((val->incomplete == ARGV_READ_FAULT || (!val->incomplete && val->limited)) &&
+		    val->argc <= MAX_ARGS/2) {
+			__u32 zero = 0;
+			__u64 *scope = bpf_map_lookup_elem(&argv_scope, &zero);
+			if (scope && *scope && *scope == e->cgroup_id) {
+				struct mm_struct *mm = BPF_CORE_READ((struct task_struct *)task, mm);
+				unsigned long start = BPF_CORE_READ(mm, arg_start);
+				unsigned long len = BPF_CORE_READ(mm, arg_end) - start;
+				if (start && len && len <= ARGS_BUF/2) {
+					if (!bpf_probe_read_user(&e->args[ARGS_BUF/2], len, (void *)start)) {
+						e->dport = len;
+						if (val->incomplete == ARGV_READ_FAULT)
+							e->daddr |= (__u32)val->argc << 8;
+					} else
+						e->args[ARGS_BUF/2] = 0;
+				}
+			}
+		}
 		e->syscall_nr = val->nr;
 		e->dirfd = val->dirfd;
 		e->op_flags = val->flags;
 		bpf_map_delete_elem(&argv_scratch, &task);
 	} else {
-		e->args[0] = 0;
+		e->daddr = ARGV_NO_ENTRY;
+		__builtin_memset(e->args, 0, sizeof(e->args));
 	}
 	bpf_ringbuf_submit(e, 0);
 	return 0;
@@ -600,6 +679,10 @@ static __always_inline int noise_read_prefix(const char *p) {
 // ring buffer floods and drops real events. Agent-relevant tamper is in
 // /home,/root,/workspace,/app, which are kept.
 static __always_inline int noise_file_prefix(const char *p) {
+	// A workspace or an atomic replacement may legitimately live in /tmp,
+	// /var or a tmpfs. Prefixes are not evidence of an unrelated mutation.
+	if (split_reads >= 3)
+		return 0;
 	if (noise_read_prefix(p))
 		return 1;
 	if (p[0] != '/')
@@ -610,15 +693,112 @@ static __always_inline int noise_file_prefix(const char *p) {
 	return 0;
 }
 
+static __always_inline int tls_library_at(const char *p, __u32 i) {
+	asm volatile("" : "+r"(i));
+	if (i >= 246) return 0;
+	return p[i] == 'l' && (!i || p[i-1] == '/') &&
+		p[i+1] == 'i' && p[i+2] == 'b' && p[i+3] == 's' &&
+		p[i+4] == 's' && p[i+5] == 'l' &&
+		(p[i+6] == '-' || (p[i+6] == '.' && p[i+7] == 's' && p[i+8] == 'o'));
+}
+
 static __always_inline int tls_library_path(const char *p) {
 	for (int i = 0; i < 248; i++) {
 		if (!p[i]) return 0;
-		if (i && p[i-1] != '/') continue;
-		if (p[i] == 'l' && p[i+1] == 'i' && p[i+2] == 'b' &&
-		    p[i+3] == 's' && p[i+4] == 's' && p[i+5] == 'l' &&
-		    (p[i+6] == '-' || (p[i+6] == '.' && p[i+7] == 's' && p[i+8] == 'o')))
-			return 1;
+		if (tls_library_at(p, i)) return 1;
 	}
+	return 0;
+}
+
+// Conservative prefixes of sensitiveReadPath. False positives consume
+// protected capacity; only the userspace matcher decides what is saved.
+#define TRIPLE(a,b,c) (((a) << 16) | ((b) << 8) | (c))
+static __always_inline int protected_read(const unsigned char *p) {
+	switch (TRIPLE(p[0],p[1],p[2])) {
+	case TRIPLE('.','s','s'): case TRIPLE('.','a','w'):
+	case TRIPLE('i','d','_'): case TRIPLE('c','r','e'):
+	case TRIPLE('.','e','n'): case TRIPLE('s','e','c'):
+	case TRIPLE('/','e','t'): case TRIPLE('.','p','e'):
+	case TRIPLE('.','k','u'): case TRIPLE('_','t','o'):
+		return 1;
+	}
+	return 0;
+}
+#undef TRIPLE
+
+// Bound verifier work on newer kernels. A match always wins over a hint.
+static __always_inline int check_path(__u32 i, struct syscall_ctx *c) {
+	asm volatile("" : "+r"(i));
+	if (i >= sizeof(c->path)-4) return 1;
+	if (!c->path[i]) return 1;
+	if (!protected_read((const unsigned char *)&c->path[i])) return 0;
+	c->reserved = 0;
+	return 1;
+}
+
+struct check_path_ctx {
+	struct syscall_ctx *c;
+};
+
+static long check_path_cb(__u32 i, void *data) {
+	struct check_path_ctx *ctx = data;
+	struct syscall_ctx *c = ctx->c;
+	if (check_path(i, c)) return 1;
+	if (split_reads >= 3 && tls_auto_discovery && tls_library_at(c->path, i))
+		c->reserved = 2; // TLS hint, unless a later component needs protection.
+	return 0;
+}
+
+static __always_inline void classify_open(struct syscall_ctx *c) {
+	c->reserved = 1;
+	if (loop_helpers & 1) {
+		struct check_path_ctx ctx = { .c = c };
+		if (bpf_loop(sizeof(c->path)-2, check_path_cb, &ctx, 0) < 0)
+			c->reserved = 0;
+		return;
+	}
+	for (__u32 i = 0; i < sizeof(c->path)-2; i++)
+		if (check_path(i, c)) break;
+}
+
+static __always_inline struct sensor_event *reserve_open(int ordinary) {
+	if (!ordinary)
+		return bpf_ringbuf_reserve(&events, sizeof(struct sensor_event), 0);
+	struct sensor_event *e = bpf_ringbuf_reserve(&ordinary_events, sizeof(*e), 0);
+	if (!e) {
+		__u32 k = 1;
+		__u64 *n = bpf_map_lookup_elem(&drops, &k);
+		if (n) __sync_fetch_and_add(n, 1);
+	}
+	return e;
+}
+
+// Non-sensitive read events were discarded after the discovery and procfs
+// workers sampled them. Wake those consumers without sending path or result.
+static __always_inline int open_hint(const struct syscall_ctx *call, __u64 id) {
+	__u32 kind;
+	if (call->reserved == 2 || (!(loop_helpers & 1) && tls_auto_discovery && tls_library_path(call->path))) {
+		struct task_struct *t = (void *)bpf_get_current_task();
+		struct process_exit_key key = {.start_ns = BPF_CORE_READ(t, group_leader, start_time), .pid = id >> 32};
+		__u64 *last = bpf_map_lookup_elem(&tls_discovery_seen, &key);
+		if (last && call->start_ns - *last < 100000000ULL) return 0;
+		bpf_map_update_elem(&tls_discovery_seen, &key, &call->start_ns, BPF_ANY);
+		kind = EVENT_TLS_DISCOVERY;
+	} else if (split_reads == 4 && !noise_read_prefix(call->path)) {
+		struct state_hint_key key = {id, call->task_start_ns, bpf_get_current_cgroup_id()};
+		__u64 *last = bpf_map_lookup_elem(&state_hints, &key);
+		if (last && call->start_ns - *last < 2000000000ULL) return 0;
+		bpf_map_update_elem(&state_hints, &key, &call->start_ns, BPF_ANY);
+		kind = EVENT_STATE_HINT;
+	} else {
+		return 0;
+	}
+	struct sensor_event *hint = reserve_open(1);
+	if (!hint) { count_drop(); return 0; }
+	__builtin_memset(hint, 0, sizeof(*hint));
+	fill_common(hint);
+	hint->kind = kind;
+	bpf_ringbuf_submit(hint, 0);
 	return 0;
 }
 
@@ -626,16 +806,21 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	__u64 id = bpf_get_current_pid_tgid();
 	bpf_map_delete_elem(&syscall_calls, &id);
 	int is_write = (flags & OPEN_WRITE_MASK) != 0;
-	struct syscall_ctx call = {};
+	__u32 zero = 0;
+	struct syscall_ctx *call = bpf_map_lookup_elem(&open_scratch, &zero);
+	if (!call) {
+		count_drop();
+		return 0;
+	}
 	// Filter noise reads BEFORE reserving: a discarded ringbuf record still
 	// occupies space until drained, so the prefix check must precede reserve.
-	if (!is_write) {
+	if (!is_write && split_reads < 3) {
 		char pfx[8] = {};
 		bpf_probe_read_user(pfx, sizeof(pfx), path);
 		if (noise_read_prefix(pfx)) {
 			// Library reads remain absent from file evidence. A narrow internal
 			// hint lets userspace inspect mappings after a delayed dlopen.
-			if (tls_auto_discovery && bpf_probe_read_user_str(call.path, sizeof(call.path), path) > 0 && tls_library_path(call.path)) {
+			if (tls_auto_discovery && bpf_probe_read_user_str(call->path, sizeof(call->path), path) > 0 && tls_library_path(call->path)) {
 				struct task_struct *task = (struct task_struct *)bpf_get_current_task();
 				struct process_exit_key key = {.start_ns = BPF_CORE_READ(task, group_leader, start_time), .pid = id >> 32};
 				__u64 now = bpf_ktime_get_ns();
@@ -652,23 +837,33 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 			return 0;
 		}
 	}
+	__builtin_memset(call, 0, sizeof(*call));
 	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
-	call.task_start_ns = BPF_CORE_READ(task, start_time);
-	call.start_ns = bpf_ktime_get_ns();
-	call.nr = nr;
-	call.kind = EVENT_OPEN;
-	call.path_ptr = (__u64)path;
-	call.flags = flags;
-	call.dirfd = dirfd;
-	call.resolve = resolve;
-	call.path_retry = bpf_probe_read_user_str(call.path, sizeof(call.path), path) <= 0;
-	if (bpf_map_update_elem(&syscall_calls, &id, &call, BPF_ANY))
+	call->task_start_ns = BPF_CORE_READ(task, start_time);
+	call->start_ns = bpf_ktime_get_ns();
+	call->nr = nr;
+	call->kind = EVENT_OPEN;
+	call->path_ptr = (__u64)path;
+	call->flags = flags;
+	call->dirfd = dirfd;
+	call->resolve = resolve;
+	call->path_retry = bpf_probe_read_user_str(call->path, sizeof(call->path), path) <= 0;
+	if (split_reads && !is_write && !call->path_retry) {
+		classify_open(call);
+		if (split_reads >= 3 && call->reserved)
+			return open_hint(call, id);
+		// No discovery or state consumer in mode 2. The scoped open
+		// program independently observes both object identity and return.
+		if (split_reads == 2 && call->reserved)
+			return 0;
+	}
+	if (bpf_map_update_elem(&syscall_calls, &id, call, BPF_ANY))
 		count_drop();
 	// The kernel may fault the pathname in before return. Keep that later
 	// observation separate from paths already read at entry.
-	if (call.path_retry)
+	if (call->path_retry)
 		return 0;
-	struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	struct sensor_event *e = reserve_open(call->reserved);
 	if (!e) {
 		count_drop();
 		return 0;
@@ -677,9 +872,9 @@ static __always_inline int emit_open(const char *path, __u64 flags, long nr, __s
 	e->daddr = 0;
 	e->dport = 0;
 	fill_common(e);
-	fill_syscall(e, &call);
+	fill_syscall(e, call);
 	e->args[0] = 0;
-	__builtin_memcpy(e->path, call.path, sizeof(e->path));
+	__builtin_memcpy(e->path, call->path, sizeof(e->path));
 	e->exit_code = is_write ? 0 : 1; // 0 = write, 1 = read
 	bpf_ringbuf_submit(e, 0);
 	return 0;
@@ -712,7 +907,7 @@ static __always_inline int emit_syscall_result(struct trace_event_raw_sys_exit *
 		bpf_map_delete_elem(&syscall_calls, &id);
 		return 0;
 	}
-	struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	struct sensor_event *e = reserve_open(kind == EVENT_OPEN && p->reserved);
 	if (!e) {
 		count_drop();
 		bpf_map_delete_elem(&syscall_calls, &id);
@@ -1153,45 +1348,66 @@ int BPF_UPROBE(handle_ssl_release, void *ssl) {
 	return 0;
 }
 
+struct ssl_chunks {
+	__u64 conn, epoch, generation, call;
+	const char *buf;
+	__u32 kind;
+	int total;
+};
+
+static __always_inline int emit_one_chunk(__u32 i, struct ssl_chunks *c) {
+	if (i >= SSL_MAX_CHUNKS) return 1;
+	int off = i * SSL_CHUNK;
+	if (off >= c->total)
+		return 1;
+	// off < c->total here, so c->total - off > 0: cast to unsigned so the verifier
+	// knows the read size is non-negative, then clamp to the 256B path[].
+	__u32 len = (__u32)(c->total - off);
+	if (len > SSL_CHUNK)
+		len = SSL_CHUNK; // len in [1, SSL_CHUNK]
+	struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop();
+		return 1;
+	}
+	e->kind = c->kind;
+	e->conn = c->conn;
+	e->daddr = len; // valid bytes in this chunk's path[]
+	e->dport = (c->total > SSL_CHUNK * SSL_MAX_CHUNKS && i == SSL_MAX_CHUNKS - 1) ? 1 : 0;
+	e->exit_code = c->total;
+	fill_common(e);
+	e->conn_epoch = c->epoch;
+	e->tls_stream = c->generation;
+	e->tls_call = c->call;
+	e->tls_offset = off;
+	e->args[0] = 0;
+	if (bpf_probe_read_user(&e->path, len, c->buf + off)) {
+		bpf_ringbuf_discard(e, 0);
+		count_drop();
+		return 1;
+	}
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+static long emit_chunk_cb(__u32 i, void *data) {
+	return emit_one_chunk(i, data);
+}
+
 static __always_inline void emit_ssl_chunks(__u32 kind, __u64 conn, __u64 epoch, const char *buf, int total) {
-	__u64 generation = 0;
-	__u64 call = next_tls_call(kind, conn, epoch, &generation);
-	if (!call) {
+	struct ssl_chunks c = {.conn = conn, .epoch = epoch, .buf = buf, .kind = kind, .total = total};
+	c.call = next_tls_call(kind, conn, epoch, &c.generation);
+	if (!c.call) {
 		count_drop();
 		return;
 	}
-	for (int i = 0; i < SSL_MAX_CHUNKS; i++) {
-		int off = i * SSL_CHUNK;
-		if (off >= total)
-			break;
-		// off < total here, so total - off > 0: cast to unsigned so the verifier
-		// knows the read size is non-negative, then clamp to the 256B path[].
-		__u32 len = (__u32)(total - off);
-		if (len > SSL_CHUNK)
-			len = SSL_CHUNK; // len in [1, SSL_CHUNK]
-		struct sensor_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-		if (!e) {
+	if (loop_helpers & 2) {
+		if (bpf_loop(SSL_MAX_CHUNKS, emit_chunk_cb, &c, 0) < 0)
 			count_drop();
-			return;
-		}
-		e->kind = kind;
-		e->conn = conn;
-		e->daddr = len; // valid bytes in this chunk's path[]
-		e->dport = (total > SSL_CHUNK * SSL_MAX_CHUNKS && i == SSL_MAX_CHUNKS - 1) ? 1 : 0;
-		e->exit_code = total;
-		fill_common(e);
-		e->conn_epoch = epoch;
-		e->tls_stream = generation;
-		e->tls_call = call;
-		e->tls_offset = off;
-		e->args[0] = 0;
-		if (bpf_probe_read_user(&e->path, len, buf + off)) {
-			bpf_ringbuf_discard(e, 0);
-			count_drop();
-			return;
-		}
-		bpf_ringbuf_submit(e, 0);
+		return;
 	}
+	for (__u32 i = 0; i < SSL_MAX_CHUNKS; i++)
+		if (emit_one_chunk(i, &c)) break;
 }
 
 SEC("uprobe/SSL_write")

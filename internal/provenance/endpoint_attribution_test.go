@@ -116,6 +116,51 @@ func TestEndpointExecutionRequiresPerCaptureReference(t *testing.T) {
 	}
 }
 
+func TestEndpointNativeOPathCannotSupplyBody(t *testing.T) {
+	st, db, dump := endpointAttributionFixture(t, "/work/secret", map[string]any{
+		"observed_at": "2026-11-06T00:00:03Z", "runtime_event_id": "send",
+		"source_read_events": []string{"runtime_event/lookup"},
+	})
+	addEndpointNetwork(t, db, "send", "intent-test", "network_connect", "sink.example", "2026-11-06T00:00:02Z")
+	// Even an explicit reference, matching version and bound sender cannot turn
+	// a path descriptor into a read of the body.
+	hash := sha256.Sum256([]byte("UNIQUE-FIXTURE-CANARY"))
+	lookup := fmt.Sprintf(`{"raw":{"path":"/work/secret","content_sha256":"sha256:%x","mode":"metadata","operation":"file_lookup","observation_stage":"attempt","open_flags":"2097152"},"correlation":{}}`, hash)
+	if _, err := db.Exec(`INSERT INTO events(id,run_id,source,event_type,payload,created_at)
+		VALUES ('lookup','intent-test','agentprov_ebpf','file_open',?,'2026-11-06T00:00:01Z')`, lookup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IngestEndpointDump(st, db, "intent-test", dump); err != nil {
+		t.Fatal(err)
+	}
+	a := endpointRecordedAssociation(t, db)
+	if a.ContentMatch.Status != "matched" || a.Execution.Status != "bound" || a.SourceReads.Status != "unknown" ||
+		len(a.SourceReads.Candidates) != 0 || !slices.Equal(a.SourceReads.UnresolvedReferences, []string{"runtime_event/lookup"}) {
+		t.Fatalf("lookup changed independent content, execution or read evidence: %+v", a)
+	}
+}
+
+func TestEndpointOPathRequiresUnambiguousFlags(t *testing.T) {
+	_, db := intentTestStore(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	flags := []string{`null`, `2097152`, `"O_PATH"`, `"0"`, `"2097153"`, `"2097154"`, `"2097216"`, `"2097664"`, `"18446744073709551616"`}
+	for _, flag := range flags {
+		body := fmt.Sprintf(`{"path":"/work/secret","mode":"metadata","operation":"file_lookup","observation_stage":"attempt","open_flags":%s}`, flag)
+		if _, err := tx.Exec(`INSERT INTO events(id,run_id,source,event_type,payload,created_at)
+			VALUES (?,'intent-test','agentprov_ebpf','file_open',?,'2026-11-06T00:00:01Z')`, flag, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := buildEndpointAssociation(tx, "intent-test", endpointMeta{}, nil, []string{"/work/secret"}, "2026-11-06T00:00:03Z")
+	if err != nil || len(a.SourceReads.Candidates) != len(flags) {
+		t.Fatalf("unverified flags suppressed read candidates: %+v, %v", a.SourceReads, err)
+	}
+}
+
 func TestEndpointExplicitCrossProcessSourceLink(t *testing.T) {
 	hash := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("UNIQUE-FIXTURE-CANARY")))
 	for _, linked := range []bool{false, true} {

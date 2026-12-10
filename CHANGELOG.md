@@ -2,7 +2,19 @@
 
 English | [中文](CHANGELOG.zh-CN.md)
 
+<a id="v110"></a>
 <a id="unreleased"></a>
+
+## v1.1.0: execution attribution and workspace reads
+
+- Bind controlled Claude Bash attempts to the observed child process. Keep launch evidence separate from tool-call attribution when reviewing native sessions.
+- Read resident executor, external MCP, remote delivery and provider claims as separate evidence hops. Selective exports recalculate the grade from included evidence. Isolate imported bundles via `local_imported_runs` for untargeted binding lookups, reject smuggled `execution_source_admission`/`execution_provider_statement` rows in remote target delivery ingestion, and expose `UVEdge` and `ResidentFileEdge` in the `file-artifact` provenance lens.
+- Add opt-in Node worker observation for registered Linux ARM64 builds (now supporting both read-only and write-intent `openat_write` opens plus zero-edit `telemetry node-worker --preload`, verified live on ARM64 Linux 6.8 + Node 26.8.1) and document the lightweight Harness contract, with Kimi mappings, historical Grok compatibility and a live Pydantic AI example.
+- Add Python (`agentprov.t2_handoff`, zero-edit `python/agentprov/preload/sitecustomize.py`) and Go (`pkg/runtimehandoff` with `runtime.LockOSThread`) in-process T2 handoff receipts (`agentprov.runtime_t2_handoff/v1`), imported via `telemetry import-runtime-handoff` with SHA-256 `local_runtime_t2_pins` trust-boundary enforcement across query, provenance lens, and selective replay exports.
+- Add read-only `get_attribution` built-in AI/MCP tool (10th tool), OpenAPI 3.1 execution attribution schemas, Linux release packaging for `agentprov-codex-observer`, v1.1 `deploy/` templates, and runnable `examples/v1.1-attribution/` examples.
+- Raise default per-stream workspace-read record cap from `16,384` to `32,768` (keeping the 16 MiB ordinary + 4 MiB `ENOENT` byte budgets unchanged) and raise streamed correlation event-input cap to 256 MiB (`maxCorrelationEventBytes`) to handle mega-repo captures (`P32`, `P37`).
+- Successful workspace opens from interleaved readers can now accumulate in four bounded batches. A batch of 2 to 4 successful opens uses the existing v1 encoding; missing-path lookups (`ENOENT`) retain their own slot and budget.
+- Fixed Linux ARM64 scan, two runs per variant: successful opens retained rose from 66,111/73,728 (single slot) to 68,982/73,728 (short batches) to 73,728/73,728 (four slots). Each variant retained 24,576/24,576 missing-path lookups. Full 40-run ARM64 post-unseal regression (`d0e76598`) reached 98.47% per-tool-call attribution (Codex 98.97%, Claude Code 95.61%, 0 wrong); 30-seat follow-up (`19a483e`) reached 96.97% Claude Code / 96.59% Codex on captured events with 0 wrong and 0/10,024 external false positives On Linux `x86_64` (KVM 6.8 + WSL2, after the `open_scratch` BPF stack fix synced across `amd64`/`arm64`), 4-slot workspace reads retained 36,864/36,864 (100%, 157.15 B/open), 1 MiB flood retained 600/600 critical writes, KVM live eBPF/TLS/audit and A2–A5 chains passed, and 2-run Claude Code + Codex CLI spot-checks finished `CLEAN` with 0 mismatches ([x86_64 acceptance](docs/benchmarks/v1.1-x86-acceptance/README.md); full 60-run research matrix deferred). [v1.1.0 release notes](docs/releases/v1.1.0.md).
 
 ## v1.0.0
 

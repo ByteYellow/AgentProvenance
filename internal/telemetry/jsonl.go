@@ -2,6 +2,8 @@ package telemetry
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -13,21 +15,27 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/byteyellow/agentprovenance/internal/ids"
+	"github.com/byteyellow/agentprovenance/internal/correlation"
+	"github.com/byteyellow/agentprovenance/internal/execproof"
+	"github.com/byteyellow/agentprovenance/internal/sensor"
+	"github.com/byteyellow/agentprovenance/internal/store"
 )
 
 type JSONLIngestOptions struct {
-	Format     string
-	Path       string
-	RunID      string
-	SessionID  string
-	AttemptID  string
-	ToolCallID string
-	ProcessID  string
-	SnapshotID string
-	RolloutID  string
+	nativeSpoolID string // Set only by the live collector's spool reader.
+	Format        string
+	Path          string
+	RunID         string
+	// WorkspaceReadRunID applies only to verified workspace records; unrelated
+	// node activity must not inherit this receiver's Run.
+	WorkspaceReadRunID string `json:",omitempty"`
+	SessionID          string
+	AttemptID          string
+	ToolCallID         string
+	ProcessID          string
+	SnapshotID         string
+	RolloutID          string
 	// ExcludePathPrefixes drops file-oriented events whose path is under any of
 	// these prefixes. Used to keep the streaming sensor from observing (and
 	// ingesting, and thereby generating more of) AgentProvenance's OWN I/O --
@@ -41,9 +49,7 @@ type JSONLIngestOptions struct {
 	// DropUncorrelated, when set, discards events that resolve to no tracked
 	// scope (method unresolved / confidence 0). The always-on streaming sensor
 	// sees host-wide activity; events belonging to no ToolCallScope are host
-	// noise. Persisting them pollutes the store and -- because the ingest batch
-	// references them -- fails per-run graph verify. Dropping them keeps a
-	// capture clean and verifiable. Off by default (a per-node security
+	// noise. Dropping them keeps a capture smaller. Off by default (a per-node security
 	// deployment may want unattributed activity retained).
 	DropUncorrelated bool
 }
@@ -95,6 +101,7 @@ type FalcoIngestOptions struct {
 }
 
 type JSONLIngestResult struct {
+	scopedRuns        []string
 	BatchID           string          `json:"batch_id,omitempty"`
 	Format            string          `json:"format"`
 	Path              string          `json:"path"`
@@ -166,21 +173,18 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 	result := JSONLIngestResult{Format: opts.Format, Path: opts.Path}
 	scanner := bufio.NewScanner(io.TeeReader(input, hasher))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Blank lines keep their position in the expanded stream but do not count as reads.
 	lineNo := 0
-	for scanner.Scan() {
+	ingestRow := func(line []byte) {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
 		result.Read++
 		var raw map[string]any
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+		if err := decodeNativeRow(line, &raw); err != nil {
 			result.Failed++
 			msg := fmt.Sprintf("line %d: invalid JSON: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "failed", Error: msg})
-			continue
+			return
 		}
 		detected := detectedJSONLFormat(opts, raw)
 		event, ok, err := mapJSONLEvent(opts, raw, lineNo)
@@ -189,17 +193,17 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			msg := fmt.Sprintf("line %d: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "failed", DetectedFormat: detected, Error: msg})
-			continue
+			return
 		}
 		if !ok {
 			result.Skipped++
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "skipped", DetectedFormat: detected})
-			continue
+			return
 		}
 		if opts.excludeEvent(raw, event) {
 			result.Excluded++
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "excluded", DetectedFormat: detected})
-			continue
+			return
 		}
 		id, err := IngestFiltered(db, event)
 		if err != nil {
@@ -207,7 +211,7 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			msg := fmt.Sprintf("line %d: ingest failed: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, rowResultForEvent(lineNo, "failed", detected, event, "", "", msg))
-			continue
+			return
 		}
 		record, err := eventRecordByID(db, id)
 		if err != nil {
@@ -215,31 +219,50 @@ func IngestJSONLReader(db *sql.DB, opts JSONLIngestOptions, input io.Reader) (JS
 			msg := fmt.Sprintf("line %d: readback failed: %v", lineNo, err)
 			result.Errors = append(result.Errors, msg)
 			appendRowResult(&result, rowResultForEvent(lineNo, "failed", detected, event, id, "", msg))
-			continue
+			return
 		}
 		if opts.DropUncorrelated && isUncorrelatedRecord(record) {
 			// Host noise belonging to no scope: remove it so it neither pollutes
-			// the store nor gets referenced by the ingest batch (which would fail
-			// per-run verify). Deleted post-insert because correlation is only
+			// the store nor gets referenced by the ingest batch. Deleted post-insert because correlation is only
 			// known after IngestFiltered resolves it.
 			_, _ = db.Exec(`DELETE FROM events WHERE id = ?`, id)
 			result.Dropped++
 			appendRowResult(&result, RowResult{Line: lineNo, Status: "dropped_uncorrelated", DetectedFormat: detected})
-			continue
+			return
 		}
 		result.Ingested++
 		result.EventIDs = append(result.EventIDs, id)
 		appendRowResult(&result, rowResultForRecord(lineNo, "ingested", detected, record, ""))
+	}
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			lineNo++
+			continue
+		}
+		if opts.Format == "native" || opts.Format == "auto" {
+			rows, err := sensor.ExpandWorkspaceBatch(line)
+			if err != nil {
+				return result, fmt.Errorf("line %d: workspace batch: %w", lineNo+1, err)
+			}
+			if rows != nil {
+				for _, row := range rows {
+					ingestRow(row)
+				}
+				continue
+			}
+		}
+		ingestRow(line)
 	}
 	if err := scanner.Err(); err != nil {
 		return result, err
 	}
 	result.FileSHA256 = hex.EncodeToString(hasher.Sum(nil))
 	result.EventIDsSHA256 = hashStrings(result.EventIDs)
-	if err := persistJSONLBatch(db, opts, &result); err != nil {
+	if err := store.WithTx(context.Background(), db, func(tx *sql.Tx) error { return persistJSONLBatch(tx, opts, &result) }); err != nil {
 		return result, err
 	}
-	if _, err := RebuildEventWindows(db, resultRunID(db, opts.RunID, result.EventIDs)); err != nil {
+	if err := rebuildBatchWindows(db, result.scopedRuns); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -352,38 +375,10 @@ func IngestFalco(db *sql.DB, opts FalcoIngestOptions, input io.Reader) (JSONLIng
 		return result, err
 	}
 	committed = true
-	if _, err := RebuildEventWindows(db, resultRunID(db, jsonlOpts.RunID, result.EventIDs)); err != nil {
+	if err := rebuildBatchWindows(db, result.scopedRuns); err != nil {
 		return result, err
 	}
 	return result, nil
-}
-
-func persistJSONLBatch(db sqlStore, opts JSONLIngestOptions, result *JSONLIngestResult) error {
-	if result == nil {
-		return nil
-	}
-	batchID := ids.New("telbatch")
-	eventIDsJSON, err := json.Marshal(result.EventIDs)
-	if err != nil {
-		return err
-	}
-	runID := strings.TrimSpace(opts.RunID)
-	if runID == "" {
-		inferred, err := inferSingleRunID(db, result.EventIDs)
-		if err != nil {
-			return err
-		}
-		runID = inferred
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.Exec(`INSERT INTO telemetry_batches
-		(id, run_id, format, path, file_sha256, read_count, ingested_count, skipped_count, failed_count, event_ids_json, event_ids_sha256, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		batchID, runID, result.Format, result.Path, result.FileSHA256, result.Read, result.Ingested, result.Skipped, result.Failed, string(eventIDsJSON), result.EventIDsSHA256, now); err != nil {
-		return err
-	}
-	result.BatchID = batchID
-	return nil
 }
 
 func detectedJSONLFormat(opts JSONLIngestOptions, raw map[string]any) string {
@@ -492,41 +487,6 @@ func ingestEventIdentityKeys(event IngestEvent) []string {
 	return eventIdentityKeys(record)
 }
 
-func inferSingleRunID(db rowQuerier, eventIDs []string) (string, error) {
-	if len(eventIDs) == 0 {
-		return "", nil
-	}
-	runIDs := map[string]struct{}{}
-	for _, eventID := range eventIDs {
-		var runID string
-		if err := db.QueryRow(`SELECT COALESCE(run_id, '') FROM events WHERE id = ?`, eventID).Scan(&runID); err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(runID) != "" {
-			runIDs[runID] = struct{}{}
-		}
-	}
-	if len(runIDs) != 1 {
-		return "", nil
-	}
-	for runID := range runIDs {
-		return runID, nil
-	}
-	return "", nil
-}
-
-func resultRunID(db *sql.DB, configured string, eventIDs []string) string {
-	configured = strings.TrimSpace(configured)
-	if configured != "" {
-		return configured
-	}
-	runID, err := inferSingleRunID(db, eventIDs)
-	if err != nil {
-		return ""
-	}
-	return runID
-}
-
 func mapJSONLEvent(opts JSONLIngestOptions, raw map[string]any, lineNo int) (IngestEvent, bool, error) {
 	format := opts.Format
 	if format == "auto" {
@@ -551,12 +511,23 @@ func mapJSONLEvent(opts JSONLIngestOptions, raw map[string]any, lineNo int) (Ing
 		return event, ok, err
 	}
 	event.RunID = firstNonEmpty(event.RunID, opts.RunID)
-	event.RolloutID = firstNonEmpty(event.RolloutID, opts.RolloutID)
-	event.AttemptID = firstNonEmpty(event.AttemptID, opts.AttemptID)
-	event.SessionID = firstNonEmpty(event.SessionID, opts.SessionID)
-	event.ToolCallID = firstNonEmpty(event.ToolCallID, opts.ToolCallID)
-	event.ProcessID = firstNonEmpty(event.ProcessID, opts.ProcessID)
-	event.SnapshotID = firstNonEmpty(event.SnapshotID, opts.SnapshotID)
+	if scope := event.WorkspaceCaptureRun; scope != "" {
+		if err := checkWorkspaceReceiver(opts.WorkspaceReadRunID, scope); err != nil {
+			return event, false, err
+		}
+		event.RunID = firstNonEmpty(event.RunID, opts.WorkspaceReadRunID)
+		if err := checkWorkspaceReceiver(event.RunID, scope); err != nil {
+			return event, false, err
+		}
+	}
+	if event.EventType != workspaceCoverageEvent {
+		event.RolloutID = firstNonEmpty(event.RolloutID, opts.RolloutID)
+		event.AttemptID = firstNonEmpty(event.AttemptID, opts.AttemptID)
+		event.SessionID = firstNonEmpty(event.SessionID, opts.SessionID)
+		event.ToolCallID = firstNonEmpty(event.ToolCallID, opts.ToolCallID)
+		event.ProcessID = firstNonEmpty(event.ProcessID, opts.ProcessID)
+		event.SnapshotID = firstNonEmpty(event.SnapshotID, opts.SnapshotID)
+	}
 	if event.RawEventID == "" {
 		event.RawEventID = fmt.Sprintf("%s:%d", format, lineNo)
 	}
@@ -582,17 +553,66 @@ func detectFormat(raw map[string]any) string {
 	return "loongcollector"
 }
 
+// An unscoped lookup has the same Linux flag constraints as a workspace
+// path descriptor, but conveys no workspace identity or Run authority.
+func validateNativePathLookup(raw map[string]any) error {
+	kind, _ := raw["event_type"].(string)
+	if raw["source"] != "agentprov_ebpf" || (kind != "file_open" && kind != "syscall_result") ||
+		raw["mode"] != "metadata" || raw["operation"] != "file_lookup" {
+		return fmt.Errorf("metadata requires a native file_lookup attempt or result")
+	}
+	if alias, present := raw["type"]; present && alias != kind {
+		return fmt.Errorf("conflicting metadata event types")
+	}
+	stage := "attempt"
+	if kind == "syscall_result" {
+		stage = "result"
+	} else if stringAt(raw, "path_observation") == "syscall_exit_retry" {
+		stage = "attempt_and_result"
+	}
+	if raw["observation_stage"] != stage {
+		return fmt.Errorf("inconsistent file_lookup observation stage")
+	}
+	// In particular, a pathname retry must not synthesize fd 0 via intAt.
+	if stage == "attempt" {
+		if _, present := raw["syscall_result"]; present {
+			return fmt.Errorf("file_lookup entry cannot carry a result")
+		}
+	} else if _, ok := numberField(raw, "syscall_result"); !ok {
+		return fmt.Errorf("file_lookup requires a numeric result")
+	}
+	return validateWorkspaceFlags(sensor.WorkspacePathSchema, raw)
+}
+
 // mapNative maps the normalized schema emitted by the self-owned agentprov eBPF
 // sensor (internal/sensor) into an IngestEvent. The sensor already writes one
 // flat JSON object per line with source="agentprov_ebpf"; we apply the same
 // security classification as the Falco mapper so own-sensor telemetry drives the
 // identical correlation -> risk -> unified-signal path. The sensor captures file
-// writes and, now, sensitive READS (mode=read on the event); a secret-looking
-// path -- read or write -- maps to secret_path so the policy engine flags it.
+// writes and sensitive reads; only reads can map to secret_path.
 func mapNative(raw map[string]any) (IngestEvent, bool, error) {
+	// Other event mappers can discard workspace fields before payload validation.
+	if raw["workspace_capture"] == sensor.WorkspacePathSchema && raw["event_type"] != "syscall_result" {
+		return IngestEvent{}, false, fmt.Errorf("workspace O_PATH evidence requires syscall_result")
+	}
 	event := baseMappedEvent(raw, "agentprov_ebpf")
 	comm := stringAt(raw, "comm")
 	switch strings.ToLower(firstNonEmpty(stringAt(raw, "event_type"), stringAt(raw, "type"))) {
+	case workspaceCoverageEvent:
+		event.EventType, event.Source = workspaceCoverageEvent, workspaceAccountingSource
+		event.PID, event.TGID, event.PPID, event.ContainerID = 0, 0, 0, ""
+		fields := make(map[string]any)
+		copyWorkspaceFields(fields, raw, workspaceCoverageKeys)
+		copyWorkspaceFields(fields, raw, workspaceCoverageCounters)
+		copyWorkspaceFields(fields, raw, workspaceSpreadKeys)
+		copyWorkspaceFields(fields, raw, workspaceLaneCounters)
+		copyWorkspaceFields(fields, raw, workspaceRateCounters)
+		copyWorkspaceFields(fields, raw, workspaceBatchCounters)
+		copyWorkspaceFields(fields, raw, []string{"capture_profile"})
+		copyWorkspaceFields(fields, raw, workspaceMissingCounters)
+		event.Payload = mustJSON(fields)
+		event.WorkspaceCaptureRun = stringField(fields, "workspace_capture_run_id")
+		return event, true, ValidateRawPayload(event.EventType, event.Payload)
 	case "access_control_state":
 		event.EventType, event.Source = "access_control_state", "procfs_access_control"
 		// Procfs has its own task identity and observation time. Do not turn its
@@ -621,12 +641,24 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		command := stringAt(raw, "command")
 		var argv []string
 		if values, ok := raw["argv"].([]any); ok {
+			// The native sensor joins its argument slots verbatim. A capped
+			// argument can end in whitespace; it is part of the observation.
+			if joined, ok := raw["command"].(string); ok && command != "" && len(values) > 0 {
+				command = joined
+			}
 			for _, value := range values {
 				arg, ok := value.(string)
 				if !ok {
 					return event, false, fmt.Errorf("native exec argv contains a non-string argument")
 				}
 				argv = append(argv, arg)
+			}
+		}
+		if evidence, present := raw["argv_commitment"]; present {
+			digest, _ := evidence.(string)
+			if raw["argv_truncated"] != true || path == "" || command != strings.Join(argv, " ") || stringAt(raw, "process_instance_id") == "" ||
+				!execproof.ValidEntry(digest, path, argv, raw["argv_entry_incomplete"] == true, raw["exec_arguments_source"]) {
+				return event, false, fmt.Errorf("invalid installed argv commitment")
 			}
 		}
 		if len(argv) == 0 {
@@ -651,9 +683,25 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		}
 		if path != "" {
 			payload["path"] = path
+			_, hasArgs := raw["argv"]
+			_, hasJoined := raw["command"]
+			_, hasCmdline := raw["cmdline"]
+			_, hasTruncation := raw["argv_truncated"]
+			if !hasArgs && !hasJoined && !hasCmdline && !hasTruncation {
+				payload["exec_arguments_source"] = correlation.NativeImageDisplayFallback
+			}
 		}
 		if limited, known := raw["argv_truncated"].(bool); known {
 			payload["argv_truncated"] = limited
+		}
+		if raw["argv_entry_incomplete"] == true {
+			payload["argv_entry_incomplete"] = true
+			if raw["exec_arguments_source"] == "installed_vector" && raw["argv"] != nil {
+				payload["exec_arguments_source"] = "installed_vector"
+			}
+		}
+		if evidence, present := raw["argv_commitment"]; present {
+			payload["argv_commitment"] = evidence
 		}
 		event.Payload = mustJSON(payload)
 	case "network_connect", "connect":
@@ -679,6 +727,12 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		// keep their existing mapping (file_write; the policy engine still flags a
 		// secret-path write via its path rules) so write behavior is unchanged.
 		switch {
+		case mode == "metadata":
+			if err := validateNativePathLookup(raw); err != nil {
+				return IngestEvent{}, false, err
+			}
+			path, _ = raw["path"].(string)
+			event.EventType = "file_open"
 		case mode == "read" && secretPath(path):
 			event.EventType = "secret_path"
 		case mode == "read":
@@ -695,14 +749,26 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 			payload["path_observation"] = "syscall_exit_retry"
 			payload["syscall_result"] = intAt(raw, "syscall_result")
 		}
+		if _, present := raw["workspace_capture"]; present {
+			payload["path"] = raw["path"]
+			copyWorkspaceFields(payload, raw, workspaceFileKeys)
+		}
 		event.Payload = mustJSON(payload)
 	case "syscall_result":
+		if _, scoped := raw["workspace_capture"]; !scoped && stringAt(raw, "mode") == "metadata" {
+			if err := validateNativePathLookup(raw); err != nil {
+				return IngestEvent{}, false, err
+			}
+		}
 		event.EventType = "syscall_result"
 		payload := map[string]any{"comm": comm}
 		for _, key := range []string{"path", "mode", "dst_ip", "dst_port"} {
 			if value, ok := raw[key]; ok {
 				payload[key] = value
 			}
+		}
+		if _, present := raw["workspace_capture"]; present {
+			copyWorkspaceFields(payload, raw, workspaceFileKeys)
 		}
 		event.Payload = mustJSON(payload)
 	case "process_exit", "exit", "thread_exit":
@@ -760,7 +826,7 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		return event, false, err
 	}
 	for _, key := range []string{
-		"host_id", "host_identity_source", "realtime_coarse_resolution_ns",
+		"host_id", "host_identity_source", "realtime_coarse_resolution_ns", "timestamp_source", "clock_sample_span_ns",
 		"process_instance_id", "parent_process_instance_id", "thread_group_instance_id",
 		"boot_id", "tid", "thread_instance_id", "thread_start_ns", "process_start_ns", "monotonic_ns",
 		"procfs_pid", "procfs_tid", "procfs_pid_namespace",
@@ -773,6 +839,10 @@ func mapNative(raw map[string]any) (IngestEvent, bool, error) {
 		}
 	}
 	event.Payload = mustJSON(payload)
+	if _, present := payload["workspace_capture"]; present {
+		event.WorkspaceCaptureRun = stringField(payload, "workspace_capture_run_id")
+		return event, true, ValidateRawPayload(event.EventType, event.Payload)
+	}
 	return event, true, nil
 }
 

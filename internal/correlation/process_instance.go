@@ -79,7 +79,7 @@ func resolveProcessInstance(db Queryer, runID, instance, host string, pid int64,
 	if host != "" {
 		basis = "host+" + basis
 	}
-	return resolveWindow(db, runID, "kernel_process_instance", basis, "id = ? AND pid = ?", .98, at, false, processBindingID(instance, host), pid)
+	return resolveWindow(db, RawIdentity{RunID: runID}, "kernel_process_instance", basis, "id = ? AND pid = ?", .98, at, false, processBindingID(instance, host), pid)
 }
 
 // ObserveProcessInstance retains a process-scoped anchor, never a new whole-
@@ -107,8 +107,19 @@ func ObserveProcessInstance(db ProcessStore, raw RawIdentity) error {
 		return nil
 	}
 	parent := CanonicalProcessInstance(raw.ParentProcessInstanceID, raw.PPID)
-	if !ok && RelatedProcessLifetime(parent, instance) && raw.PID != raw.PPID {
+	if !ok && raw.ProcessID == "" && RelatedProcessLifetime(parent, instance) && raw.PID != raw.PPID {
 		seed, ok, err = resolveProcessInstance(db, raw.RunID, parent, raw.HostID, raw.PPID, raw.Timestamp)
+		if err == nil && ok && !seed.ScopeOnly {
+			// Only an explicitly dispatched parent can transfer a tool.
+			// A separate launch of this PID is a veto, never proof of identity.
+			if seed.BindingSource != "control_plane" || seed.ProcessID == "" || seed.ToolCallID == "" {
+				return nil
+			}
+			other, found, lookupErr := resolveByPID(db, RawIdentity{PID: raw.PID}, raw.Timestamp)
+			if lookupErr != nil || found || other.Ambiguous {
+				return lookupErr
+			}
+		}
 	}
 	if err != nil || !ok || seed.Ambiguous {
 		return err

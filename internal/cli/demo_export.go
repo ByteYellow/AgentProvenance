@@ -298,7 +298,7 @@ func PublicDemoReaderFiles(ctx context.Context) (map[string][]byte, error) {
 
 func publicDemoReaderFiles(get func(string) ([]byte, error)) (map[string][]byte, error) {
 	files := map[string][]byte{"assets/replay.js": dashboard.ReplayScript(), "assets/site.js": []byte(publicSiteJS)}
-	for _, name := range []string{"theme.css", "reader.js", "workbench.js", "workbench.css"} {
+	for _, name := range []string{"theme.css", "reader.js", "workbench.js", "workbench.css", "favicon.svg"} {
 		data, err := get("/assets/" + name)
 		if err != nil {
 			return nil, err
@@ -430,7 +430,7 @@ func staticDemoHTML(raw []byte, filename string, locale i18n.Locale, replay bool
 	return out.Bytes(), err
 }
 
-const publicSiteIndex = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AgentProvenance demos</title><script>
+const publicSiteIndex = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><title>AgentProvenance demos</title><script>
 const valid=v=>/^(zh|zh-cn|zh-hans)$/i.test(v||'')?'zh-CN':/^en(?:-|$)/i.test(v||'')?'en':null;
 let saved;try{saved=localStorage.getItem('agentprov_language');}catch{}
 const q=new URLSearchParams(location.search),browser=(navigator.languages||[navigator.language]).map(valid).find(Boolean),lang=valid(q.get('lang'))||valid(saved)||browser||'en';

@@ -2,7 +2,9 @@ package handoff
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/record"
@@ -18,6 +20,10 @@ type NativeCapturePoint struct {
 	Spool                  telemetry.NativePrefix  `json:"spool"`
 	Capabilities           sensor.CapabilityReport `json:"capabilities"`
 	CapabilitiesObservedAt time.Time               `json:"capabilities_observed_at,omitempty"`
+
+	WorkspaceReads          *sensor.WorkspaceReadCapability `json:"workspace_reads,omitempty"`
+	workspaceReadsRequested bool
+	closeWorkspaceReads     func() (map[string]any, error)
 }
 
 // The shared prefix remains visible. Only the execution's collector interval,
@@ -31,9 +37,12 @@ type NativeCaptureReport struct {
 	Progress          *telemetry.NativePrefixProgress `json:"shared_prefix,omitempty"`
 	ScopePrefix       *telemetry.NativeScopePrefix    `json:"scope_prefix,omitempty"`
 	ScopeProgress     *telemetry.NativePrefixProgress `json:"scope_progress,omitempty"`
+	RootLaunch        *telemetry.RootLaunch           `json:"root_launch,omitempty"`
 	Issues            []string                        `json:"issues"`
 	Error             string                          `json:"error,omitempty"`
 	CapabilityHistory *sensor.CapabilityHistoryRange  `json:"capability_history,omitempty"`
+
+	WorkspaceReadCoverage json.RawMessage `json:"workspace_read_coverage,omitempty"`
 }
 
 // NativeCapture uses one live collector for all executor jobs. Ownership and
@@ -42,10 +51,11 @@ type NativeCapture struct {
 	Checkpointer interface {
 		Checkpoint(context.Context, func(sensor.CaptureBoundary) error) (sensor.CaptureBoundary, error)
 	}
-	Stream       *telemetry.NativeStream
-	Capabilities func() sensor.CapabilityReport
-	SaveHistory  func(context.Context, string, sensor.CapabilityReport, sensor.CapabilityReport, time.Time, time.Time) (sensor.CapabilityHistoryRange, error)
-	Timeout      time.Duration
+	Stream          *telemetry.NativeStream
+	Capabilities    func() sensor.CapabilityReport
+	SaveHistory     func(context.Context, string, sensor.CapabilityReport, sensor.CapabilityReport, time.Time, time.Time) (sensor.CapabilityHistoryRange, error)
+	Timeout         time.Duration
+	WorkspaceScopes workspaceReadEnroller
 }
 
 func (n *NativeCapture) deadline(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -79,20 +89,50 @@ func (n *NativeCapture) point(ctx context.Context, scope record.ExecutionScope) 
 }
 
 func (n *NativeCapture) Begin(ctx context.Context, scope record.ExecutionScope) (*NativeCapturePoint, error) {
+	return n.begin(ctx, scope, record.OpenOwnedScopeCgroup)
+}
+
+func (n *NativeCapture) begin(ctx context.Context, scope record.ExecutionScope, openScope func(record.ExecutionScope) (*os.File, error)) (*NativeCapturePoint, error) {
 	if n == nil {
 		return nil, fmt.Errorf("native execution capture is not configured")
 	}
 	if scope.ScopeKind != "cgroup" || scope.CgroupID == "" {
 		return nil, fmt.Errorf("native execution capture requires an owned kernel cgroup")
 	}
+	var capability *sensor.WorkspaceReadCapability
+	var closeScope func() (map[string]any, error)
+	if n.WorkspaceScopes != nil {
+		workspaceCtx, cancel := n.deadline(ctx)
+		capability, closeScope = n.enrollWorkspaceReads(workspaceCtx, scope, openScope)
+		cancel()
+	}
 	ctx, cancel := n.deadline(ctx)
 	defer cancel()
-	return n.point(ctx, scope)
+	start, err := n.point(ctx, scope)
+	if err != nil {
+		if closeScope != nil {
+			_, _ = closeScope()
+		}
+		return nil, err
+	}
+	start.WorkspaceReads, start.closeWorkspaceReads = capability, closeScope
+	start.workspaceReadsRequested = n.WorkspaceScopes != nil
+	return start, nil
 }
 
-func (n *NativeCapture) Finish(ctx context.Context, start NativeCapturePoint, result record.Result) NativeCaptureReport {
-	r := NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Incomplete, Start: &start,
+func (n *NativeCapture) Finish(ctx context.Context, start NativeCapturePoint, result record.Result) (r NativeCaptureReport) {
+	snapshot := start
+	snapshot.closeWorkspaceReads = nil
+	r = NativeCaptureReport{SchemaVersion: nativeCaptureSchema, State: Incomplete, Start: &snapshot,
 		Scope: result.ScopeObservation, Issues: []string{}}
+	// Keep the workspace scope alive through the end checkpoint and drain, and
+	// include its issues in the seal decision without changing execution status.
+	defer func() {
+		r.finishWorkspaceReads(start)
+		if r.ScopeProgress != nil && len(r.Issues) == 0 {
+			r.State = Sealed
+		}
+	}()
 	ctx, cancel := n.deadline(ctx)
 	defer cancel()
 	if result.Scope == nil || result.Scope.RunID != start.Scope.RunID || result.Scope.BindingID != start.Scope.BindingID ||
@@ -105,6 +145,7 @@ func (n *NativeCapture) Finish(ctx context.Context, start NativeCapturePoint, re
 		r.Issues, r.Error = append(r.Issues, "sensor_checkpoint_failed"), err.Error()
 		return r
 	}
+	end.WorkspaceReads = start.WorkspaceReads
 	r.End = end
 	if n.SaveHistory != nil {
 		history, err := n.SaveHistory(ctx, start.Scope.RunID, start.Capabilities, end.Capabilities, start.CapabilitiesObservedAt, end.CapabilitiesObservedAt)
@@ -124,6 +165,14 @@ func (n *NativeCapture) Finish(ctx context.Context, start NativeCapturePoint, re
 	r.ScopeProgress = &progress
 	if err != nil {
 		r.Issues, r.Error = append(r.Issues, "spool_drain_failed"), err.Error()
+	} else if w, anchor := result.Scope.SpawnWindow, result.Scope.RecoveryAnchor; w != nil && anchor != nil {
+		r.RootLaunch, err = n.Stream.ReadRootLaunch(ctx, prefix, telemetry.SpawnIdentity{
+			RunID: result.RunID, StartEventID: result.Scope.StartEventID, PID: result.RootPID,
+			HostID: w.HostID, BootID: anchor.BootID, Before: w.Before, After: w.After,
+		})
+		if err != nil {
+			r.Issues, r.Error = append(r.Issues, "root_launch_read_failed"), err.Error()
+		}
 	}
 	// Preserve node backlog separately, including when scope drain timed out.
 	sharedCtx, sharedCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -138,9 +187,6 @@ func (n *NativeCapture) Finish(ctx context.Context, start NativeCapturePoint, re
 		r.Progress = &shared
 	}
 	r.Issues = append(r.Issues, nativeCaptureIssues(start, *end, r.Scope, progress)...)
-	if len(r.Issues) == 0 {
-		r.State = Sealed
-	}
 	return r
 }
 

@@ -64,12 +64,25 @@ func buildGraphLensWithBrowserCustody(db *sql.DB, opts GraphLensOptions, custody
 
 // buildGraphLensFromData also renders immutable demo snapshots at export time.
 func buildGraphLensFromData(opts GraphLensOptions, nodes map[string]GraphLensNode, events map[string]lensEvent, edges []GraphLensEdge) GraphLensManifest {
-	lens, detail := normalizeGraphLens(opts.Lens), normalizeGraphLensDetail(opts.Detail)
-	derived := deriveGraphLensEdges(lens, events, detail)
-	allEdges := append(edges, derived...)
-	filteredEdges, summarized := summaryLensEdges(opts.RunID, lens, opts.Focus, detail, nodes, events, allEdges)
-	if !summarized {
-		filteredEdges = filterGraphLensEdges(lens, opts.Focus, detail, nodes, events, allEdges)
+	opts.Lens, opts.Detail = normalizeGraphLens(opts.Lens), normalizeGraphLensDetail(opts.Detail)
+	set := lensEdgeSet{all: edges}
+	if usesFlowEdges(opts.Lens) {
+		set = withFlowEdges(edges, events, opts.Detail)
+	}
+	return renderGraphLens(opts, nodes, events, set, nil, nil)
+}
+
+// Replay provides the already filtered canonical edges, including a non-nil
+// priority vector for an empty view. Summaries have their own display edges.
+func renderGraphLens(opts GraphLensOptions, nodes map[string]GraphLensNode, events map[string]lensEvent, set lensEdgeSet, focus []GraphLensEdge, priorities []int) GraphLensManifest {
+	lens, detail := opts.Lens, opts.Detail
+	filteredEdges, summarized := summaryLensEdges(opts.RunID, lens, opts.Focus, detail, nodes, events, set)
+	if summarized {
+		priorities = nil
+	} else if priorities != nil {
+		filteredEdges = focus
+	} else {
+		filteredEdges = filterGraphLensEdges(lens, opts.Focus, detail, nodes, events, set.all)
 	}
 	manifest := GraphLensManifest{
 		SchemaVersion:   graphLensSchemaVersion,
@@ -93,8 +106,13 @@ func buildGraphLensFromData(opts GraphLensOptions, nodes map[string]GraphLensNod
 	// tool_call / snapshot / attempt / rollout / process) survive. Without this
 	// the bulk ate the whole edge budget and those nodes were returned but
 	// ORPHANED -- appearing as disconnected, mis-positioned floaters.
-	prioritizeLensEdges(filteredEdges, nodes)
-	manifest.Edges, manifest.DerivedEdges, manifest.Query.Truncated = splitAndLimitLensEdges(filteredEdges, opts.Limit)
+	if priorities == nil {
+		priorities = make([]int, len(filteredEdges))
+		for i, e := range filteredEdges {
+			priorities[i] = lensEdgePriority(e, nodes)
+		}
+	}
+	manifest.Edges, manifest.DerivedEdges, manifest.Query.Truncated = splitAndLimitLensEdges(filteredEdges, priorities, opts.Limit)
 	// Build the visible node set from the RETURNED edges only, so no node is ever
 	// retained only because its edge fell outside the budget. (`used` was once built from every
 	// pre-truncation edge, so a node whose only edge fell past the cut still
@@ -141,7 +159,7 @@ func buildGraphLensFromData(opts GraphLensOptions, nodes map[string]GraphLensNod
 	manifest.Query.EdgeCount = len(manifest.Edges) + len(manifest.DerivedEdges)
 	manifest.Query.Derived = len(manifest.DerivedEdges)
 	manifest.Query.OmittedNodes = maxInt(0, len(nodes)-manifest.Query.NodeCount)
-	manifest.Query.OmittedEdges = maxInt(0, len(allEdges)-manifest.Query.EdgeCount)
+	manifest.Query.OmittedEdges = maxInt(0, len(set.all)-manifest.Query.EdgeCount)
 	manifest.Overlays = buildGraphLensOverlays(nodes, manifest.Nodes, manifest.Query.Overlays)
 	manifest.Summary = []string{
 		fmt.Sprintf("lens=%s layout=%s", manifest.Lens, manifest.Query.LayoutHint),

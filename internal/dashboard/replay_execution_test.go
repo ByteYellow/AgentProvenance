@@ -16,15 +16,16 @@ import (
 	"time"
 
 	"github.com/byteyellow/agentprovenance/internal/agentcontext"
+	"github.com/byteyellow/agentprovenance/internal/attest"
 	"github.com/byteyellow/agentprovenance/internal/handoff"
 	"github.com/byteyellow/agentprovenance/internal/hooksbridge"
 	"github.com/byteyellow/agentprovenance/internal/staticdata"
 )
 
 type replayExecutionFixture struct {
-	server           Server
-	source           handoff.Source
-	run, entry, tool string
+	server                        Server
+	source                        handoff.Source
+	run, entry, tool, providerRef string
 }
 
 func signedReplayExecution(t *testing.T) replayExecutionFixture {
@@ -86,6 +87,23 @@ func signedReplayExecution(t *testing.T) replayExecutionFixture {
 		t.Fatal(err)
 	}
 	sender := handoff.DeliveryService{Ledger: ledger, Paths: paths, SignKey: key, ReceiverID: receiver.ID, ReceiverKey: receiverPub}
+	// The provider reports status before delivery and independently of any
+	// events in the worker bundle.
+	claim := handoff.ProviderStatus{Identity: handoff.IdentityOf(report.Attempt), ReceiverID: receiver.ID, Status: "completed"}
+	stmt := attest.NewStatement("provider-request/"+attempt.ID, attempt.RequestHash, claim)
+	stmt.PredicateType = handoff.ProviderPredicate
+	env, err := attest.Sign(stmt, key, attest.KeyID(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := handoff.RecordProviderStatement(ctx, receiverDB, receiverPaths, source.RunID, receiver.SourceAdmissionRef, pub, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	delivery, _, err := sender.Prepare(ctx, principal, attempt.ID, "delivery")
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +143,7 @@ func signedReplayExecution(t *testing.T) replayExecutionFixture {
 	if err := receiverDB.QueryRow(`SELECT to_id FROM graph_edges WHERE run_id=? AND from_id=? AND edge_type='context_tool_call'`, source.RunID, page.Entries[0].ObjectHash).Scan(&tool); err != nil {
 		t.Fatal(err)
 	}
-	return replayExecutionFixture{Server{DB: receiverDB}, source, attempt.LocalRunID, "entry/" + page.Entries[0].ID, "2/" + tool}
+	return replayExecutionFixture{Server{DB: receiverDB}, source, attempt.LocalRunID, "entry/" + page.Entries[0].ID, "2/" + tool, provider.StatementRef}
 }
 
 func readReplayExecutionLinks(t *testing.T, files map[string][]byte, run, direction string) []handoff.ExecutionLink {
@@ -211,6 +229,38 @@ func TestOfflineExecutionLinksSignedSelection(t *testing.T) {
 				incoming = readReplayExecutionLinks(t, files, f.run, "incoming")
 			}
 			excluded := strings.HasPrefix(name, "excluded-") || name == "other-session"
+			if strings.Contains(all, f.providerRef) == (excluded || name == "worker-only") {
+				t.Fatalf("provider statement reference outside selected scope: %s", name)
+			}
+			for _, link := range append(slices.Clone(outgoing), incoming...) {
+				chain := link.Attribution
+				if link.Admission == nil {
+					if link.Provider != nil || chain.Hops[1].Grade == "bound" {
+						t.Fatalf("removed receiver pin still grants trust: %+v", link)
+					}
+				} else {
+					report := link.Provider
+					if report == nil || report.Status != "completed" || report.Attribution.Grade != "inferred" || len(report.Attribution.Hops) != 1 {
+						t.Fatalf("lost scoped provider report: %+v", report)
+					}
+					h := report.Attribution.Hops[0]
+					if h.Origin != "provider_attested" || h.Verification != "checked" || h.Mechanism != "" ||
+						!slices.Equal(h.Refs, []string{link.AdmissionRef, report.StatementRef}) {
+						t.Fatalf("provider claim widened or lost support: %+v", h)
+					}
+				}
+				if len(chain.Hops) != 2 {
+					t.Fatalf("missing handoff chain %+v", chain)
+				}
+				if link.Admission == nil || link.Receipt == nil {
+					if chain.Grade != "unknown" || (link.Admission == nil && len(chain.Hops[0].Refs) > 0) || (link.Receipt == nil && len(chain.Hops[1].Refs) > 0) {
+						t.Fatalf("excluded support survived: %+v", chain)
+					}
+				} else if chain.Grade != "bound" || chain.Mechanism != "" || chain.Hops[1].To != "run/"+f.run ||
+					!slices.Equal(chain.Hops[1].Refs, []string{link.AdmissionRef, link.DeliveryRef}) {
+					t.Fatalf("authenticated handoff: %+v", chain)
+				}
+			}
 			if excluded {
 				if len(outgoing) != 0 || len(incoming) != 1 || incoming[0].Admission != nil || incoming[0].Basis != "unanchored_delivery" || !slices.Contains(incoming[0].Issues, "source_call_excluded_by_selection") {
 					t.Fatalf("excluded source: %+v %+v", outgoing, incoming)

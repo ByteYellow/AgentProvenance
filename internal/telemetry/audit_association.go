@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/byteyellow/agentprovenance/internal/correlation"
 )
 
 const AuditAssociationRule = "agentprov.audit_lifecycle_operation/v4"
@@ -46,16 +48,17 @@ type AuditAssociationReport struct {
 }
 
 type AuditAssociationItem struct {
-	EventID       string           `json:"event_id"`
-	Source        AuditSource      `json:"source"`
-	TimeWindow    *AuditTimeWindow `json:"time_window,omitempty"`
-	Mechanism     string           `json:"mechanism"`
-	Decision      string           `json:"decision"`
-	Process       AuditAssociation `json:"process"`
-	Operation     AuditAssociation `json:"operation"`
-	ProcessExits  []string         `json:"process_exit_refs,omitempty"`
-	Operations    []AuditOperation `json:"operations,omitempty"`
-	EvidenceScope string           `json:"evidence_scope"`
+	Reasons       []correlation.Diagnostic `json:"reasons,omitempty"`
+	EventID       string                   `json:"event_id"`
+	Source        AuditSource              `json:"source"`
+	TimeWindow    *AuditTimeWindow         `json:"time_window,omitempty"`
+	Mechanism     string                   `json:"mechanism"`
+	Decision      string                   `json:"decision"`
+	Process       AuditAssociation         `json:"process"`
+	Operation     AuditAssociation         `json:"operation"`
+	ProcessExits  []string                 `json:"process_exit_refs,omitempty"`
+	Operations    []AuditOperation         `json:"operations,omitempty"`
+	EvidenceScope string                   `json:"evidence_scope"`
 }
 
 type AuditTimeWindow struct {
@@ -234,6 +237,14 @@ func BuildAuditAssociations(ctx context.Context, db *sql.DB, opts AuditAssociati
 			item.Process = auditUnknown("runtime_input_limit")
 			item.Operation = auditUnknown("runtime_input_limit")
 			item.Operations, item.ProcessExits = nil, nil
+		}
+		switch item.Process.Reason {
+		case "runtime_clock_or_lifetime_conflict", "invalid_audit_time", "source_clock_resolution_unknown", "source_clock_resolution_conflict":
+			item.Reasons = []correlation.Diagnostic{correlation.ClockUncertainty}
+		case "runtime_input_limit":
+			item.Reasons = []correlation.Diagnostic{correlation.Degraded}
+		case "missing_source_or_process_identity", "process_lifetime_not_observed", "runtime_lifetime_incomplete":
+			item.Reasons = []correlation.Diagnostic{correlation.MissingIdentity}
 		}
 		report.Items = append(report.Items, item)
 	}

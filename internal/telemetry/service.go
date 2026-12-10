@@ -15,31 +15,33 @@ import (
 )
 
 type EventRecord struct {
-	ID                    string  `json:"id"`
-	RunID                 string  `json:"run_id"`
-	SessionID             string  `json:"session_id"`
-	ToolCallID            string  `json:"tool_call_id"`
-	ProcessID             string  `json:"process_id"`
-	SnapshotID            string  `json:"snapshot_id"`
-	RawEventID            string  `json:"raw_event_id"`
-	CorrelationMethod     string  `json:"correlation_method"`
-	CorrelationConfidence float64 `json:"correlation_confidence"`
-	CorrelationClass      string  `json:"correlation_class,omitempty"`
-	BindingSource         string  `json:"binding_source,omitempty"`
-	SelfLaunched          bool    `json:"self_launched,omitempty"`
-	ContainerID           string  `json:"container_id"`
-	CgroupID              string  `json:"cgroup_id"`
-	PID                   int64   `json:"pid"`
-	TGID                  int64   `json:"tgid"`
-	PPID                  int64   `json:"ppid"`
-	Source                string  `json:"source"`
-	EventType             string  `json:"event_type"`
-	Payload               string  `json:"payload"`
-	CreatedAt             string  `json:"created_at"`
+	Attribution           *correlation.AttributionSummary `json:"attribution,omitempty"`
+	ID                    string                          `json:"id"`
+	RunID                 string                          `json:"run_id"`
+	SessionID             string                          `json:"session_id"`
+	ToolCallID            string                          `json:"tool_call_id"`
+	ProcessID             string                          `json:"process_id"`
+	SnapshotID            string                          `json:"snapshot_id"`
+	RawEventID            string                          `json:"raw_event_id"`
+	CorrelationMethod     string                          `json:"correlation_method"`
+	CorrelationConfidence float64                         `json:"correlation_confidence"`
+	CorrelationClass      string                          `json:"correlation_class,omitempty"`
+	BindingSource         string                          `json:"binding_source,omitempty"`
+	SelfLaunched          bool                            `json:"self_launched,omitempty"`
+	ContainerID           string                          `json:"container_id"`
+	CgroupID              string                          `json:"cgroup_id"`
+	PID                   int64                           `json:"pid"`
+	TGID                  int64                           `json:"tgid"`
+	PPID                  int64                           `json:"ppid"`
+	Source                string                          `json:"source"`
+	EventType             string                          `json:"event_type"`
+	Payload               string                          `json:"payload"`
+	CreatedAt             string                          `json:"created_at"`
 }
 
 type BatchRecord struct {
 	ID             string `json:"id"`
+	SourceBatchID  string `json:"source_batch_id,omitempty"`
 	RunID          string `json:"run_id"`
 	Format         string `json:"format"`
 	Path           string `json:"path"`
@@ -65,14 +67,15 @@ type IngestEvent struct {
 	CgroupID    string
 	// CaptureCgroupID assigns sampling work to its triggering scope for spool
 	// accounting only. It must never participate in event/process attribution.
-	CaptureCgroupID string `json:",omitempty"`
-	PID             int64
-	TGID            int64
-	PPID            int64
-	Timestamp       string
-	Source          string
-	EventType       string
-	Payload         string
+	CaptureCgroupID     string `json:",omitempty"`
+	WorkspaceCaptureRun string `json:",omitempty"` // capture constraint, never supplies an owner by itself
+	PID                 int64
+	TGID                int64
+	PPID                int64
+	Timestamp           string
+	Source              string
+	EventType           string
+	Payload             string
 	// BindingSource records which binding tier produced this event's
 	// correlation (e.g. ai_asserted, zero_sdk_record, control_plane). When the
 	// event is resolved against a stored binding it is overwritten from the
@@ -113,12 +116,15 @@ func ListEvents(db *sql.DB, runID, sessionID string) ([]EventRecord, error) {
 }
 
 func ListBatches(db *sql.DB, runID string) ([]BatchRecord, error) {
-	query := `SELECT id, COALESCE(run_id, ''), format, path, file_sha256, read_count, ingested_count,
-		skipped_count, failed_count, event_ids_sha256, created_at FROM telemetry_batches`
+	query := `SELECT id, source_batch_id, COALESCE(run_id, ''), format, path, file_sha256, read_count, ingested_count,
+		skipped_count, failed_count, event_ids_sha256, created_at FROM telemetry_batches b`
 	args := []any{}
 	if strings.TrimSpace(runID) != "" {
 		query += ` WHERE run_id = ?`
 		args = append(args, runID)
+	} else {
+		// Count a mixed input once. A receiver may have only its Run's projection.
+		query += ` WHERE source_batch_id='' OR NOT EXISTS (SELECT 1 FROM telemetry_batches origin WHERE origin.id=b.source_batch_id)`
 	}
 	query += ` ORDER BY created_at ASC`
 	rows, err := db.Query(query, args...)
@@ -129,7 +135,7 @@ func ListBatches(db *sql.DB, runID string) ([]BatchRecord, error) {
 	var batches []BatchRecord
 	for rows.Next() {
 		var batch BatchRecord
-		if err := rows.Scan(&batch.ID, &batch.RunID, &batch.Format, &batch.Path, &batch.FileSHA256, &batch.Read, &batch.Ingested, &batch.Skipped, &batch.Failed, &batch.EventIDsSHA256, &batch.CreatedAt); err != nil {
+		if err := rows.Scan(&batch.ID, &batch.SourceBatchID, &batch.RunID, &batch.Format, &batch.Path, &batch.FileSHA256, &batch.Read, &batch.Ingested, &batch.Skipped, &batch.Failed, &batch.EventIDsSHA256, &batch.CreatedAt); err != nil {
 			return nil, err
 		}
 		batches = append(batches, batch)
@@ -375,8 +381,30 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 	if event.Payload == "" {
 		event.Payload = "{}"
 	}
-	if err := ValidateRawPayload(event.EventType, event.Payload); err != nil {
+	body, err := decodePayloadObject(event.Payload)
+	if err != nil {
 		return "", err
+	}
+	if err := validateRawBody(event.EventType, body); err != nil {
+		return "", err
+	}
+	workspaceRun := ""
+	if _, scoped := body["workspace_capture"]; scoped || event.EventType == workspaceCoverageEvent {
+		workspaceRun = stringField(body, "workspace_capture_run_id")
+		if err := checkWorkspaceReceiver(event.RunID, workspaceRun); err != nil {
+			return "", err
+		}
+		if !positiveDecimal(event.CgroupID) || (event.EventType == workspaceCoverageEvent && body["cgroup_id"] != event.CgroupID) {
+			return "", fmt.Errorf("workspace capture requires its observed cgroup ID")
+		}
+		if event.EventType != workspaceCoverageEvent && event.Source != "agentprov_ebpf" {
+			return "", fmt.Errorf("workspace open requires a native sensor source")
+		}
+		if event.EventType == workspaceCoverageEvent {
+			event.Source = workspaceAccountingSource
+			event.RolloutID, event.AttemptID, event.SessionID, event.ToolCallID, event.ProcessID, event.SnapshotID = "", "", "", "", "", ""
+			event.PID, event.TGID, event.PPID, event.ContainerID, event.CaptureCgroupID, event.BindingSource = 0, 0, 0, "", "", ""
+		}
 	}
 	// Mask secrets at the capture boundary: raw telemetry (an execve's full argv,
 	// a captured TLS body) can carry a live API key, and this payload flows on to
@@ -393,7 +421,14 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 	method := "provided_context"
 	confidence := 1.0
 	bindingSource := event.BindingSource
-	if event.Source == "gvisor_seccheck" {
+	if event.EventType == workspaceCoverageEvent {
+		// A summary describes the whole collection interval; the last process
+		// using this cgroup is not the owner of these counters.
+		method = WorkspaceScopeMethod
+		if event.RunID == "" {
+			method, confidence = "unresolved", 0
+		}
+	} else if event.Source == "gvisor_seccheck" {
 		// Sentry numbers live in its root PID namespace, not the host's. Only
 		// the trusted receiver's Run assignment is available at this boundary.
 		if event.RunID == "" || event.SessionID != "" || event.ToolCallID != "" || event.ProcessID != "" || event.CgroupID != "" || event.CaptureCgroupID != "" {
@@ -411,6 +446,9 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 		}
 		if err != nil {
 			return "", err
+		}
+		if ok && workspaceRun != "" && match.RunID != workspaceRun {
+			match, ok = correlation.Match{}, false
 		}
 		if ok {
 			bindingSource = match.BindingSource
@@ -457,7 +495,14 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 				method = match.Method
 			}
 			confidence = 0
-			event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, false)
+			if workspaceRun != "" && event.RunID == workspaceRun && !match.Ambiguous && event.ToolCallID == "" && event.AttemptID == "" &&
+				event.SessionID == "" && event.ProcessID == "" && event.SnapshotID == "" && event.RolloutID == "" {
+				method, confidence = WorkspaceScopeMethod, 1
+				match = correlation.Match{Method: method, Confidence: confidence, ScopeOnly: true}
+				event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, true)
+			} else {
+				event.Payload = correlation.EventPayloadWithCorrelation(event.Payload, match, false)
+			}
 		}
 	}
 	if event.Source == "record_process_sample" && event.EventType == "process_observed" {
@@ -482,7 +527,7 @@ func ingestFilteredWithScope(store sqlStore, event IngestEvent, eventID string, 
 		}
 	}
 	event.Payload = payload
-	_, err := store.Exec(`INSERT INTO events
+	_, err = store.Exec(`INSERT INTO events
 		(id, run_id, session_id, tool_call_id, process_id, snapshot_id, raw_event_id, correlation_method, correlation_confidence, container_id, cgroup_id, pid, tgid, ppid, binding_source, source, event_type, payload, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		eventID, event.RunID, event.SessionID, event.ToolCallID, event.ProcessID, event.SnapshotID, event.RawEventID, method, confidence, event.ContainerID, event.CgroupID, event.PID, event.TGID, event.PPID, bindingSource, event.Source, event.EventType, payload, now)
@@ -546,7 +591,7 @@ func eventIdentity(event IngestEvent) correlation.RawIdentity {
 
 func AllowedEventType(eventType string) bool {
 	switch eventType {
-	case "file_snapshot_removed":
+	case "file_snapshot_removed", workspaceCoverageEvent:
 		return true
 	case "runtime_collection", "runtime_observation", "execve", "process_exit", "thread_exit", "syscall_result", "access_control", "access_control_state", "access_control_collection", "process_observed", "file_open", "file_write", "network_connect", "metadata_ip", "private_cidr", "secret_path", "abnormal_process_tree", "policy_verdict", "resource_pressure", "tls_write", "tls_read", "setuid", "setgid", "ptrace", "file_rename", "file_unlink", "dns_query":
 		return true

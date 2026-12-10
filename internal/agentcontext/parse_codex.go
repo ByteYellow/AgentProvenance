@@ -7,6 +7,15 @@ import (
 )
 
 func (p *parser) codex(top row) bool {
+	rpc := isCodexRPC(top)
+	if rpc != (p.Source.Channel == codexAppChannel) && (p.known != 0 || len(p.Records) != 0) {
+		p.unsupported = true
+		p.issue("mixed_codex_source_formats", "source")
+		return false
+	}
+	if rpc {
+		return p.codexRPC(top)
+	}
 	v, ts := obj(top["payload"]), eventTime(top)
 	switch text(top, "type") {
 	case "world_state":
@@ -41,10 +50,18 @@ func (p *parser) codex(top row) bool {
 			if text(v, "type") == "local_shell_call" {
 				name = "local_shell"
 			}
+			before := len(p.Records)
 			p.add("tool_call", stableKey("call", id, p.line), "assistant", id, name, "proposed", ts, content(v, "arguments", "input", "action"))
+			if text(v, "type") == "function_call" && len(p.Records) > before {
+				p.Records[before].setCodexTerminal()
+			}
 		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
 			status := codexResultStatus(v)
+			before := len(p.Records)
 			p.add("tool_result", stableKey("result", id, p.line), "tool", id, "", status, ts, v["output"])
+			if text(v, "type") == "function_call_output" && len(p.Records) > before {
+				p.Records[before].setCodexTerminal()
+			}
 			// Spawn returns a child identity, not the end of its execution. The
 			// child transcript remains a separate source with parent metadata.
 			if isSpawn(p.callNames[id]) {
@@ -65,6 +82,14 @@ func (p *parser) codex(top row) bool {
 		return true
 	case "event_msg":
 		switch text(v, "type") {
+		case "patch_apply_end":
+			var success *bool
+			if json.Unmarshal(v["success"], &success) != nil || success == nil || obj(v["changes"]) == nil {
+				return false
+			}
+			// The client reports a patch outcome, not an independent file observation.
+			p.add("session", p.positionKey("file-change"), "", "", "", "source_file_change", ts, whole(v))
+			return true
 		case "thread_settings_applied":
 			settings := obj(v["thread_settings"])
 			if settings == nil {

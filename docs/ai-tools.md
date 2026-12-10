@@ -2,7 +2,7 @@
 
 English | [中文](zh-CN/ai-tools.md)
 
-These nine tools are shared by `ai call`, stdio MCP and provider tool definitions. See [AI access](ai-access.md) for setup.
+These ten tools are shared by `ai call`, stdio MCP and provider tool definitions. See [AI access](ai-access.md) for setup.
 
 `bind_scope` and `record_tool_call` write application context. Other tools are read-only. Preflight and context operations do not launch commands.
 
@@ -57,6 +57,23 @@ references and actual syscall returns distinct from mechanism decisions.
 Unsupported parameters are rejected. This tool changes neither host policy nor
 evidence. See [audit association](telemetry-schema.md#read-only-runtime-association)
 for analysis limits and attribution semantics.
+
+## `get_attribution`: Inspect execution attribution
+
+Inspect v1.1 execution attribution chains (`agentprov.execution_attribution/v1`),
+summarizing `event_grades` (`verified|bound|inferred|ambiguous|unknown|conflict`),
+`event_mechanisms`, `event_reasons` (8 diagnostic codes), and per-event hops and
+`worker_observation` records. Pagination returns `total_items`, `returned_items`,
+`truncated`, and `next_cursor`; pass `next_cursor` back as `cursor` with the same
+filters to read subsequent pages. Read-only; never mutates bindings or evidence.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `run` | `string` | yes | exact run ID |
+| `event` | `string` | no | optional specific event ID |
+| `grade` | `string` | no | optional grade filter (`verified`, `bound`, `inferred`, `ambiguous`, `unknown`, `conflict`) |
+| `limit` | `integer` | no | 1-500 items returned (default 100; summary counts cover all matched items) |
+| `cursor` | `string` | no | previous page's `next_cursor` for the same run and filters |
 
 ## `get_timeline`: Query the timeline
 

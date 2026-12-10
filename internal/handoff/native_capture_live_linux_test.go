@@ -110,7 +110,9 @@ func TestLiveExecutorSealsNativeCapture(t *testing.T) {
 		if err := os.MkdirAll(r.Command.Workdir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		r.Command.Argv = []string{"/bin/sh", "-c", "printf 'native execution capture\\n' > result.txt; sleep 0.05"}
+		r.Command.Argv = []string{"/bin/bash", "-c", "printf '%s\\n' \"$$\" > root.pid; " +
+			"until test -s ../capture-0/root.pid && test -s ../capture-1/root.pid; do sleep 0.01; done; " +
+			"printf 'native execution capture\\n' > result.txt"}
 		a, _, err := e.Ledger.Admit(context.Background(), p, r)
 		if err != nil {
 			t.Fatal(err)
@@ -129,6 +131,35 @@ func TestLiveExecutorSealsNativeCapture(t *testing.T) {
 			t.Fatalf("native execution not sealed independently: %+v capture=%+v", r, c)
 		}
 		groups[r.Checkpoint.Scope.CgroupID] = true
+		root, err := os.ReadFile(filepath.Join(r.Checkpoint.Scope.Workdir, "root.pid"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The shell's self-reported PID is an independent test witness only.
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved struct {
+			Launch *struct {
+				PID      int64  `json:"pid"`
+				Host     string `json:"host_id"`
+				Boot     string `json:"boot_id"`
+				Birth    string `json:"process_start_ns"`
+				Instance string `json:"process_instance_id"`
+				Fork     string `json:"fork_event_id"`
+				Start    string `json:"start_event_id"`
+			} `json:"root_launch"`
+		}
+		if err := json.Unmarshal(data, &saved); err != nil {
+			t.Fatal(err)
+		}
+		l := saved.Launch
+		if l == nil || fmt.Sprint(l.PID) != strings.TrimSpace(string(root)) || l.PID != r.Checkpoint.Scope.RootPID ||
+			l.Host == "" || l.Boot != c.Start.Capabilities.Producer.BootID || l.Birth == "" ||
+			l.Instance != fmt.Sprintf("%s:%d:%s", l.Boot, l.PID, l.Birth) || l.Fork == "" || l.Start != r.Checkpoint.Scope.StartEventID {
+			t.Fatalf("controlled Bash lacks its independently observed kernel birth: launch=%+v", l)
+		}
 		if c.CapabilityHistory == nil || c.CapabilityHistory.Status != "recorded" || c.CapabilityHistory.Saved == 0 || c.Start.Capabilities.CollectorID != c.Start.Sensor.CollectorID || c.Start.Capabilities.Producer == nil || c.Start.Capabilities.Producer.Kernel == "" || c.Start.Capabilities.Producer.BootID == "" || c.Start.Capabilities.Producer.Placement != "guest_kernel" {
 			t.Fatalf("native capability history missing: %+v", c)
 		}
@@ -156,7 +187,56 @@ func TestLiveExecutorSealsNativeCapture(t *testing.T) {
 			t.Fatalf("sealed execution lacks actual file-write event: count=%d err=%v", count, err)
 		}
 		t.Logf("native file writes=%d; checking signed delivery and receiver restart", count)
-		checkCaptureDelivery(t, deliveryFromReport(t, e, p, r, r.Checkpoint.Scope.Workdir))
+		f := deliveryFromReport(t, e, p, r, r.Checkpoint.Scope.Workdir)
+		anchorDelivery(t, f)
+		checkCaptureDelivery(t, f)
+		read := func() ExecutionLink { return oneExecutionLink(t, f.receiver.DB, r.Attempt.LocalRunID, "incoming") }
+		before := read()
+		if before.LaunchAttribution == nil || before.LaunchAttribution.Grade != "bound" ||
+			before.LaunchAttribution.Hops[0].From != "tool/"+r.Checkpoint.Source.ToolCallID {
+			t.Fatalf("recipient lost authenticated attempt-to-birth chain: %+v", before.LaunchAttribution)
+		}
+		// Remove only the fork from this disposable recipient. The Run remains
+		// anchored by its signed delivery; the more specific launch loses support.
+		if _, err := f.receiver.DB.Exec("DELETE FROM events WHERE id=?", l.Fork); err != nil {
+			t.Fatal(err)
+		}
+		after := read()
+		if after.Attribution.Grade != "bound" || after.LaunchAttribution == nil || after.LaunchAttribution.Grade != "unknown" {
+			t.Fatalf("clipped fork changed the wrong grade: run=%s launch=%+v", after.Attribution.Grade, after.LaunchAttribution)
+		}
+	}
+
+	retry := request
+	retry.DispatchID, retry.OperationID, retry.Source.ToolCallID = "retry", "retry-1", "retry-tool"
+	retry.Command.Workdir = filepath.Join(e.Paths.Workspaces, "retry")
+	if err := os.MkdirAll(retry.Command.Workdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	retry.Command.Argv = []string{"/bin/bash", "-c", "printf '%s\\n' \"$$\" > root.pid; if test -e marker; then exit 0; fi; : > marker; exit 7"}
+	var lastInstance string
+	for i, want := range []ExecutionState{Failed, Succeeded} {
+		a, reused, err := e.Ledger.Admit(context.Background(), p, retry)
+		if err != nil || reused {
+			t.Fatalf("retry %d admission: reused=%v err=%v", i, reused, err)
+		}
+		got := waitCapture(t, e, p, a.ID)
+		writeCaptureReport(t, got)
+		c := got.Checkpoint
+		witness, err := os.ReadFile(filepath.Join(retry.Command.Workdir, "root.pid"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Capture == nil || c.Capture.RootLaunch == nil {
+			t.Fatalf("attempt %d lost its launch receipt", i+1)
+		}
+		launch := c.Capture.RootLaunch
+		if c.State.Execution != want || a.Number != i+1 || c.AttemptID != a.ID || c.Source.ToolCallID != "retry-tool" ||
+			fmt.Sprint(launch.PID) != strings.TrimSpace(string(witness)) || launch.Instance == lastInstance || launch.StartEventID != c.Scope.StartEventID {
+			t.Fatalf("retry %d mixed physical launches: state=%s launch=%+v", i+1, c.State.Execution, launch)
+		}
+		lastInstance = launch.Instance
+		retry.PreviousAttemptID, retry.OperationID = a.ID, "retry-2"
 	}
 
 	background := request

@@ -83,6 +83,9 @@ var workbenchCSS []byte
 //go:embed workbench.js
 var workbenchJS []byte
 
+//go:embed favicon.svg
+var faviconSVG []byte
+
 // ReplayScript returns the browser reader used by exported public demos.
 func ReplayScript() []byte { return replayJS }
 
@@ -99,6 +102,7 @@ type Server struct {
 	ReplayDelivery   ReplayDelivery           `json:"-"`
 	BrowserCustody   *browsercustody.Verified `json:"-"` // Local operator capability; never decoded from HTTP input.
 	replayProjection *replayProjection
+	replayVersions   *frozenArtifactVersions
 
 	// ListenAddr optionally records the dashboard's actual listen address
 	// ("host:port"). When set, request Host headers must name its host part;
@@ -123,11 +127,14 @@ func (s Server) Handler() http.Handler {
 		"/assets/workbench.css":     workbenchCSS,
 		"/assets/search-engine.js":  searchEngineJS,
 		"/assets/compare-engine.js": compareEngineJS,
+		"/assets/favicon.svg":       faviconSVG,
 	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			mime := "application/javascript; charset=utf-8"
 			if strings.HasSuffix(path, ".css") {
 				mime = "text/css; charset=utf-8"
+			} else if strings.HasSuffix(path, ".svg") {
+				mime = "image/svg+xml"
 			}
 			w.Header().Set("Content-Type", mime)
 			_, _ = w.Write(asset)
@@ -688,23 +695,14 @@ func (s Server) timeline(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "run is required", 400)
 		return
 	}
-	events, err := telemetry.ListEventsFiltered(s.DB, telemetry.Filter{RunID: run})
+	limit := atoiClamp(r.URL.Query().Get("limit"), 50, 1, 500)
+	offset := atoiClamp(r.URL.Query().Get("offset"), 0, 0, 1_000_000_000)
+	page, total, err := s.queryEventsPage(run, eventQuery{}, limit, offset)
 	if err != nil {
 		httpError(w, err.Error(), 500)
 		return
 	}
-	total := len(events)
-	limit := atoiClamp(r.URL.Query().Get("limit"), 50, 1, 500)
-	offset := atoiClamp(r.URL.Query().Get("offset"), 0, 0, total)
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	page := events[offset:end]
-	if page == nil {
-		page = []telemetry.EventRecord{}
-	}
-	writeJSON(w, map[string]any{"events": page, "total": total, "limit": limit, "offset": offset})
+	writeJSON(w, map[string]any{"events": page, "total": total, "limit": limit, "offset": min(offset, total)})
 }
 
 func (s Server) events(w http.ResponseWriter, r *http.Request) {
@@ -977,7 +975,13 @@ func (s Server) queryEventsPage(run string, q eventQuery, limit, offset int) ([]
 		event.SelfLaunched = telemetry.SelfLaunched(event.Source, event.BindingSource)
 		out = append(out, event)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := telemetry.AttachAttribution(s.DB, out); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 func eventWhereClause(run string, q eventQuery) (string, []any) {

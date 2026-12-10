@@ -75,6 +75,58 @@ func TestStateReadersDefaultOnAndCanBeDisabledIndependently(t *testing.T) {
 	}
 }
 
+func TestInstalledArgvDefaultRequiresEnrolledScope(t *testing.T) {
+	scope := []string{"--workspace-read-run=run-proof", "--workspace-read-root=/work", "--workspace-read-cgroup=/sys/fs/cgroup/tool"}
+	for _, tc := range []struct {
+		args []string
+		want bool
+		code int
+	}{
+		{nil, false, 0},
+		{scope, true, 0},
+		{append(scope, "--workspace-argv-commitment=false"), false, 0},
+		{append(scope, "--workspace-read-profile=legacy"), false, 0},
+		{append(scope, "--workspace-read-profile=split", "--workspace-argv-commitment"), true, 0},
+		{[]string{"--workspace-argv-commitment"}, false, 2},
+		{append(scope, "--workspace-argv-commitment=garbage"), false, 2},
+	} {
+		code := run(tc.args, io.Discard, io.Discard, func(_ io.Writer, opts sensor.Options) error {
+			if opts.WorkspaceReads.WithDefaults().ArgvCommitment != tc.want {
+				t.Errorf("%q: installed argument check = %t, want %t", tc.args, opts.WorkspaceReads.ArgvCommitment, tc.want)
+			}
+			return nil
+		})
+		if code != tc.code {
+			t.Fatalf("%q: got exit %d, want %d", tc.args, code, tc.code)
+		}
+	}
+}
+
+func TestScopedDefaultProtectsWritesWithoutProfileFlag(t *testing.T) {
+	scope := []string{"--workspace-read-run", "run-scope", "--workspace-read-root", "/work", "--workspace-read-cgroup", "/sys/fs/cgroup/job"}
+	for _, tc := range []struct {
+		extra       []string
+		profile     string
+		wantMissing bool
+	}{
+		{nil, "balanced", true},
+		{[]string{"--workspace-read-missing-max-bytes", "0"}, "balanced", false},
+		{[]string{"--workspace-read-profile=legacy"}, "legacy", false},
+		{[]string{"--workspace-read-profile=compact"}, "compact", false},
+	} {
+		code := run(append(scope, tc.extra...), io.Discard, io.Discard, func(_ io.Writer, opts sensor.Options) error {
+			w := opts.WorkspaceReads
+			if w.Profile != tc.profile || (w.MissingMaxBytes > 0) != tc.wantMissing || w.Split() != (tc.profile != "legacy") {
+				t.Errorf("flags %v gave %+v", tc.extra, w)
+			}
+			return nil
+		})
+		if code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+	}
+}
+
 func TestCaptureBufferAndKnownTLSFlags(t *testing.T) {
 	code := run([]string{"--ring-buffer-mib", "32", "--tls-target", "/opt/client", "--tls-target", "/opt/libssl.so"}, io.Discard, io.Discard, func(_ io.Writer, opts sensor.Options) error {
 		if opts.RingBufferMiB != 32 || len(opts.TLSTargets) != 2 || opts.TLSTargets[0] != "/opt/client" || opts.TLSTargets[1] != "/opt/libssl.so" {

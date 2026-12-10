@@ -14,6 +14,53 @@
   const fmtBytes = n => { if (!n && n !== 0) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, v = n; while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return (i ? v.toFixed(1) : v) + ' ' + u[i]; };
   const shortID = id => (id && id.length > 26 ? id.slice(0, 14) + '…' + id.slice(-8) : id || '');
 
+  const evidenceTerms = new Map([
+    ['verified', L('已核验', 'Verified')], ['bound', L('已绑定', 'Bound')],
+    ['inferred', L('推断', 'Inferred')], ['ambiguous', L('有歧义', 'Ambiguous')],
+    ['unknown', L('未知', 'Unknown')], ['conflict', L('证据冲突', 'Conflicting evidence')],
+    ['subprocess', L('独立子进程', 'Subprocess')],
+    ['in_process', L('进程内执行', 'In-process')],
+    ['in_process_thread_pool', L('进程内线程池交接', 'In-process thread pool')],
+    ['resident_executor', L('常驻执行器', 'Resident executor')],
+    ['external_mcp', L('外部 MCP 服务', 'External MCP server')],
+    ['openat_write', L('写入意向打开', 'Write-intent open')],
+    ['openat_read', L('只读打开', 'Read-only open')],
+    ['missing_execution_identity', L('缺少执行身份', 'Missing execution identity')],
+    ['shared_worker', L('多个调用共用执行器', 'Shared worker')],
+    ['missing_dispatch_receipt', L('派单证据不完整', 'Missing dispatch support')],
+    ['ambiguous_candidates', L('有多个候选', 'Multiple candidates')],
+    ['lifecycle_conflict', L('执行身份或生命周期冲突', 'Conflicting execution lifetimes')],
+    ['clock_uncertainty', L('时间精度不确定', 'Clock uncertainty')],
+    ['capture_budget_exhausted', L('采集预算耗尽', 'Capture budget exhausted')],
+    ['telemetry_degraded', L('采集已降级', 'Degraded capture')]
+  ]);
+  function attributionText(a, coverage = false) {
+    if (!a?.grade) return '';
+    const labels = coverage ? [] : [a.grade];
+    if (!coverage && a.mechanism) labels.push(a.mechanism);
+    if (Array.isArray(a.reasons)) labels.push(...a.reasons);
+    const title = coverage ? L('采集情况', 'Capture') : L('执行归因', 'Execution attribution');
+    return labels.length ? `${title} · ${labels.map(k => esc(evidenceTerms.get(k) || k)).join(' · ')}` : '';
+  }
+  function attributionLine(a, coverage = false) {
+    const text = attributionText(a, coverage);
+    return text ? `<p class="wb-ins-sub" title="${esc(a.rule_version)}">${text}</p>` : '';
+  }
+  function attributionInline(a, coverage = false) {
+    const text = attributionText(a, coverage);
+    return text ? `<span title="${esc(a.rule_version)}">${text}</span>` : '';
+  }
+
+  function eventLabel(type) {
+    if (type === 'resident_ipc_reply') return L('常驻执行器回包', 'Resident executor reply');
+    if (type === 'resident_file_publish') return L('下载文件发布', 'Downloaded file published');
+    if (type === 'resident_file_write') return L('常驻执行器文件写入', 'Resident executor file write');
+    if (type === 'uv_worker_openat') return L('libuv 工作线程打开', 'libuv worker openat');
+    if (type === 'uv_worker_coverage' || type === 'uv_worker_gap') return L('libuv 工作线程覆盖缺口', 'libuv worker coverage gap');
+    if (type === 'runtime_t2_handoff') return L('进程内线程交接回执', 'In-process runtime handoff receipt');
+    return tr(type);
+  }
+
   const EDGE_LABEL = {
     llm_call: tr('request→response'), llm_intent_caused: tr('intent→action'),
     llm_request: tr('request'), llm_response: tr('response'), llm_caused: tr('caused syscall'),
@@ -24,7 +71,11 @@
     policy_decision_risk_signal: tr('→ risk'), risk_signal_response_action: tr('→ response'),
     runtime_tool_call_event: tr('tool→event'), runtime_process_event: tr('proc→event'),
     possible_sensitive_data_flow: tr('data flow'), runtime_process_parent: tr('parent→child'),
-    policy_decision_session: tr('→ session'), refused_intent: tr('⊘ blocked')
+    policy_decision_session: tr('→ session'), refused_intent: tr('⊘ blocked'),
+    uv_worker_dispatch: tr('worker→openat'), resident_operation: tr('IPC→reply'),
+    resident_os_effect: tr('resident→file'),
+    uv_worker_openat: tr('worker→openat'), resident_ipc_reply: tr('IPC→reply'),
+    resident_file_publish: tr('download→file')
   };
   const CAPTURE_STATUS = {
     ok: L('正常采集', 'Captured'), complete: L('采集完整', 'Complete'),
@@ -359,7 +410,13 @@
     const navLink = document.querySelector('.offline-replay-bar [data-site-navigation], .public-demo-bar a');
     if (navLink) return navLink.getAttribute('href');
     const isNested = /\/(current|recordings)\//.test(location.pathname);
-    return isNested ? `../../../?lang=${LANG}` : `../?lang=${LANG}`;
+    return isNested ? `../../../${LANG}/library.html` : `library.html`;
+  }
+  function brandHomeHref() {
+    const isNested = /\/(current|recordings)\//.test(location.pathname);
+    if (isNested) return `../../../${LANG}/index.html`;
+    if (/\/(en|zh-CN)\//.test(location.pathname)) return `index.html`;
+    return homeHref();
   }
   function altLangHref(targetLang) {
     const u = new URL(location.href);
@@ -411,7 +468,7 @@
             <svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
             <span>${L('示例库', 'Demos')}</span>
           </a>` : ''}
-          <span class="wb-brand"><b>Agent</b>Provenance</span>
+          <a class="wb-brand" href="${esc(brandHomeHref())}"><svg class="ap-mark" viewBox="287 276 450 348" width="26" height="20" aria-hidden="true"><path fill="#3e84f3" d="M 453.9 284 L 472.9 284 L 545.8 434.4 A 46.2 46.2 0 0 0 496.2 478.2 L 463.5 408 L 422.5 496.5 L 467 496.5 L 496 558.5 L 393.7 558.5 L 366.8 616 L 292.7 616 Z"/><path fill="#1a1a1c" d="M 497.8 284 L 616 284 A 113.8 113.75 0 0 1 616 511.5 L 576.6 511.5 A 46.2 46.2 0 0 0 576.6 449.5 L 611 449.5 A 53.2 52 0 0 0 611 345.5 L 527.8 345.5 Z M 512 515.4 A 46.2 46.2 0 0 0 576.6 511.5 L 578 511.5 L 578 616 L 512 616 Z"/><circle cx="542.3" cy="480.5" r="31.2" fill="#3e84f3"/></svg><span><b>Agent</b>Provenance</span></a>
           <span class="wb-div"></span>
           <select id="wb-runsel" class="wb-runsel" aria-label="${esc(L('选择执行记录', 'Select run'))}"></select>
           <span class="wb-spacer"></span>
@@ -967,7 +1024,7 @@
         pane.innerHTML = evs.length ? `<p class="wb-ins-sub" style="margin-bottom:10px">${L('共', 'Total')} ${res.total} ${L('条事件', 'events')}</p>` + evs.map(ev => {
           let pl = ev.payload || '';
           try { pl = JSON.stringify(JSON.parse(pl), null, 2); } catch {}
-          return `<details class="cmp-row"><summary><span style="font-weight:600;font-size:12px">${esc(tr(ev.event_type))}</span><span class="pill-tag">${esc(fmtTime(ev.created_at).slice(11))}</span></summary><div style="padding:8px 12px;border-top:1px solid var(--line)"><pre class="code-box">${esc(pl)}</pre></div></details>`;
+          return `<details class="cmp-row"><summary><span style="font-weight:600;font-size:12px">${esc(eventLabel(ev.event_type))}</span><span class="pill-tag">${esc(fmtTime(ev.created_at).slice(11))}</span></summary><div style="padding:8px 12px;border-top:1px solid var(--line)">${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box">${esc(pl)}</pre></div></details>`;
         }).join('') : `<div class="empty">${L('此节点无直接关联的原始事件。', 'No direct raw events for this node.')}</div>`;
       } catch (err) { pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
     } else {
@@ -1314,6 +1371,9 @@
               <dt>${L('执行尝试', 'Attempt')}</dt><dd>${esc(id.attempt_id)}</dd>
               <dt>${L('目标代次', 'Generation')}</dt><dd>${esc(id.target?.generation)}</dd>
               <dt>${L('目标 Run', 'Target Run')}</dt><dd>${esc(id.local_run_id)}</dd>
+              ${h.attribution ? `<dt>${L('派单关联', 'Dispatch')}</dt><dd>${attributionLine(h.attribution)}</dd>` : ''}
+              ${h.launch_attribution ? `<dt>${L('根进程启动', 'Root launch')}</dt><dd>${attributionLine(h.launch_attribution)}</dd>` : ''}
+              ${h.provider ? `<dt>${L('服务商声明', 'Provider statement')}</dt><dd>${esc(h.provider.status)}${h.provider.attribution ? ` · ${attributionInline(h.provider.attribution)}` : ''}</dd>` : ''}
             </dl>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
               ${id.local_run_id && S.runs.some(r => r.run === id.local_run_id) ? `<button type="button" class="wb-btn primary" data-go-run="${esc(id.local_run_id)}">${L('切换到目标 Run', 'Open target Run')}</button>` : ''}
@@ -1951,7 +2011,7 @@
             <tbody>${evs.map((e, i) => `
               <tr>
                 <td class="mono">${esc(fmtTime(e.created_at).slice(11))}</td>
-                <td style="font-weight:600">${esc(tr(e.event_type))}</td>
+                <td style="font-weight:600">${esc(eventLabel(e.event_type))}</td>
                 <td class="mono">${esc(e.source || '')}</td>
                 <td><span class="pill-tag">${esc(tr(e.correlation_class || e.correlation_method || ''))}</span></td>
                 <td class="mono">${e.payload ? `<button type="button" style="border:0;background:none;padding:0;text-align:left;color:var(--ink-2);font-family:var(--mono);font-size:11.5px;word-break:break-all" data-tl-pl="${i}">${esc(String(e.payload).slice(0, 120))}${String(e.payload).length > 120 ? '…' : ''}</button>` : '—'}</td>
@@ -1980,7 +2040,7 @@
         const ev = evs[+b.dataset.tlPl];
         let txt = ev.payload || '';
         try { txt = JSON.stringify(JSON.parse(txt), null, 2); } catch {}
-        openInfoModal(`${tr(ev.event_type)} · ${fmtTime(ev.created_at)}`, `<pre class="code-box" style="max-height:70vh">${esc(txt)}</pre>`);
+        openInfoModal(`${eventLabel(ev.event_type)} · ${fmtTime(ev.created_at)}`, `${attributionLine(ev.attribution, ev.event_type === 'workspace_read_coverage')}<pre class="code-box" style="max-height:70vh">${esc(txt)}</pre>`);
       };
     });
   }
@@ -2477,6 +2537,8 @@
     riskBadge.textContent = String(sigCount + acTotalAll);
     riskBadge.className = 'wb-count' + (sigCount ? ' risk' : '');
     $('#cnt-tl').textContent = String(S.timeline.total || 0);
+    if (S.mode === 'risk') renderRiskView();
+    if (S.mode === 'timeline') renderTimelineView();
 
     // Session scope dropdown
     const sessions = [];
@@ -2496,8 +2558,9 @@
       $('#wb-scopesel').value = S.scope ? JSON.stringify(S.scope) : '';
     }
 
-    // Load graph & compliance in parallel!
-    await Promise.all([loadGraph(), loadComplianceForRun(runId)]);
+    // Load graph & compliance in parallel (settled so a single failure never blocks active view refresh).
+    await Promise.allSettled([loadGraph(), loadComplianceForRun(runId)]);
+    if (S.run !== runId) return;
 
     // Load session entries, capture manifest & execution links in parallel
     const [entRes, capRes, outLinks, inLinks] = await Promise.allSettled([
@@ -2557,7 +2620,9 @@
     $('[data-mode="handoff"]').hidden = S.handoffs.length === 0;
     if (S.handoffs.length) $('#cnt-handoff').textContent = String(S.handoffs.length);
 
-    if (S.mode !== 'graph') setMode(S.mode);
+    const activeTab = $(`.wb-tab[data-mode="${S.mode}"]`);
+    if (activeTab && activeTab.hidden) setMode('graph');
+    else if (S.mode !== 'graph') setMode(S.mode);
   }
 
   async function boot() {

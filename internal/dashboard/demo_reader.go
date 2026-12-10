@@ -9,7 +9,7 @@ import (
 
 func offlineReaderAssets() map[string][]byte {
 	return map[string][]byte{"reader.js": readerJS, "workbench.js": workbenchJS, "workbench.css": workbenchCSS,
-		"offline.js": offlineJS, "replay.js": replayJS}
+		"offline.js": offlineJS, "replay.js": replayJS, "favicon.svg": faviconSVG}
 }
 
 // DemoReaderFiles renders only the presentation of an unsigned gallery copy.

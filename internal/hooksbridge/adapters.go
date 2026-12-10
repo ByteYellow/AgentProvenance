@@ -90,10 +90,8 @@ func encodeEvents(evs []normalizedEvent) (io.Reader, error) {
 }
 
 // adaptKimiWire maps Kimi Code CLI's per-agent wire.jsonl (an internal event
-// stream) onto normalized hook events. Kimi's tool.call/tool.result carry the
-// same tool NAMES as Claude Code (Read/Write/Bash/Edit), so command-match to
-// kernel syscalls works unchanged. tool.call -> PreToolUse, tool.result ->
-// PostToolUse.
+// stream) onto normalized hook events. Tool names are projected only here;
+// the source transcript retains its native names and inputs.
 func adaptKimiWire(r io.Reader) (io.Reader, error) {
 	evs, err := kimiWireEvents(r, "")
 	if err != nil {
@@ -195,9 +193,9 @@ func kimiWireEvents(r io.Reader, agentID string) ([]normalizedEvent, error) {
 		switch ev["type"] {
 		case "tool.call":
 			id := str(ev["toolCallId"])
-			name := str(ev["name"])
-			callTool[id] = name
 			args, _ := ev["args"].(map[string]any)
+			name := kimiToolName(str(ev["name"]), args)
+			callTool[id] = name
 			if name == "Agent" {
 				// Delegation dispatch: give the roster a teammate name to bind the
 				// sub-agent to (subagent_type, else the task description).
@@ -208,10 +206,39 @@ func kimiWireEvents(r io.Reader, agentID string) ([]normalizedEvent, error) {
 			out = append(out, normalizedEvent{Event: "PreToolUse", ToolName: name, ToolInput: args, ToolUseID: id, AgentID: agentID, TS: ts})
 		case "tool.result":
 			id := str(ev["toolCallId"])
-			out = append(out, normalizedEvent{Event: "PostToolUse", ToolName: callTool[id], ToolUseID: id, AgentID: agentID, TS: ts})
+			outcome := "PostToolUse"
+			if ev["isError"] == true || mapAt(ev, "result")["is_error"] == true {
+				outcome = "PostToolUseFailure"
+			}
+			out = append(out, normalizedEvent{Event: outcome, ToolName: callTool[id], ToolUseID: id, AgentID: agentID, TS: ts})
 		}
 	}
 	return out, sc.Err()
+}
+
+// Only project a built-in when it supplies the operand the bridge consumes.
+// A background task return describes submission rather than task completion.
+func kimiToolName(name string, input map[string]any) string {
+	switch name {
+	case "Shell":
+		background, present := input["run_in_background"]
+		if (!present || background == false) && strings.TrimSpace(str(input["command"])) != "" {
+			return "Bash"
+		}
+	case "ReadFile", "ReadMediaFile", "WriteFile", "StrReplaceFile":
+		path := strArg(input, "path")
+		if other := strArg(input, "file_path"); path != "" && (other == "" || other == path) {
+			switch name {
+			case "WriteFile":
+				return "Write"
+			case "StrReplaceFile":
+				return "Edit"
+			default:
+				return "Read"
+			}
+		}
+	}
+	return name
 }
 
 // kimiAgentType reads a sub-agent's profile (its type) from its first

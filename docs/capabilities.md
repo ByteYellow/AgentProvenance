@@ -111,7 +111,12 @@ agentprov telemetry ingest --raw-event raw-execve-1 --pid <pid> \
 agentprov telemetry ingest-jsonl --format tetragon --file tetragon-events.jsonl
 agentprov telemetry ingest-jsonl --format native --file agentprov-sensor-events.jsonl
 agentprov telemetry ingest-falco --file falco-events.jsonl
+agentprov telemetry import-runtime-handoff --run <run_id> --file runtime-t2.jsonl --local-pin --json
+agentprov telemetry node-worker --run <run_id> --session <session_id> --node <node> --marker <mark.node> --workspace <dir> --file <name> --preload --request <id>
+agentprov ai call get_attribution --input '{"run":"<run_id>","limit":50}'
 ```
+
+For complete runnable examples covering Python/Go T2 in-process handoffs, Node.js `--preload` write-intent opens, external `mcp-call`, and signed provider statements, see [examples/v1.1-attribution](../examples/v1.1-attribution/README.md).
 
 `ingest-jsonl` records a telemetry batch manifest with the input file hash,
 mapped event IDs, event ID hash, receiver summary, and row-level mapping
@@ -140,6 +145,11 @@ go test ./internal/telemetry -run '^TestIngestNativeSensorRiskEventsAndCorrelate
 (or where the native sensor cannot run); it folds Falco JSON/stdout streams
 into the same correlation/policy path. Details:
 [docs/falco-receiver.md](../docs/falco-receiver.md).
+
+For cross-process, in-process and remote attribution, see the
+[execution attribution guide](execution-attribution.md) and
+[Harness support matrix](harness-attribution.md). They describe which identities
+and evidence reach the Run, tool call and attempt respectively.
 
 ## Relationship To Existing Systems
 

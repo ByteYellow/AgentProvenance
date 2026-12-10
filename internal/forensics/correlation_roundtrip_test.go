@@ -310,7 +310,7 @@ func TestSignedBundleRetainsModelCommandDerivation(t *testing.T) {
 	if expected.ID == "" || expected.DerivationRule != "agentprov.intent_command_scope/v3" || len(expected.EvidenceRefs) != 3 {
 		t.Fatalf("source inference metadata: %+v", expected)
 	}
-	if expectedPair.DerivationRule != "agentprov.tls_connection_exchange/v3" || expectedPair.Confidence == nil || *expectedPair.Confidence != 1 || len(expectedPair.EvidenceRefs) != 2 {
+	if expectedPair.DerivationRule != "agentprov.tls_connection_exchange/v4" || expectedPair.Confidence == nil || *expectedPair.Confidence != 1 || len(expectedPair.EvidenceRefs) != 2 {
 		t.Fatalf("source pairing metadata: %+v", expectedPair)
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

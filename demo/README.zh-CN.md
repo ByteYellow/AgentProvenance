@@ -8,7 +8,7 @@
 
 ## 一条命令打开
 
-从[发行页](https://github.com/ByteYellow/AgentProvenance/releases)下载对应 Linux/macOS、amd64/arm64 的压缩包，按[快速开始](../README.zh-CN.md#快速开始)校验并解压。本文对应 v0.10.1，默认行为的变化见 [升级指南](../docs/zh-CN/upgrading-v0.10.1.md)。CLI 内嵌十二份签名示例和两个可选评估器示例：
+从[发行页](https://github.com/ByteYellow/AgentProvenance/releases)下载对应 Linux/macOS、amd64/arm64 的压缩包，按[快速开始](../README.zh-CN.md#快速开始)校验并解压。v1.1 构建的本地与在线示例指南导航已同步收录[执行归因](../docs/zh-CN/execution-attribution.md)、[框架接入](../docs/zh-CN/harness-attribution.md)、[AI 工具（`get_attribution`）](../docs/zh-CN/ai-tools.md)与 [v1.1 发行草案](../docs/zh-CN/releases/v1.1.0.md)（历史默认行为变更见[v0.10.1 升级指南](../docs/zh-CN/upgrading-v0.10.1.md)）。CLI 内嵌十二份签名示例和两个可选评估器示例：
 
 ```sh
 ./agentprov demo                         # gallery: all demos

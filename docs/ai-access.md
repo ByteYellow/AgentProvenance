@@ -53,6 +53,27 @@ current MCP and provider catalogs expose a subset, listed in section 2.1.
 | get_audit_associations | GET /v1/telemetry/audit-associations?run= | telemetry audit-associations --run --json | agentprovenance.audit_associations/v1 |
 | health | GET /v1/health | (daemon) | agentprovenance.daemon_health/v1 |
 
+To see the execution scope saved for one event, run
+`agentprov telemetry correlations --run RUN_ID --event EVENT_ID --json`.
+The JSON field keeps its historical name, `resolved_context.attempt_id`.
+It is returned when the event and its same-run scope edge agree. If either
+record is missing or conflicting, the field is omitted. A scope can span
+several physical launches; identifying a particular retry requires its launch record.
+
+For native Codex or Claude Bash commands, the optional `native_launch` field
+identifies the observed shell by host, boot, cgroup, PID and process generation.
+An `inferred` association cites the original tool input, client process and
+supporting exec event. Multiple plausible launches stay unresolved; the reader
+reports incomplete support if a saved claim loses its references. No retry
+number is inferred from the order in which events arrive.
+
+When a Claude Bash call launches a child such as `cat`, `process_instance_id`
+identifies the shell launch and `performing_process_instance_id` identifies
+the child that performed the operation. This rule applies only to the direct
+child whose full arguments corroborate the saved command. It stops at an
+image change, exit, another dispatch or the return of the call. The same
+command issued concurrently without a distinguishing receipt stays unresolved.
+
 The optional [execution handoff API](execution-handoff.md) adds authenticated
 reads for execution attempts and signed delivery packages:
 `GET /v1/executions`, `GET /v1/executions/{id}`,
@@ -86,8 +107,8 @@ executes; the AI tool deliberately does not). Gate (phase 3, shipped):
 
 A stdio MCP server (spec revision `2025-06-18`, JSON-RPC 2.0 over stdin/stdout)
 generated from the same `internal/aitools.Catalog()` / `Dispatch` as the provider
-tool-schemas and `ai call` — so MCP clients see exactly the nine tools (six read,
-the `evaluate_action` gate, and the `bind_scope` / `record_tool_call` context-write
+tool-schemas and `ai call` — so MCP clients see exactly the ten tools (seven read,
+including `get_attribution`, the `evaluate_action` gate, and the `bind_scope` / `record_tool_call` context-write
 tools) with no separate contract to drift. The two write tools carry
 `annotations.readOnlyHint=false`; everything else is hinted read-only. Only
 JSON-RPC is written to stdout; diagnostics stay on stderr. Tool results carry the

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/byteyellow/agentprovenance/internal/correlation"
 	"github.com/byteyellow/agentprovenance/internal/daemon"
+	"github.com/byteyellow/agentprovenance/internal/hooksbridge"
 	securitymodel "github.com/byteyellow/agentprovenance/internal/security"
 	"github.com/byteyellow/agentprovenance/internal/store"
 	"github.com/byteyellow/agentprovenance/internal/telemetry"
@@ -82,8 +84,12 @@ func telemetryCmd(dataDir, daemonURL *string) *cobra.Command {
 	list.Flags().BoolVar(&listJSON, "json", false, "emit structured telemetry event JSON")
 	cmd := &cobra.Command{Use: "telemetry", Short: "telemetry inspection commands"}
 	cmd.AddCommand(list)
+	cmd.AddCommand(residentIPCCmd(dataDir))
+	cmd.AddCommand(uvWorkerCmd(dataDir))
+	cmd.AddCommand(telemetryImportRuntimeHandoffCmd(dataDir))
 	cmd.AddCommand(telemetryBindCmd(dataDir))
 	cmd.AddCommand(telemetryBindingsCmd(dataDir))
+	cmd.AddCommand(telemetryCodexExecutorCmd(dataDir))
 	cmd.AddCommand(telemetryIngestCmd(dataDir))
 	cmd.AddCommand(telemetryIngestJSONLCmd(dataDir))
 	cmd.AddCommand(telemetryIngestFalcoCmd(dataDir))
@@ -108,14 +114,32 @@ func telemetryCmd(dataDir, daemonURL *string) *cobra.Command {
 				return enc.Encode(report)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, commandText(cmd, "EVENT\tTYPE\tSOURCE\tSTATUS\tMETHOD\tCONFIDENCE\tBINDING\tTOOL_CALL\tPROCESS\tMATCHED_KEYS\tREASON"))
+			fmt.Fprintln(w, commandText(cmd, "EVENT\tTYPE\tSOURCE\tSTATUS\tMETHOD\tCONFIDENCE\tBINDING\tTOOL_CALL\tEXECUTION_SCOPE\tPROCESS\tMATCHED_KEYS\tREASON"))
 			for _, item := range report.Items {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\t%s\t%s\t%s\t%s\t%s\n",
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					item.Event.ID, item.Event.Type, item.Event.Source, item.Match.Status, item.Match.Method, item.Match.Confidence,
-					item.Match.BindingID, item.ResolvedContext.ToolCallID, item.ResolvedContext.ProcessID,
+					item.Match.BindingID, item.ResolvedContext.ToolCallID, item.ResolvedContext.AttemptID, item.ResolvedContext.ProcessID,
 					fmt.Sprintf("%v", item.Match.MatchedKeys), item.Match.Reason)
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			if correlationsEventID != "" && len(report.Items) == 1 {
+				a := report.Items[0].Attribution
+				if a.Rule != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Attribution: %s (%s)  reasons=%v\n"), a.Grade, a.Rule, a.Reasons)
+				}
+			}
+			if correlationsEventID != "" && len(report.Items) == 1 && report.Items[0].NativeLaunch != nil {
+				l := report.Items[0].NativeLaunch
+				if l.Status == "inferred" {
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Native launch (%s): call=%s  process=%s  root_event=%s\n"), l.Status, l.Call, l.Instance, l.Root)
+					return err
+				}
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), commandText(cmd, "Native launch: %s\n"), l.Status)
+				return err
+			}
+			return nil
 		},
 	}
 	correlations.Flags().StringVar(&correlationsRunID, "run", "", "filter by run id")
@@ -254,7 +278,7 @@ func telemetryCorrelations(dataDir, daemonURL, runID, eventID string) (telemetry
 		return telemetry.CorrelationReport{}, err
 	}
 	defer db.Close()
-	return telemetry.BuildCorrelationReport(db, telemetry.CorrelationReportOptions{
+	return hooksbridge.BuildEventCorrelationReport(context.Background(), db, telemetry.CorrelationReportOptions{
 		RunID:   runID,
 		EventID: eventID,
 	})

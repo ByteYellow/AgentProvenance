@@ -86,6 +86,7 @@ func Catalog() []Tool {
 			},
 		},
 		auditAssociationsTool(),
+		attributionTool(),
 		{
 			Name:        "get_timeline",
 			Description: "Get the merged application-context + runtime-telemetry timeline for a run.",

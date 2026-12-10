@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/byteyellow/agentprovenance/internal/store"
@@ -164,6 +165,14 @@ func (s Service) importBundle(ctx context.Context, path string, raw []byte) (Imp
 		info.TotalRows += n
 	}
 
+	if info.RunID != "" {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS local_imported_runs (run_id TEXT PRIMARY KEY, imported_at TEXT NOT NULL)`); err != nil {
+			return ImportInfo{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO local_imported_runs(run_id, imported_at) VALUES(?, ?)`, info.RunID, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return ImportInfo{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return ImportInfo{}, err
 	}

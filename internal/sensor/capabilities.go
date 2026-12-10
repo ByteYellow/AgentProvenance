@@ -23,6 +23,7 @@ type capabilityReporter struct {
 	tls            []ProbeCapability
 	discovery      TLSDiscoveryReport
 	procfs         *ProcfsIdentityReport
+	workspace      *WorkspaceReadCapability
 	ready          bool
 	previous       string
 	terminalStatus string
@@ -112,6 +113,14 @@ func (r *capabilityReporter) publishLocked() {
 		Probes: append(append([]ProbeCapability{}, r.base...), r.tls...),
 	}
 	producer := r.producer
+	report.WorkspaceReads = r.workspace
+	if report.WorkspaceReads == nil {
+		mode := "security_reads_only"
+		if r.opts.WorkspaceReads.enabled() {
+			mode = "requested_not_attached"
+		}
+		report.WorkspaceReads = &WorkspaceReadCapability{Mode: mode}
+	}
 	report.Producer, report.CollectorID = &producer, r.collectorID
 	if r.opts.RingBufferMiB > 0 {
 		report.CaptureBuffers = &CaptureBufferReport{RingBytes: r.opts.RingBufferMiB << 20, QueueEvents: sensorQueueCapacity, QueueBytes: sensorQueueCapacity * sensorEventBytes}

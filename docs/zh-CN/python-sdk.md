@@ -198,6 +198,49 @@ Shell 命令需显式允许。SDK 的 `env` 配置客户端环境，不会直接
 - `evaluate_batch()` 接收上下文对象、字典或 JSONL 行，返回报告列表。
 - `reports_jsonl()` 返回 JSONL 字符串；`emit_jsonl()` 写入指定输出流，默认标准输出。
 - 全局 `rule()`、`register()` 使用 `default_registry`；多个独立评估器建议各建一个 `Registry`。
+
+## 进程内 T2 跨线程交接（`v1.1`）
+
+当 Python Agent 在同一进程内通过 `ThreadPoolExecutor` 或 `asyncio.to_thread()` 并发执行多个工具调用时，仅靠进程身份无法区分线程中的文件或网络系统调用归属哪一次工具调用。`agentprov.t2_handoff` 会向 JSONL 落盘文件（`AGENTPROV_T2_HANDOFF_PATH`，以 `O_NOFOLLOW | O_CLOEXEC`、`0600` 权限打开，落盘 I/O 失败时自动 fail-open，不中断业务代码）写出 `agentprov.runtime_t2_handoff/v1` 线程时间窗回执（包含 `tid`、单调时钟 `monotonic_ns` 起止窗、`tool_call_id` 及可选 `attempt_id`）。
+
+### 零改码自动挂钩（`agentprov.preload`）
+
+将内置 `sitecustomize.py` 所在目录加入 `PYTHONPATH`，即可在不改业务源码的前提下自动包裹 `ThreadPoolExecutor` 与 `asyncio.to_thread()` / `loop.run_in_executor()`（自动跳过 `ProcessPoolExecutor` 以免触发 pickle 异常，并防止 `to_thread` 与 `run_in_executor` 双重包裹）：
+
+```sh
+PRELOAD_DIR="$(python3 -m agentprov.preload --print-path)"
+PYTHONPATH="${PRELOAD_DIR}${PYTHONPATH:+:${PYTHONPATH}}" \
+AGENTPROV_T2_HANDOFF_PATH="/tmp/t2-handoff.jsonl" \
+python3 your_agent.py
+```
+
+`sitecustomize.py` 会继续链式加载 `sys.path` 中后续存在的 `sitecustomize.py`。
+
+### 显式调用接口
+
+如需显式标注工具调用作用域或同步内联操作，可直接调用 `agentprov.t2_handoff`：
+
+```python
+from agentprov import t2_handoff
+
+t2_handoff.install()  # 幂等挂载 ThreadPoolExecutor 与 asyncio.to_thread
+with t2_handoff.tool_call_scope(run_id="run-1", tool_call_id="tc-1"):
+    ...
+```
+
+### 导入回执与信任边界
+
+通过 `agentprov telemetry import-runtime-handoff` 将 JSONL 回执导入执行记录：
+
+```sh
+# 本机可信回执（将 SHA-256 锚定写入 local_runtime_t2_pins -> bound / executor_attested）
+agentprov telemetry import-runtime-handoff --run run-1 --in /tmp/t2-handoff.jsonl --local-pin
+
+# 未锚定外部导入（最高降为 inferred / harness_reported，诊断码 missing_dispatch_receipt）
+agentprov telemetry import-runtime-handoff --run run-1 --in /tmp/t2-handoff.jsonl
+```
+
+回执被篡改或裁剪时，在查询、图谱透镜和选择性回放导出中一律失败封闭降级为 `unknown`。完整可运行示例见 [examples/v1.1-attribution](../../examples/v1.1-attribution/README.zh-CN.md)。
 - `main(registry)` 从标准输入读取一个上下文，向标准输出写入信号 JSON，便于接入 CLI 外部评估流程。
 - 顶层 `record`、`batch_record`、`record_batch`、`batch_eval_contexts`、`batch_forensics` 和 `run_batch_pipeline` 是便捷入口，可直接传入 `binary`、`data_dir` 等参数。
 

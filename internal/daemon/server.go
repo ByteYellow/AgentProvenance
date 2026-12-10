@@ -25,6 +25,7 @@ import (
 	"github.com/byteyellow/agentprovenance/internal/evidence"
 	"github.com/byteyellow/agentprovenance/internal/forensics"
 	"github.com/byteyellow/agentprovenance/internal/handoff"
+	"github.com/byteyellow/agentprovenance/internal/hooksbridge"
 	"github.com/byteyellow/agentprovenance/internal/i18n"
 	"github.com/byteyellow/agentprovenance/internal/observability"
 	"github.com/byteyellow/agentprovenance/internal/provenance"
@@ -732,7 +733,7 @@ func (s Server) listTelemetryWindows(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) telemetryCorrelations(w http.ResponseWriter, r *http.Request) {
-	result, err := telemetry.BuildCorrelationReport(s.DB, telemetry.CorrelationReportOptions{
+	result, err := hooksbridge.BuildEventCorrelationReport(r.Context(), s.DB, telemetry.CorrelationReportOptions{
 		RunID:   r.URL.Query().Get("run"),
 		EventID: r.URL.Query().Get("event"),
 	})

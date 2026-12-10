@@ -71,6 +71,10 @@ func TestExecutionDeliveryAPILostAcknowledgment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			receiver.SourceAdmissionRef, err = receiver.RecordAdmission(t.Context(), request, admission.Attempt)
+			if err != nil {
+				t.Fatal(err)
+			}
 			waitAPIExecution(t, client, admission.Attempt.ID, handoff.Succeeded)
 			expected := handoff.IdentityOf(admission.Attempt)
 			partial, err := client.CollectExecution(context.Background(), expected, "collect-1", receiver)
@@ -86,6 +90,17 @@ func TestExecutionDeliveryAPILostAcknowledgment(t *testing.T) {
 			}
 			if result.VerifiedManifest == nil || *result.VerifiedManifest != *partial.VerifiedManifest {
 				t.Fatal("recovery changed the verified package")
+			}
+			page, err := (handoff.EvidenceService{DB: receiver.DB}).Links(t.Context(),
+				handoff.ExecutionLinksOptions{RunID: request.Source.RunID, ToolCallID: request.Source.ToolCallID})
+			if err != nil || len(page.Links) != 1 {
+				t.Fatalf("HTTP receiver attribution: %+v %v", page, err)
+			}
+			link := page.Links[0]
+			if link.Attribution.Grade != "bound" || len(link.Attribution.Hops) != 2 || link.Attribution.Mechanism != "" ||
+				link.Identity != expected || link.Attribution.Hops[1].To != "run/"+expected.LocalRunID ||
+				link.AdmissionRef != receiver.SourceAdmissionRef || link.Receipt == nil || link.Receipt.DeliveryID != result.DeliveryID {
+				t.Fatalf("wrong HTTP attribution after retry: %+v", link)
 			}
 			report, err := client.Execution(context.Background(), admission.Attempt.ID)
 			if err != nil || report.Attempt.State.Delivery != handoff.Acknowledged || report.Attempt.State.Capture != handoff.Draining {

@@ -23,7 +23,7 @@
 
 ## 基础查询契约
 
-以下能力已有后台服务接口及 CLI 命令，使用带版本的 JSON 结果。表格是底层查询范围；当前 MCP 和模型工具目录只暴露其中一部分，见后文的九个工具。
+以下能力已有后台服务接口及 CLI 命令，使用带版本的 JSON 结果。表格是底层查询范围；当前 MCP 和模型工具目录只暴露其中一部分，见后文的十个工具。
 
 | 操作 | 后台服务接口 | CLI | 格式版本 |
 |---|---|---|---|
@@ -42,6 +42,14 @@
 | health | GET /v1/health | 后台服务接口 | agentprovenance.daemon_health/v1 |
 
 表内命令省略了具体参数值，实际使用时需填写执行 ID 等信息。
+
+查看一条事件入库时记录的执行范围，可用
+`agentprov telemetry correlations --run RUN_ID --event EVENT_ID --json`。
+JSON 沿用历史字段名 `resolved_context.attempt_id`。当事件与同一 Run 中的范围关联一致时，结果才包含该字段；导入不全或记录冲突时留空。一个范围可以包含多次实际启动，要区分具体重试，需要对应的启动记录。
+
+对于 Codex 或 Claude 的原生 Shell 调用，`native_launch` 会在有依据时单独列出实际启动：包括主机、启动批次（boot）、cgroup、PID 和进程出生身份。`inferred` 表示调用归属是推断，用户可查看原始工具输入、客户端进程和支持判断的执行事件。如果有两个合理的启动，结果保留歧义；已保存的关联缺少引用时显示证据不全。收到事件的顺序不作为重试序号。
+
+例如，Claude 的 Bash 调用启动 `cat` 后，`process_instance_id` 指向外层 shell，`performing_process_instance_id` 指向实际执行操作的子进程。这条规则只跟踪完整参数与原始命令相符的直接子进程。任一进程更换程序或退出、另一条调用开始派发，或者原调用返回时，关联停止。两个调用并发执行相同命令、又缺少区分它们的回执时，保留未知。
 
 [执行交接接口](execution-handoff.md)提供可选的执行尝试与签名证据包查询：
 `GET /v1/executions`、`GET /v1/executions/{id}`、
@@ -69,9 +77,9 @@
 
 ### MCP 服务
 
-`agentprov ai mcp` 通过标准输入、标准输出传输 JSON-RPC 2.0，默认 MCP 协议版本为 `2025-06-18`。它与模型工具描述和 `ai call` 复用 `internal/aitools.Catalog()`、`Dispatch`，当前提供九个工具：
+`agentprov ai mcp` 通过标准输入、标准输出传输 JSON-RPC 2.0，默认 MCP 协议版本为 `2025-06-18`。它与模型工具描述和 `ai call` 复用 `internal/aitools.Catalog()`、`Dispatch`，当前提供十个工具：
 
-- 六个查询工具：`verify_run`、`get_signals`、`list_risks`、`list_events`、`get_timeline`、`get_audit_associations`。
+- 七个查询工具：`verify_run`、`get_signals`、`list_risks`、`list_events`、`get_audit_associations`、`get_attribution`、`get_timeline`。
 - 策略预检：`evaluate_action`。
 - 应用上下文写入：`bind_scope`、`record_tool_call`。
 

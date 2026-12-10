@@ -85,10 +85,28 @@ func TestExecutionLinksBidirectionalAndLateDelivery(t *testing.T) {
 
 func TestExecutionLinksSignedRoundTripAndMissingSource(t *testing.T) {
 	f := testDelivery(t)
-	anchorDelivery(t, f)
+	ref := anchorDelivery(t, f)
 	a := f.report.Attempt
+	claim := ProviderStatus{IdentityOf(a), f.receiver.ID, "completed"}
+	stmt := attest.NewStatement("provider-request/"+a.ID, a.RequestHash, claim)
+	stmt.PredicateType = ProviderPredicate
+	env, err := attest.Sign(stmt, f.sender.SignKey, attest.KeyID(f.receiver.TargetKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := RecordProviderStatement(context.Background(), f.receiver.DB, f.receiver.Paths, a.Request.Source.RunID, ref, f.receiver.TargetKey, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.receive(t, f.prepare(t, "export"))
 	expected := oneExecutionLink(t, f.receiver.DB, a.Request.Source.RunID, "outgoing")
+	if expected.Provider == nil || expected.Provider.StatementRef != provider.StatementRef {
+		t.Fatalf("source provider statement missing: %+v", expected.Provider)
+	}
 	exporter := forensics.Service{DB: f.receiver.DB, Paths: f.receiver.Paths, SignKey: f.receiver.SignKey}
 	var bundles []forensics.BundleInfo
 	// Export the execution first so an independent reader initially lacks the caller.
@@ -116,6 +134,9 @@ func TestExecutionLinksSignedRoundTripAndMissingSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	partial := oneExecutionLink(t, db, a.LocalRunID, "incoming")
+	if partial.Provider != nil || partial.Attribution.Hops[1].Grade != "unknown" || partial.Attribution.Grade != "unknown" || expected.Attribution.Grade != "bound" {
+		t.Fatalf("missing admission upgraded: %+v %+v", partial.Attribution, expected.Attribution)
+	}
 	if partial.Admission != nil || partial.Basis != "unanchored_delivery" || len(partial.Issues) != 1 || partial.Issues[0] != "source_admission_not_included" {
 		t.Fatalf("execution-only import invented source availability: %+v", partial)
 	}
@@ -327,5 +348,26 @@ func TestExecutionLinksRejectValidButUnpinnedSignatures(t *testing.T) {
 	}
 	if _, err := (EvidenceService{DB: f.receiver.DB}).Links(context.Background(), ExecutionLinksOptions{RunID: link.Identity.LocalRunID, Direction: "incoming"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("self-supplied verifier replaced the configured key: %v", err)
+	}
+}
+
+func TestDeliveryReceiverRejectsSmuggledSourceAdmissionInBundle(t *testing.T) {
+	f := testDelivery(t)
+	anchorDelivery(t, f)
+	if _, err := (provenance.ObjectStore{DB: f.sender.Ledger.DB, Paths: f.sender.Paths}).PutExternalObject(provenance.ExternalObjectInput{
+		Type: sourceAdmissionType, RunID: f.report.Attempt.LocalRunID, SourceID: "smuggled-key",
+		Payload: map[string]any{"schema_version": SourceAdmissionSchema},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := f.prepare(t, "smuggled-admission")
+	file, err := os.Open(d.BundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.receiver.Receive(context.Background(), IdentityOf(f.report.Attempt), d.Envelope, file)
+	file.Close()
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected DeliveryReceiver to reject smuggled execution_source_admission, got %v", err)
 	}
 }

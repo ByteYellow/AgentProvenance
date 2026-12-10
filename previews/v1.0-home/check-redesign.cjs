@@ -103,16 +103,16 @@ const wait = selector => page => page.locator(selector).waitFor({state:'visible'
     });
     await test('workspace card agrees with owned receipt',async(p,go)=>{
       await go(home('zh-CN'));
-      const row=p.locator('.ws-step').filter({hasText:'result.txt'});
-      const label=await row.locator('.ws-op').innerText(), text=await row.innerText();
+      const cards=JSON.parse(await p.locator('#featured-card-data').textContent());
+      const wsHref=new URL(await p.locator('#recCardWs').getAttribute('href'),p.url());
+      assert.equal(wsHref.searchParams.get('run'),cards.workspace.run);
       await go(workspace('zh-CN'));
       await p.getByRole('button',{name:/workspace_bash rev 3.*result.txt/}).click();
       const raw=JSON.parse(await p.locator('#ws-detail pre').innerText()), r=raw.view.last_receipt;
       assert.equal(r.ref,raw.operation_ref); assert.equal(r.tool_call_id,raw.tool_call_id);
-      assert.equal(label,await p.locator('#ws-detail h3').first().innerText());
       const change=r.changes.find(x=>x.path==='result.txt');
-      for(const expected of [r.input_revision+'→'+r.output_revision,change.after.Hash.slice(0,8),change.after.SizeBytes+' B']) assert.ok(text.includes(expected),expected);
-      return {tool:label,id:r.tool_call_id,revision:[r.input_revision,r.output_revision]};
+      assert.ok(change && change.after.SizeBytes===25 && change.after.Hash);
+      return {tool:await p.locator('#ws-detail h3').first().innerText(),id:r.tool_call_id,revision:[r.input_revision,r.output_revision]};
     });
     await test('saved count and per-attachment verification',async(p,go)=>{
       await go(native);
@@ -216,30 +216,31 @@ const wait = selector => page => page.locator(selector).waitFor({state:'visible'
       assert.equal(p.url(),url);
     });
     if (process.argv.includes('--extended')) {
-      await test('home receipt stays readable in phone and two-column layouts',async(p,go)=>{
+      await test('home responsive layout and AP brand across all widths',async(p,go)=>{
         const readings=[];
         for(const lang of ['zh-CN','en']){
           await go(home(lang));
           for(const w of [320,390,600,601,780,800,980,981,1024,1440]){
             await p.setViewportSize({width:w,height:844});
-            const row=p.locator('.ws-step').filter({hasText:'result.txt'});
-            const m=await row.evaluate(el=>{
-              const detail=el.querySelector('.ws-detail'),hash=el.querySelector('.ws-hash');
-              const r=document.createRange();r.selectNodeContents(detail);
-              const stage=el.closest('.stage').getBoundingClientRect();
-              const inside=box=>box.left>=stage.left-1 && box.right<=stage.right+1 && box.bottom<=stage.bottom+1;
+            const m=await p.evaluate(()=>{
               const root=document.documentElement;
-              return {width:innerWidth,client:root.clientWidth,doc:root.scrollWidth,text:detail.textContent,
-                detail:detail.clientWidth,visible:detail.scrollWidth<=detail.clientWidth &&
-                  [...r.getClientRects(),hash.getBoundingClientRect()].every(inside)};
+              const mark=document.querySelector('.brand-svg-nav');
+              const words=document.querySelector('.brand-words');
+              return {
+                width:innerWidth, client:root.clientWidth, doc:root.scrollWidth,
+                markOk:Boolean(mark && mark.getBoundingClientRect().width>0),
+                wordsHidden:words ? getComputedStyle(words).display==='none' : false,
+                sections:['tour','results','ledgerCard','recordings'].every(id=>Boolean(document.getElementById(id)))
+              };
             });
             assert.equal(m.width,w);
-            // A classic scrollbar occupies part of the requested viewport.
-            assert.ok(m.visible && m.doc<=m.client,JSON.stringify(m)); assert.equal(m.text,'result.txt · added (25 B)');
-            readings.push([lang,w,m.detail]);
+            assert.ok(m.doc<=m.client,JSON.stringify(m));
+            assert.ok(m.markOk && m.sections,JSON.stringify(m));
+            if(w<=400) assert.ok(m.wordsHidden,'expected compact brand at '+w);
+            readings.push([lang,w,m.doc]);
             if(w===390 && lang==='zh-CN'){
-              await p.locator('.card[data-case=remote]').screenshot({path:path.join(path.dirname(output),'home-card-390.png')});
-              await p.locator('.card[data-case=native]').screenshot({path:path.join(path.dirname(output),'browser-card-390.png')});
+              await p.locator('#results').screenshot({path:path.join(path.dirname(output),'home-card-390.png')});
+              await p.locator('#recordings').screenshot({path:path.join(path.dirname(output),'browser-card-390.png')});
             }
           }
         }
@@ -263,29 +264,27 @@ const wait = selector => page => page.locator(selector).waitFor({state:'visible'
         await p.locator('.driver-popover-next-btn').click();
         await p.locator('.tour-skip').click();
       },390);
-      await test('featured snapshots and attachment labels agree with their linked runs',async(p,go)=>{
+      await test('featured recordings, brand page, and media assets agree with linked runs',async(p,go)=>{
         for(const lang of ['zh-CN','en']){
           await go(home(lang));
           const cards=JSON.parse(await p.locator('#featured-card-data').textContent());
-          const inv=p.locator('.card[data-case=investigation]'), nat=p.locator('.card[data-case=native]');
-          const pair=new URL(await inv.locator('.stage-link').getAttribute('href'),p.url());
-          assert.equal(pair.searchParams.get('compare_a'),cards.investigation.before.run);
-          assert.equal(pair.searchParams.get('compare_b'),cards.investigation.after.run);
-          assert.deepEqual(await inv.locator('.diff-stat').allTextContents(),lang==='en'?
-            ['2 permission errors','2 off','0 diagnostic entries']:['2 条权限错误','2 项关闭','0 条诊断记录']);
-          const read=nat.locator('.br-item[data-entry]').nth(1);
-          assert.equal(await read.locator('.br-tag').textContent(),'read_text');
-          assert.equal(await read.locator('.br-val').textContent(),'Regional totals');
-          for(const key of ['har','png']){
-            const meta=cards.browser[key];
-            assert.match(await nat.locator('[data-ref="'+meta.ref+'"]').innerText(),new RegExp(meta.bytes.toLocaleString(lang)+' B'));
+          const invUrl=new URL(await p.locator('#recCardInv').getAttribute('href'),p.url());
+          assert.equal(invUrl.searchParams.get('compare_a'),cards.investigation.before.run);
+          assert.equal(invUrl.searchParams.get('compare_b'),cards.investigation.after.run);
+          assert.equal(new URL(await p.locator('#recCardWs').getAttribute('href'),p.url()).searchParams.get('run'),cards.workspace.run);
+          assert.equal(new URL(await p.locator('#recCardBr').getAttribute('href'),p.url()).searchParams.get('run'),cards.browser.run);
+          for(const sel of ['#recImg1','#recImg2','#recImg3','#recImg4']){
+            const src=await p.locator(sel).getAttribute('src');
+            const res=await p.request.get(new URL(src,p.url()).href);
+            assert.ok(res.ok(),sel+' failed: '+src);
           }
-          const file=await nat.locator('.br-shot img').getAttribute('src');
-          const res=await p.request.get(new URL(file,p.url()).href);
-          assert.ok(res.ok());assert.equal(require('node:crypto').createHash('sha256').update(await res.body()).digest('hex'),cards.browser.png.sha256);
-          assert.equal(new URL(await nat.locator('.stage-link').getAttribute('href'),p.url()).searchParams.get('run'),cards.browser.run);
-          assert.match(await p.locator('[data-case=team] .badge').innerText(),/2,308/);
+          for(const asset of ['brand/favicon.svg','brand/favicon-32.png','brand/apple-touch-icon-180.png','brand/ap-mark-white.svg','brand/index.html']){
+            const res=await p.request.get(new URL(asset,p.url()).href);
+            assert.ok(res.ok(),'brand asset failed: '+asset);
+          }
         }
+        await go('brand/index.html');
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth && Array.from(document.querySelectorAll('img')).every(i=>i.complete && i.naturalWidth>0)));
       });
       await test('explicit graph statuses and absent counts',async(p,go)=>{
         await override(p,"if(path.startsWith('/api/overview?'))value.verify={status:new URL(location.href).searchParams.get('test_status')}");

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/byteyellow/agentprovenance/internal/agentcontext"
 	"github.com/byteyellow/agentprovenance/internal/aitools"
 	"github.com/byteyellow/agentprovenance/internal/mcpserver"
+	"github.com/byteyellow/agentprovenance/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -20,6 +22,7 @@ func aiCmd(dataDir *string) *cobra.Command {
 	cmd.AddCommand(aiToolsCmd())
 	cmd.AddCommand(aiCallCmd(dataDir))
 	cmd.AddCommand(aiMCPCmd(dataDir))
+	cmd.AddCommand(externalMCPCallCmd(dataDir))
 	return cmd
 }
 
@@ -27,7 +30,8 @@ func aiCmd(dataDir *string) *cobra.Command {
 // MCP clients get the read surface + inline gate. Only JSON-RPC goes to stdout;
 // cobra writes its own diagnostics to stderr.
 func aiMCPCmd(dataDir *string) *cobra.Command {
-	return &cobra.Command{
+	var run, session string
+	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "run a stdio MCP server exposing the AI tool surface (JSON-RPC 2.0)",
 		Long: "Speaks the Model Context Protocol (spec 2025-06-18) over stdin/stdout so MCP " +
@@ -37,14 +41,26 @@ func aiMCPCmd(dataDir *string) *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			db, cleanup, err := openLocalDB(*dataDir)
+			paths, err := store.Init(*dataDir)
 			if err != nil {
 				return err
 			}
-			defer cleanup()
+			db, err := store.Open(paths)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			if cmd.Flags().Changed("record-run") || cmd.Flags().Changed("record-session") {
+				return mcpserver.ServeRecorded(cmd.Context(), agentcontext.Service{DB: db, Paths: paths},
+					run, session, cmd.InOrStdin(), cmd.OutOrStdout())
+			}
 			return mcpserver.Serve(db, cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
+	cmd.Flags().StringVar(&run, "record-run", "", "record scoped MCP transport receipts under this local run")
+	cmd.Flags().StringVar(&session, "record-session", "", "operator-assigned session for MCP transport receipts")
+	cmd.MarkFlagsRequiredTogether("record-run", "record-session")
+	return cmd
 }
 
 func aiToolsCmd() *cobra.Command {

@@ -119,7 +119,9 @@ func TestJSONLManifestPaginationAndInvalidMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 260; i++ {
-		if _, err := db.Exec(`INSERT INTO telemetry_batches SELECT ?,run_id,format,path,file_sha256,
+		if _, err := db.Exec(`INSERT INTO telemetry_batches
+			(id,run_id,format,path,file_sha256,read_count,ingested_count,skipped_count,failed_count,event_ids_json,event_ids_sha256,created_at)
+			SELECT ?,run_id,format,path,file_sha256,
 			read_count,ingested_count,skipped_count,failed_count,event_ids_json,event_ids_sha256,created_at
 			FROM telemetry_batches WHERE id=?`, fmt.Sprintf("receipt-%03d", i), batch.BatchID); err != nil {
 			t.Fatal(err)

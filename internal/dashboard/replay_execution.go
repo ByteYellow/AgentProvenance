@@ -104,6 +104,7 @@ func (s Server) exportExecutionLinks(ctx context.Context, run string, w *staticd
 			links := make([]handoff.ExecutionLink, 0, len(page.Links))
 			for _, link := range page.Links {
 				if selected, included := projectReplayExecution(link, direction, selections); included {
+					selected.RefreshAttribution()
 					links = append(links, selected)
 				}
 			}

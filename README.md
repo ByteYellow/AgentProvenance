@@ -7,6 +7,8 @@
 **Replay an agent run in your browser: explore its graph, read the session, and inspect access decisions and saved files.**
 No installation, account or API key required.
 
+<p align="center"><img src="docs/assets/brand/ap-mark-readme.svg" alt="AgentProvenance" width="96"></p>
+
 # AgentProvenance
 
 ### What did your agent actually do? Follow the evidence.
@@ -61,10 +63,41 @@ investigate a network connection, or feed an external evaluator.
 Use it for debugging coding agents, reviewing generated artifacts, investigating
 unexpected behavior, and building evaluation or audit workflows.
 
-**On this page:** [Quickstart](#quickstart) · [Evidence model](#core-model) ·
+**On this page:** [Attribution accuracy & framework support](#attribution-accuracy--framework-support) · [Quickstart](#quickstart) · [Evidence model](#core-model) ·
 [Agent session](#agent-session) · [Dashboard](#web-dashboard) · [Demos](#demos) ·
 [Runtime capture](#runtime-capture) · [Security and evaluation](#security-and-evaluation) ·
 [Architecture](#architecture) · [Documentation](#features-and-docs)
+
+## Attribution accuracy & framework support
+
+### Measured attribution accuracy (v1.1)
+
+When an agent runs multiple tools at once, AgentProvenance independently records what happened in the OS (processes, files, network) and matches it against tool-call records. Every match gets an explicit confidence grade (`verified`, `bound`, `inferred`, `ambiguous`, or `unknown`) — if the evidence isn't there, it says so instead of guessing by timestamp. Full 40-run coding-agent benchmarks were measured on Linux ARM64; Linux `x86_64` engineering acceptance (4-slot 100% read retention, 600/600 1 MiB flood, KVM live eBPF/TLS/audit, A2–A5 chains, and 2-run Claude Code + Codex CLI spot-checks) is archived in [v1.1.0 x86_64 acceptance](docs/benchmarks/v1.1-x86-acceptance/README.md):
+
+| What was tested | Measured result (Linux ARM64) |
+| --- | --- |
+| **All 40 real coding-agent runs** (32 public tasks, Linux ARM64) | **`98.47%`** per-tool-call attribution (`38,782 / 39,385`) · **`0`** wrong attributions |
+| **Codex** (40-run regression) | **`98.97%`** per-tool-call attribution (`33,141 / 33,485`; `98.46%` per-run average) · **`0`** wrong |
+| **Claude Code** (40-run regression) | **`95.61%`** per-tool-call attribution (`5,641 / 5,900`) · **`0`** wrong |
+| **Captured-event precision & host noise** (30-run follow-up) | **`96.97%`** Claude Code · **`96.59%`** Codex on captured events · **`0 / 10,024`** external host operations misattributed |
+| **Concurrent reads/writes to the same file** (Node.js) | **`32 / 32`** attributed with **`0`** mismatches (both reads and writes verified on Linux 6.8); unmarked calls stay `unknown` |
+| **Concurrent calls to the same tool** (Pydantic AI) | **`2 / 2`** accurately bound with process handoff · **`2 / 2`** honestly marked `ambiguous` when handoff is removed |
+| **Heavy repo scanning** (512 packages, default 16 MiB + 4 MiB budget) | **`100%`** file reads kept (`73,728 / 73,728`, up from `89.67%`) · **`100%`** missing-file lookups kept (`24,576 / 24,576`) · **`600 / 600`** critical process/network/write events kept under 1 MiB flood (`0.97×` CPU) |
+| **Linux `x86_64` acceptance & client spot-checks** (KVM 6.8 + WSL2) | **`100%`** 4-slot read retention (`36,864 / 36,864`, `157.15 B/open`) · **`600 / 600`** 1 MiB flood · **`2 / 2`** live client spot-checks `CLEAN` (Claude Code `15/15`, Codex `10/10`, `0` mismatches; [report](docs/benchmarks/v1.1-x86-acceptance/README.md)) |
+
+You can inspect grades and failure reasons anytime via `agentprov doctor --attribution`, the OpenAPI HTTP endpoints, or the built-in read-only MCP tool `get_attribution`.
+
+### Works with your agent or framework
+
+AgentProvenance isn't locked to one coding agent. Whether you use an off-the-shelf CLI agent or your own framework, you can plug in at three levels:
+
+| Level | What's supported | What you need to do |
+| --- | --- | --- |
+| **1. Ready out of the box** | **Claude Code**, **Codex**, **DeepSeek**, **Kimi** (plus Grok historical bundles) | No code changes — launch with `agentprov` or import session logs directly |
+| **2. Any custom agent framework** | Tested live on **Pydantic AI**; works with LangGraph, CrewAI, OpenAI Agents SDK, or internal orchestrators | Emit two small JSON lines (tool start / tool end) to `agentprov hooks bridge`; optionally pass the child PID to disambiguate concurrent calls |
+| **3. In-process workers, browsers & MCP** | **Node.js**, **Python**, and **Go** worker pools; **Jupyter**, **Chromium**, **external MCP** (`stdio` / `SSE` / `streamable-http`), and remote executors | Attach our zero-edit preload helper or lightweight wrapper so concurrent activity inside a shared process or external server stays attributable |
+
+Details and runnable examples: [Execution attribution](docs/execution-attribution.md) · [Connect your own framework](docs/harness-attribution.md) · [v1.1 examples](examples/v1.1-attribution/README.md) · [v1.1 draft notes](docs/releases/v1.1.0.md).
 
 ## Quickstart
 
@@ -147,6 +180,10 @@ With your agent installed and authenticated:
 then collects the session when the agent exits. `--file-diff` also saves workspace
 changes and final changed-file text. Claude receives a per-run hooks overlay;
 your normal Claude settings stay in place.
+
+After the run, use `./agentprov doctor --run <run_id>` to count attribution gaps.
+For a specific effect, `./agentprov telemetry correlations --event <event_id> --json`
+shows the [evidence for each link](docs/telemetry-schema.md#execution-attribution), including competing candidates.
 
 Codex and DeepSeek Harness use the same entry point:
 
@@ -424,6 +461,13 @@ Kubernetes/K3s. Pod metadata connects events to workloads; disk buffering and
 late attribution handle events that arrive before their workload binding.
 Probe reports show the syscalls, DNS and TLS paths available in that environment.
 
+**Concurrent workspace reads (v1.1.0).** In a fixed Linux ARM64 scan of 512 generated
+Python packages by four processes, the four-slot sensor (`b7c798b`) retained all
+36,864 successful opens in each of two runs under the existing budget. The
+single-slot baseline retained 89.67% across its two runs. This measures event
+retention; real agent tool-call attribution is evaluated separately.
+[See the comparison and its denominators](docs/releases/v1.1.0.md).
+
 | Environment | Available workflow |
 | --- | --- |
 | Linux amd64 / arm64 | Agent sessions, command recording, native eBPF capture, queries and replay |
@@ -513,6 +557,11 @@ CLI/JSON, HTTP APIs, the Python SDK and MCP expose evidence to other tools.
 MCP also provides action preflight and explicit context-write tools; writing
 agent context does not execute an action or create kernel telemetry.
 
+To **call an external MCP tool**, use `agentprov ai mcp-call`. The client
+supports a named stdio subprocess, loopback SSE and Streamable HTTP. Its
+[request receipts and replay examples](docs/validation/a3-transport-attribution.md#external-mcp-client)
+link the local call to the protocol exchange.
+
 [Security commands](docs/security-commands.md) · [Compliance mapping](docs/compliance.md) ·
 [AI tools and MCP](docs/ai-tools.md) · [Python SDK](docs/python-sdk.md)
 
@@ -563,6 +612,8 @@ evaluators consume the same recorded evidence.
 | What you want to do | Guide |
 | --- | --- |
 | Trace tools, files and execution differences | [Graph commands](docs/graph-commands.md) |
+| Understand attribution grades and multi-step chains | [Execution attribution](docs/execution-attribution.md) |
+| Connect your own agent framework or runtime | [Framework integration](docs/harness-attribution.md), [v1.1 examples](examples/v1.1-attribution/README.md) |
 | Capture sessions and compare configuration | [Agent session](docs/agent-context.md) |
 | Investigate risk, apply policies and inspect blocking decisions | [Security commands](docs/security-commands.md) |
 | Inspect control mappings and rule coverage | [Compliance mapping](docs/compliance.md) |
@@ -596,7 +647,7 @@ For upgrades, back up your data directory before opening it with a newer version
 An upgraded database should not be reopened with an older binary. macOS archives
 are not Apple notarized; download checksums verify archive integrity.
 
-[Release notes](docs/releases/v1.0.0.md) · [Changelog](CHANGELOG.md#v100) ·
+[v1.1.0 release notes](docs/releases/v1.1.0.md) · [v1.0.0](docs/releases/v1.0.0.md) · [Changelog](CHANGELOG.md#v110) ·
 [Future work](docs/capabilities.md#future-work)
 
 When upgrading from before v0.10.1, read the [v0.10.1 upgrade guide](docs/upgrading-v0.10.1.md)
